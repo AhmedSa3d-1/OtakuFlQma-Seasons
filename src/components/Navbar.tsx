@@ -20,7 +20,7 @@ const NAV_ITEMS: Array<{ id: AppView; label: string }> = [
 ];
 
 const OFFICIAL_LOGO_URL =
-  '/assets/aistudio/file_000000009c288246bfcd7daae0e8cb8e_372f86d9.png';
+  './assets/aistudio/file_000000009c288246bfcd7daae0e8cb8e_372f86d9.png';
 
 export function Navbar({
   currentView,

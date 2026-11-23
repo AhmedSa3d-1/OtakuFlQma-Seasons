@@ -17,6 +17,8 @@ import {
   fetchBootstrap,
   fetchCommunityStats,
   fetchSeasonData,
+  getLoadedSiteConfig,
+  getRuntimeMode,
   refreshSeasonData,
   syncCommunityPicks,
 } from './utils/api';
@@ -102,7 +104,7 @@ export default function App() {
     setSeasonError(null);
 
     fetchSeasonData(selectedSeasonKey, {
-      includeHidden: previewMode && Boolean(adminToken),
+      includeHidden: previewMode && (getRuntimeMode() === 'static' || Boolean(adminToken)),
       token: adminToken,
     })
       .then((res) => {
@@ -200,7 +202,7 @@ export default function App() {
     setSeasonError(null);
     try {
       const res = await refreshSeasonData(selectedSeasonKey, {
-        includeHidden: previewMode && Boolean(adminToken),
+        includeHidden: previewMode && (getRuntimeMode() === 'static' || Boolean(adminToken)),
         token: adminToken,
       });
       setSeasonItems(res.items);
@@ -249,7 +251,7 @@ export default function App() {
         onNavigate={handleNavigate}
         wishlistCount={wishlistIds.length}
         customLogoUrl={settings.customLogoUrl}
-        isPreviewMode={previewMode && Boolean(adminToken)}
+        isPreviewMode={previewMode && (getRuntimeMode() === 'static' || Boolean(adminToken))}
       />
 
       <main className="flex-1">
@@ -372,21 +374,23 @@ export default function App() {
             <img
               src={
                 settings.customLogoUrl ||
-                '/assets/aistudio/file_000000009c288246bfcd7daae0e8cb8e_372f86d9.png'
+                './assets/aistudio/file_000000009c288246bfcd7daae0e8cb8e_372f86d9.png'
               }
               alt="شعار أوتاكو في القمة"
               className="h-11 w-auto object-contain shrink-0"
             />
             <div className="space-y-1">
               <p className="font-display text-sm font-bold text-[#F5F5F5]">
-                OtakuFlQma – أوتاكو في القمة
+                {getLoadedSiteConfig().brandName} – {getLoadedSiteConfig().brandNameAr}
               </p>
-              <p>اختار أنمياتك.. وشارك حماسك للموسم الجديد! · @OtakuFlQma</p>
+              <p>
+                اختار أنمياتك.. وشارك حماسك للموسم الجديد! · {getLoadedSiteConfig().social.handle}
+              </p>
             </div>
           </div>
 
           <div className="flex flex-wrap items-center gap-5">
-            <span>Facebook · Instagram · Threads</span>
+            <span>{getLoadedSiteConfig().social.platforms.join(' · ')}</span>
             <button
               type="button"
               onClick={() => handleNavigate('rankings')}

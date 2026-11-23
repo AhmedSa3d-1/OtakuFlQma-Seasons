@@ -1,4 +1,7 @@
+import fs from 'node:fs';
+import path from 'node:path';
 import type { AnimeItem, SeasonName } from '../types/anime';
+import { mergeSeasonOverrides, parseSeasonOverrides } from '../utils/githubConfig';
 import {
   classifyAnimeCategory,
   deriveWeekday,
@@ -236,9 +239,25 @@ async function fetchAllSeasonMedia(seasonKey: string): Promise<AnimeItem[]> {
   return items;
 }
 
+function readPublicOverridesJson(seasonKey: string) {
+  try {
+    const filePath = path.resolve(process.cwd(), 'public', 'data', 'overrides', `${seasonKey}.json`);
+    if (!fs.existsSync(filePath)) return null;
+    const raw = JSON.parse(fs.readFileSync(filePath, 'utf8'));
+    return parseSeasonOverrides(raw, seasonKey);
+  } catch {
+    return null;
+  }
+}
+
 export function applyOverrides(items: AnimeItem[], seasonKey: string, includeHidden: boolean): AnimeItem[] {
+  const jsonOverrides = readPublicOverridesJson(seasonKey);
+  const baseMerged = jsonOverrides
+    ? mergeSeasonOverrides(items, jsonOverrides, true)
+    : items;
+
   const overrides = getOverridesForSeason(seasonKey);
-  const merged = items.map((item) => {
+  const merged = baseMerged.map((item) => {
     const ov = overrides.get(item.id);
     if (!ov) return item;
     return {

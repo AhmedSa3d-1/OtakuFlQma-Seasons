@@ -11,6 +11,7 @@ import {
 import { useEffect, useMemo, useState } from 'react';
 import type { AnimeItem } from '../types/anime';
 import { getDisplayTitle } from '../utils/animeFilter';
+import { getLoadedSiteConfig } from '../utils/api';
 import {
   renderStoryWishlistCanvas,
   type StoryBackgroundTheme,
@@ -89,6 +90,7 @@ export function WishlistAndStoryView({
     setGenerating(true);
     setGenError(null);
     setShareNote(null);
+    const siteConfig = getLoadedSiteConfig();
     try {
       const result = await renderStoryWishlistCanvas({
         items: itemsForStory,
@@ -99,6 +101,8 @@ export function WishlistAndStoryView({
         showTitles,
         showCount,
         customLogoUrl,
+        socialHandle: siteConfig.social.handle,
+        socialPlatforms: siteConfig.social.platforms,
       });
       setGeneratedUrl(result.dataUrl);
       setGeneratedBlob(result.blob);
@@ -119,6 +123,8 @@ export function WishlistAndStoryView({
     link.remove();
   };
 
+  const activeShareText = getLoadedSiteConfig().shareText || DEFAULT_SHARE_TEXT;
+
   const handleNativeShare = async () => {
     if (!generatedBlob || typeof navigator.share !== 'function') return;
     const file = new File([generatedBlob], `otakuflqma-${seasonOption.key.toLowerCase()}.png`, {
@@ -127,7 +133,7 @@ export function WishlistAndStoryView({
     try {
       await navigator.share({
         title: `أنمياتي المنتظرة – ${seasonOption.labelAr}`,
-        text: DEFAULT_SHARE_TEXT,
+        text: activeShareText,
         files: [file],
       });
     } catch (err) {
@@ -138,7 +144,7 @@ export function WishlistAndStoryView({
   };
 
   const handleCopy = async (kind: 'link' | 'text') => {
-    const content = kind === 'link' ? window.location.origin : DEFAULT_SHARE_TEXT;
+    const content = kind === 'link' ? window.location.href.split('#')[0] : activeShareText;
     try {
       await navigator.clipboard.writeText(content);
       setCopiedState(kind);

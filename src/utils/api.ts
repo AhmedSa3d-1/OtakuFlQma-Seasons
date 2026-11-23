@@ -1,14 +1,43 @@
 import type {
   AdminSettings,
+  AnimeItem,
   AnimeOverride,
   BootstrapResponse,
   CommunityStats,
   SeasonDataResponse,
 } from '../types/anime';
+import { fetchSeasonFromAniListClient } from './anilistClient';
+import {
+  DEFAULT_SITE_CONFIG,
+  mergeSeasonOverrides,
+  parseSeasonOverrides,
+  parseSiteConfig,
+  type SeasonOverridesJson,
+  type SiteConfigJson,
+} from './githubConfig';
+import { buildAvailableSeasons, formatSeasonOption, parseSeasonKey } from './season';
+
+const SEASON_CLIENT_CACHE_PREFIX = 'otakuflqma_season_cache_v1_';
+const CLIENT_DRAFT_OVERRIDES_PREFIX = 'otakuflqma_draft_overrides_v1_';
+
+let cachedBackendMode: 'unknown' | 'server' | 'static' = 'unknown';
+let cachedSiteConfig: SiteConfigJson = DEFAULT_SITE_CONFIG;
+
+export function getRuntimeMode(): 'unknown' | 'server' | 'static' {
+  return cachedBackendMode;
+}
+
+export function getLoadedSiteConfig(): SiteConfigJson {
+  return cachedSiteConfig;
+}
 
 async function requestJson<T>(url: string, init?: RequestInit): Promise<T> {
   const res = await fetch(url, init);
-  const data = await res.json().catch(() => ({}));
+  const contentType = res.headers.get('content-type') || '';
+  if (!contentType.includes('application/json')) {
+    throw new Error(`HTTP ${res.status}`);
+  }
+  const data = await res.json();
   if (!res.ok) {
     const message =
       typeof (data as { error?: unknown }).error === 'string'
@@ -19,56 +48,319 @@ async function requestJson<T>(url: string, init?: RequestInit): Promise<T> {
   return data as T;
 }
 
-export function fetchBootstrap(): Promise<BootstrapResponse> {
-  return requestJson<BootstrapResponse>('/api/bootstrap');
-}
-
-export function fetchSeasonData(
-  seasonKey: string,
-  options?: { includeHidden?: boolean; token?: string | null }
-): Promise<SeasonDataResponse> {
-  const qs = options?.includeHidden ? '?includeHidden=1' : '';
-  const headers: Record<string, string> = {};
-  if (options?.token) {
-    headers.Authorization = `Bearer ${options.token}`;
-  }
-  return requestJson<SeasonDataResponse>(`/api/season/${encodeURIComponent(seasonKey)}${qs}`, {
-    headers,
-  });
-}
-
-export function refreshSeasonData(
-  seasonKey: string,
-  options?: { includeHidden?: boolean; token?: string | null }
-): Promise<SeasonDataResponse> {
-  const qs = options?.includeHidden ? '?includeHidden=1' : '';
-  const headers: Record<string, string> = {};
-  if (options?.token) {
-    headers.Authorization = `Bearer ${options.token}`;
-  }
-  return requestJson<SeasonDataResponse>(
-    `/api/season/${encodeURIComponent(seasonKey)}/refresh${qs}`,
-    {
-      method: 'POST',
-      headers,
+export async function fetchSiteConfigJson(): Promise<SiteConfigJson> {
+  try {
+    const res = await fetch('./data/config.json', { cache: 'no-store' });
+    if (res.ok && (res.headers.get('content-type') || '').includes('json')) {
+      const parsed = parseSiteConfig(await res.json());
+      cachedSiteConfig = parsed;
+      return parsed;
     }
-  );
+  } catch {
+    // Fallback to defaults
+  }
+  return cachedSiteConfig;
 }
 
-export function fetchCommunityStats(seasonKey: string): Promise<CommunityStats> {
-  return requestJson<CommunityStats>(`/api/community/stats/${encodeURIComponent(seasonKey)}`);
+export async function fetchSeasonOverridesJson(seasonKey: string): Promise<SeasonOverridesJson> {
+  const normalized = parseSeasonKey(seasonKey);
+  const key = `${normalized.season}_${normalized.year}`;
+  try {
+    const res = await fetch(`./data/overrides/${encodeURIComponent(key)}.json`, {
+      cache: 'no-store',
+    });
+    if (res.ok && (res.headers.get('content-type') || '').includes('json')) {
+      return parseSeasonOverrides(await res.json(), key);
+    }
+  } catch {
+    // No override file for this season yet
+  }
+  return parseSeasonOverrides(null, key);
 }
 
-export function syncCommunityPicks(params: {
+export function loadDraftOverrides(seasonKey: string): SeasonOverridesJson | null {
+  try {
+    const raw = localStorage.getItem(`${CLIENT_DRAFT_OVERRIDES_PREFIX}${seasonKey}`);
+    if (!raw) return null;
+    return parseSeasonOverrides(JSON.parse(raw), seasonKey);
+  } catch {
+    return null;
+  }
+}
+
+export function saveDraftOverrides(seasonKey: string, overrides: SeasonOverridesJson): void {
+  try {
+    localStorage.setItem(`${CLIENT_DRAFT_OVERRIDES_PREFIX}${seasonKey}`, JSON.stringify(overrides));
+  } catch {
+    // Ignore
+  }
+}
+
+export function clearDraftOverrides(seasonKey: string): void {
+  try {
+    localStorage.removeItem(`${CLIENT_DRAFT_OVERRIDES_PREFIX}${seasonKey}`);
+  } catch {
+    // Ignore
+  }
+}
+
+async function fetchStaticSeasonSnapshot(
+  seasonKey: string
+): Promise<{ items: AnimeItem[]; fetchedAt: string } | null> {
+  try {
+    const res = await fetch(`./data/seasons/${encodeURIComponent(seasonKey)}.json`, {
+      cache: 'no-store',
+    });
+    if (res.ok && (res.headers.get('content-type') || '').includes('json')) {
+      const json = (await res.json()) as { items?: AnimeItem[]; fetchedAt?: string };
+      if (Array.isArray(json.items)) {
+        return {
+          items: json.items,
+          fetchedAt: json.fetchedAt || new Date().toISOString(),
+        };
+      }
+    }
+  } catch {
+    // Ignore missing snapshot
+  }
+  return null;
+}
+
+function getClientSeasonCache(
+  seasonKey: string
+): { items: AnimeItem[]; fetchedAt: string } | null {
+  try {
+    const raw = localStorage.getItem(`${SEASON_CLIENT_CACHE_PREFIX}${seasonKey}`);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as { items?: AnimeItem[]; fetchedAt?: string };
+    if (Array.isArray(parsed.items) && parsed.fetchedAt) {
+      return { items: parsed.items, fetchedAt: parsed.fetchedAt };
+    }
+  } catch {
+    // Ignore
+  }
+  return null;
+}
+
+function saveClientSeasonCache(seasonKey: string, items: AnimeItem[], fetchedAt: string): void {
+  try {
+    localStorage.setItem(
+      `${SEASON_CLIENT_CACHE_PREFIX}${seasonKey}`,
+      JSON.stringify({ items, fetchedAt })
+    );
+  } catch {
+    // Ignore quota errors
+  }
+}
+
+function buildSeasonsFromConfig(config: SiteConfigJson) {
+  const defaultList = buildAvailableSeasons(2027, 3);
+  const keyMap = new Map(defaultList.map((s) => [s.key, s]));
+  for (const key of config.availableSeasons) {
+    const parsed = parseSeasonKey(key);
+    const norm = `${parsed.season}_${parsed.year}`;
+    if (!keyMap.has(norm)) {
+      keyMap.set(norm, formatSeasonOption(parsed.season, parsed.year));
+    }
+  }
+  return Array.from(keyMap.values());
+}
+
+export async function fetchBootstrap(): Promise<BootstrapResponse> {
+  const config = await fetchSiteConfigJson();
+
+  try {
+    const serverData = await requestJson<BootstrapResponse>('/api/bootstrap');
+    cachedBackendMode = 'server';
+    return serverData;
+  } catch {
+    cachedBackendMode = 'static';
+    const availableSeasons = buildSeasonsFromConfig(config);
+    const communitySummary = await fetchCommunityStats(config.activeSeason);
+    return {
+      settings: {
+        activeSeason: config.activeSeason,
+        nextSeason: config.nextSeason,
+        customLogoUrl: config.logoUrl,
+        updatedAt: new Date().toISOString(),
+      },
+      availableSeasons,
+      communitySummary,
+    };
+  }
+}
+
+export async function fetchSeasonData(
+  seasonKey: string,
+  options?: { includeHidden?: boolean; token?: string | null }
+): Promise<SeasonDataResponse> {
+  const { season, year } = parseSeasonKey(seasonKey);
+  const normalizedKey = `${season}_${year}`;
+
+  if (cachedBackendMode !== 'static') {
+    try {
+      const qs = options?.includeHidden ? '?includeHidden=1' : '';
+      const headers: Record<string, string> = {};
+      if (options?.token) headers.Authorization = `Bearer ${options.token}`;
+      const res = await requestJson<SeasonDataResponse>(
+        `/api/season/${encodeURIComponent(normalizedKey)}${qs}`,
+        { headers }
+      );
+      cachedBackendMode = 'server';
+      return res;
+    } catch {
+      cachedBackendMode = 'static';
+    }
+  }
+
+  // Static GitHub Pages Mode: load JSON overrides + static snapshot or live AniList GraphQL
+  const [githubOverrides, snapshot] = await Promise.all([
+    fetchSeasonOverridesJson(normalizedKey),
+    fetchStaticSeasonSnapshot(normalizedKey),
+  ]);
+  const draftOverrides = loadDraftOverrides(normalizedKey);
+  const activeOverrides = draftOverrides ?? githubOverrides;
+
+  const localCache = getClientSeasonCache(normalizedKey);
+  let baseItems: AnimeItem[] | null = null;
+  let fetchedAt = new Date().toISOString();
+  let isLive = false;
+
+  if (localCache && Date.now() - new Date(localCache.fetchedAt).getTime() < 6 * 60 * 60 * 1000) {
+    baseItems = localCache.items;
+    fetchedAt = localCache.fetchedAt;
+  } else if (snapshot && snapshot.items.length > 0) {
+    baseItems = snapshot.items;
+    fetchedAt = snapshot.fetchedAt;
+  } else {
+    const live = await fetchSeasonFromAniListClient(normalizedKey);
+    baseItems = live.items;
+    fetchedAt = live.fetchedAt;
+    isLive = true;
+    saveClientSeasonCache(normalizedKey, live.items, live.fetchedAt);
+  }
+
+  const merged = mergeSeasonOverrides(baseItems, activeOverrides, Boolean(options?.includeHidden));
+  return {
+    seasonKey: normalizedKey,
+    season,
+    year,
+    items: merged,
+    fetchedAt,
+    isLive,
+    totalBeforeOverrides: baseItems.length,
+  };
+}
+
+export async function refreshSeasonData(
+  seasonKey: string,
+  options?: { includeHidden?: boolean; token?: string | null }
+): Promise<SeasonDataResponse> {
+  const { season, year } = parseSeasonKey(seasonKey);
+  const normalizedKey = `${season}_${year}`;
+
+  if (cachedBackendMode !== 'static') {
+    try {
+      const qs = options?.includeHidden ? '?includeHidden=1' : '';
+      const headers: Record<string, string> = {};
+      if (options?.token) headers.Authorization = `Bearer ${options.token}`;
+      const res = await requestJson<SeasonDataResponse>(
+        `/api/season/${encodeURIComponent(normalizedKey)}/refresh${qs}`,
+        { method: 'POST', headers }
+      );
+      cachedBackendMode = 'server';
+      return res;
+    } catch {
+      cachedBackendMode = 'static';
+    }
+  }
+
+  const [live, githubOverrides] = await Promise.all([
+    fetchSeasonFromAniListClient(normalizedKey),
+    fetchSeasonOverridesJson(normalizedKey),
+  ]);
+  saveClientSeasonCache(normalizedKey, live.items, live.fetchedAt);
+  const activeOverrides = loadDraftOverrides(normalizedKey) ?? githubOverrides;
+
+  return {
+    seasonKey: normalizedKey,
+    season,
+    year,
+    items: mergeSeasonOverrides(live.items, activeOverrides, Boolean(options?.includeHidden)),
+    fetchedAt: live.fetchedAt,
+    isLive: true,
+    totalBeforeOverrides: live.items.length,
+  };
+}
+
+export async function fetchCommunityStats(seasonKey: string): Promise<CommunityStats> {
+  const { season, year } = parseSeasonKey(seasonKey);
+  const normalizedKey = `${season}_${year}`;
+  const emptyStats: CommunityStats = {
+    seasonKey: normalizedKey,
+    totalParticipants: 0,
+    totalSelections: 0,
+    lastUpdatedAt: null,
+    topPicks: [],
+    allRankings: [],
+  };
+
+  if (cachedBackendMode !== 'static') {
+    try {
+      return await requestJson<CommunityStats>(
+        `/api/community/stats/${encodeURIComponent(normalizedKey)}`
+      );
+    } catch {
+      // Fallback below
+    }
+  }
+
+  if (cachedSiteConfig.communityApiBase) {
+    try {
+      return await requestJson<CommunityStats>(
+        `${cachedSiteConfig.communityApiBase}/api/community/stats/${encodeURIComponent(normalizedKey)}`
+      );
+    } catch {
+      return emptyStats;
+    }
+  }
+
+  if (cachedSiteConfig.staticCommunityStatsUrl) {
+    try {
+      return await requestJson<CommunityStats>(cachedSiteConfig.staticCommunityStatsUrl);
+    } catch {
+      return emptyStats;
+    }
+  }
+
+  return emptyStats;
+}
+
+export async function syncCommunityPicks(params: {
   participantId: string;
   seasonKey: string;
   animeIds: number[];
 }): Promise<CommunityStats> {
-  return requestJson<CommunityStats>('/api/community/sync', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(params),
-  });
+  const baseUrl =
+    cachedBackendMode === 'server'
+      ? ''
+      : cachedSiteConfig.communityApiBase
+        ? cachedSiteConfig.communityApiBase
+        : null;
+
+  if (baseUrl !== null) {
+    try {
+      return await requestJson<CommunityStats>(`${baseUrl}/api/community/sync`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(params),
+      });
+    } catch {
+      // Graceful fallback
+    }
+  }
+
+  return fetchCommunityStats(params.seasonKey);
 }
 
 export function fetchAdminAuthStatus(token: string | null): Promise<{

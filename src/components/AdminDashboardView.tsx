@@ -1,16 +1,34 @@
-import { Eye, EyeOff, Lock, Pin, RotateCcw, Save, Search } from 'lucide-react';
+import {
+  Check,
+  Copy,
+  Download,
+  Eye,
+  EyeOff,
+  FileJson,
+  Lock,
+  Pin,
+  RotateCcw,
+  Save,
+  Search,
+} from 'lucide-react';
 import { useEffect, useMemo, useState } from 'react';
 import type { AdminSettings, AnimeItem } from '../types/anime';
 import {
   claimAdminPasscode,
+  clearDraftOverrides,
   fetchAdminAuthStatus,
   fetchSeasonData,
+  fetchSeasonOverridesJson,
+  getLoadedSiteConfig,
+  getRuntimeMode,
   loginAdminPasscode,
   resetAnimeOverrideApi,
   saveAdminSettingsApi,
   saveAnimeOverrideApi,
+  saveDraftOverrides,
 } from '../utils/api';
 import { getDisplayTitle } from '../utils/animeFilter';
+import { buildOverridesJsonFromItems, type CustomAnimeEntry } from '../utils/githubConfig';
 import type { SeasonOption } from '../utils/season';
 
 interface AdminDashboardViewProps {
@@ -24,6 +42,18 @@ interface AdminDashboardViewProps {
   onOverridesChanged: () => void;
 }
 
+function downloadJsonFile(filename: string, data: unknown) {
+  const blob = new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = filename;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  URL.revokeObjectURL(url);
+}
+
 export function AdminDashboardView({
   seasons,
   settings,
@@ -34,8 +64,10 @@ export function AdminDashboardView({
   onTogglePreviewMode,
   onOverridesChanged,
 }: AdminDashboardViewProps) {
+  const isStaticMode = getRuntimeMode() === 'static';
+
   const [needsSetup, setNeedsSetup] = useState(false);
-  const [checkingAuth, setCheckingAuth] = useState(true);
+  const [checkingAuth, setCheckingAuth] = useState(!isStaticMode);
   const [passcode, setPasscode] = useState('');
   const [authError, setAuthError] = useState<string | null>(null);
 
@@ -47,6 +79,7 @@ export function AdminDashboardView({
 
   const [manageSeasonKey, setManageSeasonKey] = useState(settings.activeSeason);
   const [animeList, setAnimeList] = useState<AnimeItem[]>([]);
+  const [customAnimeList, setCustomAnimeList] = useState<CustomAnimeEntry[]>([]);
   const [loadingAnime, setLoadingAnime] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
 
@@ -55,8 +88,13 @@ export function AdminDashboardView({
   const [editArabicSynopsis, setEditArabicSynopsis] = useState('');
   const [editBroadcast, setEditBroadcast] = useState('');
   const [savingOverride, setSavingOverride] = useState(false);
+  const [copiedJsonKey, setCopiedJsonKey] = useState<string | null>(null);
 
   useEffect(() => {
+    if (isStaticMode) {
+      setCheckingAuth(false);
+      return;
+    }
     let cancelled = false;
     fetchAdminAuthStatus(adminToken)
       .then((res) => {
@@ -66,29 +104,36 @@ export function AdminDashboardView({
           onTokenChange(null);
         }
       })
+      .catch(() => {
+        // Ignore if static
+      })
       .finally(() => {
         if (!cancelled) setCheckingAuth(false);
       });
     return () => {
       cancelled = true;
     };
-  }, [adminToken, onTokenChange]);
+  }, [adminToken, onTokenChange, isStaticMode]);
 
-  const loadManageSeason = async (key: string, token: string) => {
+  const loadManageSeason = async (key: string, token: string | null) => {
     setLoadingAnime(true);
     try {
-      const res = await fetchSeasonData(key, { includeHidden: true, token });
+      const [res, ovJson] = await Promise.all([
+        fetchSeasonData(key, { includeHidden: true, token }),
+        fetchSeasonOverridesJson(key),
+      ]);
       setAnimeList(res.items);
+      setCustomAnimeList(ovJson.customAnime);
     } finally {
       setLoadingAnime(false);
     }
   };
 
   useEffect(() => {
-    if (adminToken) {
+    if (isStaticMode || adminToken) {
       loadManageSeason(manageSeasonKey, adminToken);
     }
-  }, [adminToken, manageSeasonKey]);
+  }, [adminToken, manageSeasonKey, isStaticMode]);
 
   const handleAuthSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -107,17 +152,26 @@ export function AdminDashboardView({
 
   const handleSaveSettings = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!adminToken) return;
     setSavingSettings(true);
     setSettingsMsg(null);
     try {
-      const res = await saveAdminSettingsApi(adminToken, {
-        activeSeason,
-        nextSeason,
-        customLogoUrl: customLogoUrl.trim() === '' ? null : customLogoUrl.trim(),
-      });
-      onSettingsUpdated(res.settings);
-      setSettingsMsg('تم حفظ إعدادات المواسم والشعار بنجاح.');
+      if (isStaticMode) {
+        onSettingsUpdated({
+          activeSeason,
+          nextSeason,
+          customLogoUrl: customLogoUrl.trim() === '' ? null : customLogoUrl.trim(),
+          updatedAt: new Date().toISOString(),
+        });
+        setSettingsMsg('تم تحديث المعاينة! حمّل ملف config.json بالأسفل وارفعه إلى GitHub في public/data/config.json.');
+      } else if (adminToken) {
+        const res = await saveAdminSettingsApi(adminToken, {
+          activeSeason,
+          nextSeason,
+          customLogoUrl: customLogoUrl.trim() === '' ? null : customLogoUrl.trim(),
+        });
+        onSettingsUpdated(res.settings);
+        setSettingsMsg('تم حفظ إعدادات المواسم والشعار بنجاح.');
+      }
     } catch (err) {
       setSettingsMsg((err as Error).message);
     } finally {
@@ -141,15 +195,26 @@ export function AdminDashboardView({
     reader.readAsDataURL(file);
   };
 
+  const persistStaticDraft = (updatedList: AnimeItem[]) => {
+    const exported = buildOverridesJsonFromItems(manageSeasonKey, updatedList, customAnimeList);
+    saveDraftOverrides(manageSeasonKey, exported);
+  };
+
   const handleToggleFlag = async (item: AnimeItem, field: 'hidden' | 'pinned') => {
-    if (!adminToken) return;
     const nextVal = !item[field];
+    const updatedList = animeList.map((a) => (a.id === item.id ? { ...a, [field]: nextVal } : a));
+    setAnimeList(updatedList);
+
+    if (isStaticMode) {
+      persistStaticDraft(updatedList);
+      onOverridesChanged();
+      return;
+    }
+
+    if (!adminToken) return;
     await saveAnimeOverrideApi(adminToken, manageSeasonKey, item.id, {
       [field]: nextVal,
     });
-    setAnimeList((prev) =>
-      prev.map((a) => (a.id === item.id ? { ...a, [field]: nextVal } : a))
-    );
     onOverridesChanged();
   };
 
@@ -162,26 +227,35 @@ export function AdminDashboardView({
 
   const handleSaveEditor = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!adminToken || !editingAnime) return;
+    if (!editingAnime) return;
     setSavingOverride(true);
     try {
+      const updatedList = animeList.map((a) =>
+        a.id === editingAnime.id
+          ? {
+              ...a,
+              arabicTitle: editArabicTitle.trim() || null,
+              arabicSynopsis: editArabicSynopsis.trim() || null,
+              broadcastOverride: editBroadcast.trim() || null,
+            }
+          : a
+      );
+
+      if (isStaticMode) {
+        setAnimeList(updatedList);
+        persistStaticDraft(updatedList);
+        setEditingAnime(null);
+        onOverridesChanged();
+        return;
+      }
+
+      if (!adminToken) return;
       await saveAnimeOverrideApi(adminToken, manageSeasonKey, editingAnime.id, {
         arabicTitle: editArabicTitle.trim() || null,
         arabicSynopsis: editArabicSynopsis.trim() || null,
         broadcastOverride: editBroadcast.trim() || null,
       });
-      setAnimeList((prev) =>
-        prev.map((a) =>
-          a.id === editingAnime.id
-            ? {
-                ...a,
-                arabicTitle: editArabicTitle.trim() || null,
-                arabicSynopsis: editArabicSynopsis.trim() || null,
-                broadcastOverride: editBroadcast.trim() || null,
-              }
-            : a
-        )
-      );
+      setAnimeList(updatedList);
       setEditingAnime(null);
       onOverridesChanged();
     } finally {
@@ -190,10 +264,49 @@ export function AdminDashboardView({
   };
 
   const handleResetOverride = async (animeId: number) => {
+    if (isStaticMode) {
+      const updatedList = animeList.map((a) =>
+        a.id === animeId
+          ? {
+              ...a,
+              hidden: false,
+              pinned: false,
+              arabicTitle: null,
+              arabicSynopsis: null,
+              broadcastOverride: null,
+            }
+          : a
+      );
+      setAnimeList(updatedList);
+      persistStaticDraft(updatedList);
+      onOverridesChanged();
+      return;
+    }
+
     if (!adminToken) return;
     await resetAnimeOverrideApi(adminToken, manageSeasonKey, animeId);
     await loadManageSeason(manageSeasonKey, adminToken);
     onOverridesChanged();
+  };
+
+  const buildCurrentConfigJson = () => {
+    const base = getLoadedSiteConfig();
+    return {
+      ...base,
+      logoUrl: customLogoUrl.trim() === '' ? base.logoUrl : customLogoUrl.trim(),
+      activeSeason,
+      nextSeason,
+    };
+  };
+
+  const buildCurrentOverridesJson = () =>
+    buildOverridesJsonFromItems(manageSeasonKey, animeList, customAnimeList);
+
+  const handleCopyJson = async (kind: 'config' | 'overrides') => {
+    const payload = kind === 'config' ? buildCurrentConfigJson() : buildCurrentOverridesJson();
+    await navigator.clipboard.writeText(JSON.stringify(payload, null, 2));
+    setCopiedJsonKey(kind);
+    setTimeout(() => setCopiedJsonKey(null), 2000);
   };
 
   const filteredAnime = useMemo(() => {
@@ -214,7 +327,7 @@ export function AdminDashboardView({
     );
   }
 
-  if (!adminToken) {
+  if (!isStaticMode && !adminToken) {
     return (
       <section className="mx-auto max-w-md px-4 py-16">
         <form
@@ -273,10 +386,12 @@ export function AdminDashboardView({
       <div className="flex flex-col gap-4 border-b border-white/10 pb-6 md:flex-row md:items-center md:justify-between">
         <div>
           <h2 className="font-display text-2xl font-bold text-[#F5F5F5]">
-            لوحة إدارة OtakuFlQma
+            لوحة إدارة OtakuFlQma {isStaticMode ? '· وضع GitHub JSON' : ''}
           </h2>
           <p className="text-sm text-[#BEBBB5]">
-            إدارة الموسم المعروض، تثبيت وإخفاء الأعمال، وتخصيص الأسماء والنبذات العربية.
+            {isStaticMode
+              ? 'عدّل المواسم والأنميات هنا للمعاينة، ثم صدّر ملفات JSON وادفعها إلى مجلد public/data في GitHub.'
+              : 'إدارة الموسم المعروض، تثبيت وإخفاء الأعمال، وتخصيص الأسماء والنبذات العربية مع إمكانية التصدير إلى GitHub.'}
           </p>
         </div>
 
@@ -293,12 +408,114 @@ export function AdminDashboardView({
             {previewMode ? 'إيقاف وضع المعاينة' : 'معاينة الموقع قبل النشر'}
           </button>
 
+          {isStaticMode ? (
+            <button
+              type="button"
+              onClick={() => {
+                clearDraftOverrides(manageSeasonKey);
+                loadManageSeason(manageSeasonKey, null);
+                onOverridesChanged();
+              }}
+              className="rounded-lg border border-white/15 bg-[#181B22] px-4 py-2 text-sm text-[#BEBBB5] hover:text-[#F5F5F5] min-h-[42px]"
+            >
+              مسح المسودة المحلية
+            </button>
+          ) : (
+            <button
+              type="button"
+              onClick={() => onTokenChange(null)}
+              className="rounded-lg border border-white/15 bg-[#181B22] px-4 py-2 text-sm text-[#BEBBB5] hover:text-[#F5F5F5] min-h-[42px]"
+            >
+              تسجيل خروج
+            </button>
+          )}
+        </div>
+      </div>
+
+      {/* GitHub JSON Export Box */}
+      <div className="rounded-2xl border border-[#D4AF65]/35 bg-[#181B22] p-6 space-y-4">
+        <div className="flex flex-col gap-2 md:flex-row md:items-center md:justify-between">
+          <div className="flex items-center gap-2.5">
+            <FileJson className="h-5 w-5 text-[#D4AF65]" />
+            <h3 className="font-display text-lg font-bold text-[#F5F5F5]">
+              تصدير ملفات التحكم لـ GitHub Pages
+            </h3>
+          </div>
+          <span className="font-mono-nums text-xs text-[#BEBBB5]" dir="ltr">
+            public/data/config.json · public/data/overrides/{manageSeasonKey}.json
+          </span>
+        </div>
+
+        <p className="text-xs leading-relaxed text-[#BEBBB5]">
+          يمكنك إدارة الموقع بالكامل من مستودع GitHub دون خادم خلفي عبر تعديل هذه الملفات داخل مجلد{' '}
+          <code className="text-[#D4AF65]" dir="ltr">
+            public/data/
+          </code>{' '}
+          ثم حفظ التعديلات ليتم النشر تلقائيًا عبر GitHub Pages.
+        </p>
+
+        <div className="flex flex-wrap items-center gap-2.5">
           <button
             type="button"
-            onClick={() => onTokenChange(null)}
-            className="rounded-lg border border-white/15 bg-[#181B22] px-4 py-2 text-sm text-[#BEBBB5] hover:text-[#F5F5F5] min-h-[42px]"
+            onClick={() => downloadJsonFile('config.json', buildCurrentConfigJson())}
+            className="inline-flex items-center gap-2 rounded-lg bg-[#E60066] px-4 py-2 text-xs font-bold text-white hover:bg-[#FF1A75] min-h-[40px]"
           >
-            تسجيل خروج
+            <Download className="h-4 w-4" />
+            <span>تحميل config.json</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() =>
+              downloadJsonFile(`${manageSeasonKey}.json`, buildCurrentOverridesJson())
+            }
+            className="inline-flex items-center gap-2 rounded-lg border border-[#D4AF65]/60 bg-[#101318] px-4 py-2 text-xs font-bold text-[#D4AF65] hover:bg-[#D4AF65]/10 min-h-[40px]"
+          >
+            <Download className="h-4 w-4" />
+            <span>تحميل overrides/{manageSeasonKey}.json</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() =>
+              downloadJsonFile(`${manageSeasonKey}-snapshot.json`, {
+                seasonKey: manageSeasonKey,
+                fetchedAt: new Date().toISOString(),
+                items: animeList,
+              })
+            }
+            className="inline-flex items-center gap-2 rounded-lg border border-white/15 bg-[#101318] px-4 py-2 text-xs font-semibold text-[#F5F5F5] hover:border-white/35 min-h-[40px]"
+          >
+            <Download className="h-4 w-4" />
+            <span>تحميل بيانات الموسم (Snapshot)</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => handleCopyJson('overrides')}
+            className="inline-flex items-center gap-2 rounded-lg border border-white/15 bg-[#101318] px-4 py-2 text-xs font-semibold text-[#F5F5F5] hover:border-white/35 min-h-[40px]"
+          >
+            {copiedJsonKey === 'overrides' ? (
+              <Check className="h-4 w-4 text-[#D4AF65]" />
+            ) : (
+              <Copy className="h-4 w-4" />
+            )}
+            <span>
+              {copiedJsonKey === 'overrides' ? 'تم نسخ Overrides JSON' : 'نسخ Overrides JSON'}
+            </span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => handleCopyJson('config')}
+            className="inline-flex items-center gap-2 rounded-lg border border-white/15 bg-[#101318] px-4 py-2 text-xs font-semibold text-[#F5F5F5] hover:border-white/35 min-h-[40px]"
+          >
+            {copiedJsonKey === 'config' ? (
+              <Check className="h-4 w-4 text-[#D4AF65]" />
+            ) : (
+              <Copy className="h-4 w-4" />
+            )}
+            <span>{copiedJsonKey === 'config' ? 'تم نسخ Config JSON' : 'نسخ Config JSON'}</span>
           </button>
         </div>
       </div>
@@ -351,7 +568,7 @@ export function AdminDashboardView({
 
           <div className="space-y-1.5">
             <label htmlFor="admin-logo-upload" className="block text-xs font-medium text-[#BEBBB5]">
-              شعار OtakuFlQma المرفق (اختياري)
+              شعار OtakuFlQma المخصص (اختياري)
             </label>
             <div className="flex items-center gap-2">
               <input
@@ -381,7 +598,13 @@ export function AdminDashboardView({
             className="inline-flex items-center gap-2 rounded-lg bg-[#E60066] px-5 py-2.5 text-sm font-bold text-white hover:bg-[#FF1A75] min-h-[44px]"
           >
             <Save className="h-4 w-4" />
-            <span>{savingSettings ? 'جاري الحفظ...' : 'حفظ الإعدادات'}</span>
+            <span>
+              {savingSettings
+                ? 'جاري الحفظ...'
+                : isStaticMode
+                  ? 'تطبيق في المعاينة'
+                  : 'حفظ الإعدادات'}
+            </span>
           </button>
           {settingsMsg && <p className="text-xs font-medium text-[#D4AF65]">{settingsMsg}</p>}
         </div>

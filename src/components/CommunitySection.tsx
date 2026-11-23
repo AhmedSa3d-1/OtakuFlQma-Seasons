@@ -1,5 +1,6 @@
 import { ArrowLeft, Users } from 'lucide-react';
 import type { CommunityStats } from '../types/anime';
+import { getLoadedSiteConfig, getRuntimeMode } from '../utils/api';
 
 interface CommunitySectionProps {
   seasonLabelAr: string;
@@ -78,7 +79,11 @@ export function CommunitySection({
               لم تُسجل اختيارات في قاعدة البيانات لهذا الموسم بعد
             </p>
             <p className="mx-auto max-w-md text-sm text-[#BEBBB5]">
-              اختر أول أنمي في قائمتك الآن ليظهر ترتيب مجتمع أوتاكو في القمة بأرقام حقيقية ومباشرة.
+              {getRuntimeMode() === 'static' &&
+              !getLoadedSiteConfig().communityApiBase &&
+              !getLoadedSiteConfig().staticCommunityStatsUrl
+                ? 'تعمل النسخة الحالية بشكل ثابت على GitHub Pages بدون خادم تصويت متصل؛ لا نعرض أي أرقام وهمية، ويمكنك ربط communityApiBase أو staticCommunityStatsUrl في config.json لعرض إحصائيات الجمهور.'
+                : 'اختر أول أنمي في قائمتك الآن ليظهر ترتيب مجتمع أوتاكو في القمة بأرقام حقيقية ومباشرة.'}
             </p>
             <button
               type="button"

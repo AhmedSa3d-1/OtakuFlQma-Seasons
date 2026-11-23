@@ -13,6 +13,8 @@ export interface StoryRenderOptions {
   showTitles: boolean;
   showCount: boolean;
   customLogoUrl?: string | null;
+  socialHandle?: string;
+  socialPlatforms?: string[];
 }
 
 export interface CommunityGraphicOptions {
@@ -21,18 +23,14 @@ export interface CommunityGraphicOptions {
   seasonLabelEn: string;
   format: 'post_1080x1350' | 'story_1080x1920';
   customLogoUrl?: string | null;
+  socialHandle?: string;
+  socialPlatforms?: string[];
 }
 
 const STORY_BG_IMAGES: Record<Exclude<StoryBackgroundTheme, 'obsidian'>, string> = {
-  crimson: '/src/assets/images/story_bg_crimson_1795393451107.jpg',
-  gold: '/src/assets/images/story_bg_gold_1795393451037.jpg',
+  crimson: './src/assets/images/story_bg_crimson_1795393451107.jpg',
+  gold: './src/assets/images/story_bg_gold_1795393451037.jpg',
 };
-
-function getProxiedImageUrl(url: string | null): string | null {
-  if (!url) return null;
-  if (url.startsWith('/') || url.startsWith('data:')) return url;
-  return `/api/proxy-image?url=${encodeURIComponent(url)}`;
-}
 
 function loadImage(src: string): Promise<HTMLImageElement | null> {
   return new Promise((resolve) => {
@@ -42,6 +40,16 @@ function loadImage(src: string): Promise<HTMLImageElement | null> {
     img.onerror = () => resolve(null);
     img.src = src;
   });
+}
+
+async function loadImageSmart(url: string | null): Promise<HTMLImageElement | null> {
+  if (!url) return null;
+  const direct = await loadImage(url);
+  if (direct) return direct;
+  if (url.startsWith('https://')) {
+    return loadImage(`./api/proxy-image?url=${encodeURIComponent(url)}`);
+  }
+  return null;
 }
 
 function drawRoundedRect(
@@ -142,7 +150,7 @@ function drawWrappedTitle(
 }
 
 const OFFICIAL_LOGO_URL =
-  '/assets/aistudio/file_000000009c288246bfcd7daae0e8cb8e_372f86d9.png';
+  './assets/aistudio/file_000000009c288246bfcd7daae0e8cb8e_372f86d9.png';
 
 async function drawBrandHeader(
   ctx: CanvasRenderingContext2D,
@@ -150,7 +158,7 @@ async function drawBrandHeader(
   customLogoUrl?: string | null
 ): Promise<number> {
   const logoSrc = customLogoUrl || OFFICIAL_LOGO_URL;
-  const logoImg = await loadImage(getProxiedImageUrl(logoSrc) || logoSrc);
+  const logoImg = await loadImageSmart(logoSrc);
   if (logoImg) {
     const targetH = 108;
     const targetW = Math.min(320, (logoImg.width / logoImg.height) * targetH);
@@ -253,10 +261,7 @@ export async function renderStoryWishlistCanvas(
   });
 
   const loadedPosters = await Promise.all(
-    options.items.map(async (item) => {
-      const proxied = getProxiedImageUrl(item.coverImage);
-      return proxied ? loadImage(proxied) : null;
-    })
+    options.items.map((item) => loadImageSmart(item.coverImage))
   );
 
   options.items.forEach((item, index) => {
@@ -332,13 +337,20 @@ export async function renderStoryWishlistCanvas(
   ctx.textAlign = 'center';
   ctx.fillText('إيه أكتر أنمي متحمس له؟', WIDTH / 2, footerTop + (options.showCount ? 92 : 66));
 
+  const platformsText = (
+    options.socialPlatforms && options.socialPlatforms.length > 0
+      ? options.socialPlatforms
+      : ['Facebook', 'Instagram', 'Threads']
+  ).join('  •  ');
+  const handleText = options.socialHandle || '@OtakuFlQma';
+
   ctx.font = '500 21px Tajawal, sans-serif';
   ctx.fillStyle = '#BEBBB5';
-  ctx.fillText('Facebook  •  Instagram  •  Threads', WIDTH / 2, footerTop + 134);
+  ctx.fillText(platformsText, WIDTH / 2, footerTop + 134);
 
   ctx.font = '600 22px "IBM Plex Mono", monospace';
   ctx.fillStyle = '#D4AF65';
-  ctx.fillText('@OtakuFlQma', WIDTH / 2, footerTop + 170);
+  ctx.fillText(handleText, WIDTH / 2, footerTop + 170);
 
   const blob = await new Promise<Blob>((resolve, reject) => {
     canvas.toBlob(
@@ -403,10 +415,7 @@ export async function renderCommunityRankingsCanvas(
 
   const topItems = options.stats.topPicks.slice(0, 10);
   const posters = await Promise.all(
-    topItems.map(async (entry) => {
-      const proxied = getProxiedImageUrl(entry.anime?.coverImage ?? null);
-      return proxied ? loadImage(proxied) : null;
-    })
+    topItems.map((entry) => loadImageSmart(entry.anime?.coverImage ?? null))
   );
 
   const listTop = headerBottomY + (isStory ? 140 : 124);
@@ -494,10 +503,16 @@ export async function renderCommunityRankingsCanvas(
   });
 
   const footerY = HEIGHT - (isStory ? 115 : 78);
+  const platformsStr = (
+    options.socialPlatforms && options.socialPlatforms.length > 0
+      ? options.socialPlatforms
+      : ['Facebook', 'Instagram', 'Threads']
+  ).join(' • ');
+  const handleStr = options.socialHandle || '@OtakuFlQma';
   ctx.textAlign = 'center';
   ctx.font = '600 22px "IBM Plex Mono", monospace';
   ctx.fillStyle = '#D4AF65';
-  ctx.fillText('@OtakuFlQma  ·  Facebook • Instagram • Threads', WIDTH / 2, footerY);
+  ctx.fillText(`${handleStr}  ·  ${platformsStr}`, WIDTH / 2, footerY);
 
   const blob = await new Promise<Blob>((resolve, reject) => {
     canvas.toBlob(

@@ -1,0 +1,24 @@
+{
+  "brandName": "OtakuFlQma",
+  "brandNameAr": "أوتاكو في القمة",
+  "logoUrl": "./assets/aistudio/file_000000009c288246bfcd7daae0e8cb8e_372f86d9.png",
+  "activeSeason": "WINTER_2027",
+  "nextSeason": "SPRING_2027",
+  "availableSeasons": [
+    "WINTER_2027",
+    "SPRING_2027",
+    "SUMMER_2027",
+    "FALL_2027",
+    "WINTER_2028",
+    "SPRING_2028",
+    "SUMMER_2028",
+    "FALL_2028"
+  ],
+  "shareText": "دي الأنميات اللي مستنيها الموسم الجديد! 🍿\n\nإيه أكتر أنمي متحمس له؟ وإيه الأنميات اللي في قائمتك؟\n\nاختار أنمياتك وشارك قائمتك معانا من OtakuFlQma.",
+  "social": {
+    "handle": "@OtakuFlQma",
+    "platforms": ["Facebook", "Instagram", "Threads"]
+  },
+  "communityApiBase": "",
+  "staticCommunityStatsUrl": ""
+}

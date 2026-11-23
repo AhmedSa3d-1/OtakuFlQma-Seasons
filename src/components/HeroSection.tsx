@@ -71,7 +71,7 @@ export function HeroSection({
           {/* Visual Showcase Panel */}
           <div className="relative min-h-[280px] lg:min-h-[360px] overflow-hidden rounded-2xl border border-white/10 bg-[#181B22] lg:col-span-5">
             <img
-              src="/src/assets/images/hero_anime_showcase_1795393451746.jpg"
+              src="./src/assets/images/hero_anime_showcase_1795393451746.jpg"
               alt="مشهد إعلان موسم الأنمي الجديد"
               className="h-full w-full object-cover lg:absolute lg:inset-0"
             />

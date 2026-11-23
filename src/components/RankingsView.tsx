@@ -1,7 +1,7 @@
 import { Download, Image as ImageIcon, RefreshCw, Trophy } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import type { CommunityStats } from '../types/anime';
-import { fetchCommunityStats } from '../utils/api';
+import { fetchCommunityStats, getLoadedSiteConfig, getRuntimeMode } from '../utils/api';
 import { renderCommunityRankingsCanvas } from '../utils/canvasRenderer';
 import type { SeasonOption } from '../utils/season';
 
@@ -51,6 +51,7 @@ export function RankingsView({
   const handleGenerateCommunityGraphic = async () => {
     if (!stats || stats.topPicks.length === 0) return;
     setGenerating(true);
+    const siteConfig = getLoadedSiteConfig();
     try {
       const res = await renderCommunityRankingsCanvas({
         stats,
@@ -58,6 +59,8 @@ export function RankingsView({
         seasonLabelEn: selectedSeason.labelEn,
         format: graphicFormat,
         customLogoUrl,
+        socialHandle: siteConfig.social.handle,
+        socialPlatforms: siteConfig.social.platforms,
       });
       setGraphicUrl(res.dataUrl);
     } finally {
@@ -134,7 +137,11 @@ export function RankingsView({
             لا توجد بيانات تصويت مسجلة لموسم {selectedSeason.labelAr} بعد
           </p>
           <p className="text-sm text-[#BEBBB5]">
-            تُحتسب النتائج فور قيام أي زائر بإضافة أنمي إلى قائمته الخاصة دون أي بيانات وهمية.
+            {getRuntimeMode() === 'static' &&
+            !getLoadedSiteConfig().communityApiBase &&
+            !getLoadedSiteConfig().staticCommunityStatsUrl
+              ? 'النسخة الثابتة على GitHub Pages تعمل بدون قاعدة بيانات خادم؛ يمكن ربط communityApiBase أو staticCommunityStatsUrl داخل public/data/config.json لعرض التصويت الحقيقي دون أرقام وهمية.'
+              : 'تُحتسب النتائج فور قيام أي زائر بإضافة أنمي إلى قائمته الخاصة دون أي بيانات وهمية.'}
           </p>
         </div>
       ) : (
