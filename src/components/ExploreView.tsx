@@ -81,18 +81,20 @@ export function ExploreView({
   return (
     <section className="mx-auto max-w-7xl px-4 py-10 sm:px-6 lg:px-8 space-y-7">
       {/* Header & Season Selector */}
-      <div className="flex flex-col gap-4 border-b border-white/[0.08] pb-6 md:flex-row md:items-end md:justify-between">
+      <div className="flex flex-col gap-4 border-b border-[#101318]/10 dark:border-white/[0.08] pb-6 md:flex-row md:items-end md:justify-between">
         <div className="space-y-1.5">
-          <div className="flex items-center gap-3 text-xs font-semibold text-[#D4AF65]">
-            <span aria-hidden="true" className="h-[1px] w-6 bg-[#D4AF65]/80" />
+          <div className="flex items-center gap-3 text-xs font-semibold text-[#9A721E] dark:text-[#D4AF65]">
+            <span aria-hidden="true" className="h-[1px] w-6 bg-[#9A721E]/75 dark:bg-[#D4AF65]/80" />
             <span>دليل الموسم التفاعلي</span>
           </div>
-          <h2 className="font-display text-2xl font-bold text-[#F5F5F5] sm:text-3xl">
+          <h2 className="font-display text-2xl font-bold text-[#101318] dark:text-[#F5F5F5] sm:text-3xl">
             استكشف أنميات الموسم
           </h2>
-          <p className="text-sm text-[#BEBBB5]">
+          <p className="text-sm text-[#4B5563] dark:text-[#BEBBB5]">
             بيانات مباشرة من AniList · آخر تحديث:{' '}
-            <span className="font-mono-nums text-[#F5F5F5]">{formattedUpdated}</span>
+            <span className="font-mono-nums text-[#101318] dark:text-[#F5F5F5]">
+              {formattedUpdated}
+            </span>
           </p>
         </div>
 
@@ -104,7 +106,7 @@ export function ExploreView({
             id="explore-season-select"
             value={selectedSeasonKey}
             onChange={(e) => onSelectSeason(e.target.value)}
-            className="rounded-lg border border-white/15 bg-[#181B22] px-3.5 py-2.5 text-sm font-medium text-[#F5F5F5] min-h-[44px] transition-colors focus:border-[#D4AF65] focus:outline-none"
+            className="rounded-lg border border-[#101318]/15 bg-white px-3.5 py-2.5 text-sm font-medium text-[#101318] dark:border-white/15 dark:bg-[#181B22] dark:text-[#F5F5F5] min-h-[44px] transition-colors focus:border-[#9A721E] dark:focus:border-[#D4AF65] focus:outline-none"
           >
             {seasons.map((s) => (
               <option key={s.key} value={s.key}>
@@ -117,7 +119,7 @@ export function ExploreView({
             type="button"
             onClick={onRefreshSeason}
             disabled={isRefreshing || loading}
-            className="inline-flex items-center gap-2 rounded-lg border border-white/15 bg-[#181B22] px-4 py-2.5 text-sm font-medium text-[#F5F5F5] transition-colors hover:border-[#D4AF65]/60 hover:text-[#D4AF65] disabled:opacity-50 min-h-[44px] whitespace-nowrap"
+            className="inline-flex items-center gap-2 rounded-lg border border-[#101318]/15 bg-white px-4 py-2.5 text-sm font-medium text-[#101318] transition-colors hover:border-[#9A721E]/70 hover:text-[#9A721E] dark:border-white/15 dark:bg-[#181B22] dark:text-[#F5F5F5] dark:hover:border-[#D4AF65]/60 dark:hover:text-[#D4AF65] disabled:opacity-50 min-h-[44px] whitespace-nowrap"
           >
             <RefreshCw className={`h-4 w-4 ${isRefreshing ? 'animate-spin' : ''}`} />
             <span>{isRefreshing ? 'جاري التحديث...' : 'تحديث بيانات الموسم'}</span>
@@ -126,7 +128,7 @@ export function ExploreView({
       </div>
 
       {/* Filter Toolbar */}
-      <div className="rounded-2xl border border-white/[0.09] bg-[#181B22]/90 surface-elevated p-4 sm:p-5 space-y-4">
+      <div className="rounded-2xl border border-[#101318]/10 bg-white dark:border-white/[0.09] dark:bg-[#181B22]/90 surface-elevated p-4 sm:p-5 space-y-4 transition-colors duration-200">
         {/* Category Tabs */}
         <div className="flex flex-wrap items-center gap-2" role="tablist" aria-label="تصنيف الأعمال">
           {CATEGORY_TABS.map((tab) => {
@@ -141,7 +143,7 @@ export function ExploreView({
                 className={`rounded-lg px-4 py-2 text-sm font-semibold transition-all duration-150 min-h-[40px] whitespace-nowrap ${
                   active
                     ? 'bg-[#E60066] text-white shadow-[inset_0_1px_0_0_rgba(255,255,255,0.2)]'
-                    : 'bg-[#101318]/80 text-[#BEBBB5] border border-white/[0.06] hover:border-white/20 hover:text-[#F5F5F5]'
+                    : 'bg-[#EFF1F5] text-[#4B5563] border border-[#101318]/10 hover:border-[#101318]/25 hover:text-[#101318] dark:bg-[#101318]/80 dark:text-[#BEBBB5] dark:border-white/[0.06] dark:hover:border-white/20 dark:hover:text-[#F5F5F5]'
                 }`}
               >
                 {tab.label}
@@ -153,7 +155,7 @@ export function ExploreView({
         {/* Search + Dropdowns */}
         <div className="grid grid-cols-1 gap-3 md:grid-cols-12">
           <div className="relative md:col-span-6">
-            <Search className="pointer-events-none absolute right-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-[#BEBBB5]" />
+            <Search className="pointer-events-none absolute right-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-[#4B5563] dark:text-[#BEBBB5]" />
             <label htmlFor="anime-search" className="sr-only">
               ابحث بالاسم العربي أو الإنجليزي
             </label>
@@ -163,7 +165,7 @@ export function ExploreView({
               value={search}
               onChange={(e) => setSearch(e.target.value)}
               placeholder="ابحث بالاسم العربي أو الإنجليزي أو الاستوديو..."
-              className="w-full rounded-lg border border-white/15 bg-[#101318] py-2.5 pr-10 pl-4 text-sm text-[#F5F5F5] placeholder-[#BEBBB5]/65 min-h-[44px] transition-colors focus:border-[#D4AF65]/70 focus:outline-none"
+              className="w-full rounded-lg border border-[#101318]/15 bg-[#F6F7F9] py-2.5 pr-10 pl-4 text-sm text-[#101318] placeholder-[#6B7280] dark:border-white/15 dark:bg-[#101318] dark:text-[#F5F5F5] dark:placeholder-[#BEBBB5]/65 min-h-[44px] transition-colors focus:border-[#9A721E] dark:focus:border-[#D4AF65]/70 focus:outline-none"
             />
           </div>
 
@@ -175,7 +177,7 @@ export function ExploreView({
               id="genre-filter"
               value={genre}
               onChange={(e) => setGenre(e.target.value)}
-              className="w-full rounded-lg border border-white/15 bg-[#101318] px-3 py-2.5 text-sm text-[#F5F5F5] min-h-[44px] focus:border-[#D4AF65]/70 focus:outline-none"
+              className="w-full rounded-lg border border-[#101318]/15 bg-[#F6F7F9] px-3 py-2.5 text-sm text-[#101318] dark:border-white/15 dark:bg-[#101318] dark:text-[#F5F5F5] min-h-[44px] focus:border-[#9A721E] dark:focus:border-[#D4AF65]/70 focus:outline-none"
             >
               <option value="all">كل التصنيفات</option>
               {availableGenres.map((g) => (
@@ -194,7 +196,7 @@ export function ExploreView({
               id="weekday-filter"
               value={weekday}
               onChange={(e) => setWeekday(e.target.value as 'all' | WeekdayKey)}
-              className="w-full rounded-lg border border-white/15 bg-[#101318] px-3 py-2.5 text-sm text-[#F5F5F5] min-h-[44px] focus:border-[#D4AF65]/70 focus:outline-none"
+              className="w-full rounded-lg border border-[#101318]/15 bg-[#F6F7F9] px-3 py-2.5 text-sm text-[#101318] dark:border-white/15 dark:bg-[#101318] dark:text-[#F5F5F5] min-h-[44px] focus:border-[#9A721E] dark:focus:border-[#D4AF65]/70 focus:outline-none"
             >
               <option value="all">كل أيام العرض</option>
               {(Object.keys(WEEKDAY_LABELS_AR) as WeekdayKey[]).map((dayKey) => (
@@ -213,7 +215,7 @@ export function ExploreView({
               id="sort-filter"
               value={sortBy}
               onChange={(e) => setSortBy(e.target.value as AnimeSortBy)}
-              className="w-full rounded-lg border border-white/15 bg-[#101318] px-3 py-2.5 text-sm text-[#F5F5F5] min-h-[44px] focus:border-[#D4AF65]/70 focus:outline-none"
+              className="w-full rounded-lg border border-[#101318]/15 bg-[#F6F7F9] px-3 py-2.5 text-sm text-[#101318] dark:border-white/15 dark:bg-[#101318] dark:text-[#F5F5F5] min-h-[44px] focus:border-[#9A721E] dark:focus:border-[#D4AF65]/70 focus:outline-none"
             >
               <option value="popularity">الأشهر أولًا</option>
               <option value="releaseDate">تاريخ العرض</option>
@@ -222,10 +224,12 @@ export function ExploreView({
           </div>
         </div>
 
-        <div className="flex items-center justify-between text-xs text-[#BEBBB5]">
+        <div className="flex items-center justify-between text-xs text-[#4B5563] dark:text-[#BEBBB5]">
           <span className="tabular-nums">
-            يعرض <strong className="text-[#F5F5F5]">{filteredItems.length}</strong> من أصل{' '}
-            <strong className="text-[#F5F5F5]">{items.length}</strong> عمل · اضغط على أي بوستر لعرض التفاصيل الكاملة
+            يعرض <strong className="text-[#101318] dark:text-[#F5F5F5]">{filteredItems.length}</strong>{' '}
+            من أصل{' '}
+            <strong className="text-[#101318] dark:text-[#F5F5F5]">{items.length}</strong> عمل ·
+            اضغط على أي بوستر لعرض التفاصيل الكاملة
           </span>
           {(category !== 'all' ||
             genre !== 'all' ||
@@ -235,7 +239,7 @@ export function ExploreView({
             <button
               type="button"
               onClick={resetFilters}
-              className="font-semibold text-[#D4AF65] hover:underline"
+              className="font-semibold text-[#9A721E] dark:text-[#D4AF65] hover:underline"
             >
               إعادة ضبط التصفية
             </button>
@@ -249,13 +253,13 @@ export function ExploreView({
           {Array.from({ length: 10 }).map((_, i) => (
             <div
               key={i}
-              className="aspect-[2/3] w-full animate-pulse rounded-xl border border-white/10 bg-[#181B22]"
+              className="aspect-[2/3] w-full animate-pulse rounded-xl border border-[#101318]/10 bg-[#EFF1F5] dark:border-white/10 dark:bg-[#181B22]"
             />
           ))}
         </div>
       ) : error ? (
-        <div className="rounded-xl border border-[#E60066]/40 bg-[#181B22] p-8 text-center space-y-4">
-          <p className="text-base font-semibold text-[#F5F5F5]">{error}</p>
+        <div className="rounded-xl border border-[#E60066]/40 bg-white dark:bg-[#181B22] p-8 text-center space-y-4">
+          <p className="text-base font-semibold text-[#101318] dark:text-[#F5F5F5]">{error}</p>
           <button
             type="button"
             onClick={onRefreshSeason}
@@ -265,14 +269,14 @@ export function ExploreView({
           </button>
         </div>
       ) : filteredItems.length === 0 ? (
-        <div className="rounded-xl border border-white/10 bg-[#181B22] p-10 text-center space-y-3">
-          <p className="text-base font-semibold text-[#F5F5F5]">
+        <div className="rounded-xl border border-[#101318]/10 bg-white dark:border-white/10 dark:bg-[#181B22] p-10 text-center space-y-3">
+          <p className="text-base font-semibold text-[#101318] dark:text-[#F5F5F5]">
             لم يتم العثور على أنميات تطابق اختيارات البحث الحالية.
           </p>
           <button
             type="button"
             onClick={resetFilters}
-            className="rounded-lg border border-[#D4AF65]/60 px-4 py-2 text-sm font-semibold text-[#D4AF65] hover:bg-[#D4AF65]/10"
+            className="rounded-lg border border-[#9A721E]/60 px-4 py-2 text-sm font-semibold text-[#9A721E] hover:bg-[#9A721E]/10 dark:border-[#D4AF65]/60 dark:text-[#D4AF65] dark:hover:bg-[#D4AF65]/10"
           >
             عرض جميع أنميات الموسم
           </button>

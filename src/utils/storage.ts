@@ -1,5 +1,28 @@
 const PARTICIPANT_KEY = 'otakuflqma_participant_id_v1';
 const WISHLIST_PREFIX = 'otakuflqma_wishlist_v1_';
+export const THEME_STORAGE_KEY = 'otakuflqma_theme_v1';
+
+export type ThemeMode = 'dark' | 'light';
+
+export function loadThemePreference(): ThemeMode {
+  try {
+    const saved = localStorage.getItem(THEME_STORAGE_KEY);
+    if (saved === 'light' || saved === 'dark') {
+      return saved;
+    }
+    return 'dark';
+  } catch {
+    return 'dark';
+  }
+}
+
+export function saveThemePreference(theme: ThemeMode): void {
+  try {
+    localStorage.setItem(THEME_STORAGE_KEY, theme);
+  } catch {
+    // Ignore storage quota errors
+  }
+}
 
 export function getOrCreateParticipantId(): string {
   try {

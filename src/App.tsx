@@ -18,8 +18,6 @@ import {
   fetchBootstrap,
   fetchCommunityStats,
   fetchSeasonData,
-  getLoadedSiteConfig,
-  getRuntimeMode,
   refreshSeasonData,
   syncCommunityPicks,
 } from './utils/api';
@@ -28,7 +26,10 @@ import { buildAvailableSeasons, formatSeasonOption, parseSeasonKey, type SeasonO
 import {
   getOrCreateParticipantId,
   loadSeasonWishlist,
+  loadThemePreference,
   saveSeasonWishlist,
+  saveThemePreference,
+  type ThemeMode,
 } from './utils/storage';
 
 const DEFAULT_SEASONS = buildAvailableSeasons(2027, 3);
@@ -68,8 +69,24 @@ export default function App() {
   const [adminToken, setAdminToken] = useState<string | null>(null);
   const [previewMode, setPreviewMode] = useState(false);
   const [seasonReloadTick, setSeasonReloadTick] = useState(0);
+  const [theme, setTheme] = useState<ThemeMode>(() => loadThemePreference());
 
   const participantId = useMemo(() => getOrCreateParticipantId(), []);
+
+  useEffect(() => {
+    const root = document.documentElement;
+    root.classList.toggle('dark', theme === 'dark');
+    root.style.colorScheme = theme;
+    const metaTheme = document.querySelector('meta[name="theme-color"]');
+    if (metaTheme) {
+      metaTheme.setAttribute('content', theme === 'dark' ? '#101318' : '#F6F7F9');
+    }
+    saveThemePreference(theme);
+  }, [theme]);
+
+  const handleToggleTheme = useCallback(() => {
+    setTheme((prev) => (prev === 'dark' ? 'light' : 'dark'));
+  }, []);
 
   const currentSeasonOption = useMemo(() => {
     const found = seasons.find((s) => s.key === selectedSeasonKey);
@@ -105,7 +122,7 @@ export default function App() {
     setSeasonError(null);
 
     fetchSeasonData(selectedSeasonKey, {
-      includeHidden: previewMode && (getRuntimeMode() === 'static' || Boolean(adminToken)),
+      includeHidden: previewMode && Boolean(adminToken),
       token: adminToken,
     })
       .then((res) => {
@@ -203,7 +220,7 @@ export default function App() {
     setSeasonError(null);
     try {
       const res = await refreshSeasonData(selectedSeasonKey, {
-        includeHidden: previewMode && (getRuntimeMode() === 'static' || Boolean(adminToken)),
+        includeHidden: previewMode && Boolean(adminToken),
         token: adminToken,
       });
       setSeasonItems(res.items);
@@ -247,13 +264,15 @@ export default function App() {
 
   return (
     <MotionConfig reducedMotion="user">
-      <div className="min-h-screen flex flex-col bg-[#101318] text-[#F5F5F5]">
+      <div className="min-h-screen flex flex-col bg-[#F6F7F9] text-[#101318] dark:bg-[#101318] dark:text-[#F5F5F5] transition-colors duration-200">
         <Navbar
           currentView={view}
           onNavigate={handleNavigate}
           wishlistCount={wishlistIds.length}
           customLogoUrl={settings.customLogoUrl}
-          isPreviewMode={previewMode && (getRuntimeMode() === 'static' || Boolean(adminToken))}
+          isPreviewMode={previewMode && Boolean(adminToken)}
+          theme={theme}
+          onToggleTheme={handleToggleTheme}
         />
 
         <main className="flex-1">
@@ -356,12 +375,12 @@ export default function App() {
         {showStickyWishlistBar && (
           <div
             data-testid="sticky-wishlist-bar"
-            className="sticky bottom-0 z-30 border-t border-[#E60066]/40 glass-surface"
+            className="sticky bottom-0 z-30 border-t border-[#E60066]/35 glass-surface"
           >
             <div className="mx-auto flex h-14 max-w-7xl items-center justify-between gap-4 px-4 sm:px-6 lg:px-8">
-              <p className="text-sm font-semibold text-[#F5F5F5] truncate">
+              <p className="text-sm font-semibold text-[#101318] dark:text-[#F5F5F5] truncate">
                 تم اختيار{' '}
-                <span className="font-mono-nums font-bold text-[#FF1A75] tabular-nums">
+                <span className="font-mono-nums font-bold text-[#C80058] dark:text-[#FF1A75] tabular-nums">
                   {wishlistIds.length}
                 </span>{' '}
                 أنمي لموسم {currentSeasonOption.labelAr}
@@ -380,9 +399,9 @@ export default function App() {
         )}
 
         {/* Quiet Editorial Footer */}
-        <footer className="bg-[#101318]">
+        <footer className="bg-[#F6F7F9] dark:bg-[#101318] transition-colors duration-200">
           <div aria-hidden="true" className="gold-hairline" />
-          <div className="mx-auto flex max-w-7xl flex-col gap-4 px-4 py-9 sm:flex-row sm:items-center sm:justify-between sm:px-6 lg:px-8 text-xs text-[#BEBBB5]">
+          <div className="mx-auto flex max-w-7xl flex-col gap-4 px-4 py-9 sm:flex-row sm:items-center sm:justify-between sm:px-6 lg:px-8 text-xs text-[#4B5563] dark:text-[#BEBBB5]">
             <div className="flex items-center gap-3.5">
               <img
                 src={
@@ -393,28 +412,28 @@ export default function App() {
                 className="h-11 w-auto object-contain shrink-0"
               />
               <div className="space-y-1">
-                <p className="font-display text-sm font-bold text-[#F5F5F5]">
-                  {getLoadedSiteConfig().brandName} – {getLoadedSiteConfig().brandNameAr}
+                <p className="font-display text-sm font-bold text-[#101318] dark:text-[#F5F5F5]">
+                  OtakuFlQma – أوتاكو في القمة
                 </p>
                 <p>
-                  اختار أنمياتك.. وشارك حماسك للموسم الجديد! · {getLoadedSiteConfig().social.handle}
+                  اختار أنمياتك.. وشارك حماسك للموسم الجديد! · @OtakuFlQma
                 </p>
               </div>
             </div>
 
             <div className="flex flex-wrap items-center gap-5">
-              <span>{getLoadedSiteConfig().social.platforms.join(' · ')}</span>
+              <span>Facebook · Instagram · Threads</span>
               <button
                 type="button"
                 onClick={() => handleNavigate('rankings')}
-                className="hover:text-[#F5F5F5] transition-colors"
+                className="hover:text-[#101318] dark:hover:text-[#F5F5F5] transition-colors"
               >
                 ترتيب الأنميات
               </button>
               <button
                 type="button"
                 onClick={() => handleNavigate('admin')}
-                className="text-[#D4AF65] hover:underline transition-colors"
+                className="text-[#9A721E] dark:text-[#D4AF65] hover:underline transition-colors font-semibold"
               >
                 لوحة الإدارة
               </button>

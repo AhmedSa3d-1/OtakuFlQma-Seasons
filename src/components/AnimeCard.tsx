@@ -38,8 +38,8 @@ export function AnimeCard({ anime, selected, onToggle, onInspect }: AnimeCardPro
       data-selected={selected ? 'true' : 'false'}
       className={`group relative aspect-[2/3] w-full overflow-hidden rounded-xl border bg-[#101318] transition-all duration-200 hover:-translate-y-1 surface-elevated ${
         selected
-          ? 'border-[#E60066] ring-1 ring-[#E60066]/70 shadow-[0_14px_32px_-14px_rgba(230,0,102,0.65)]'
-          : 'border-white/[0.1] hover:border-white/30'
+          ? 'border-[#E60066] ring-1 ring-[#E60066]/70 shadow-[0_14px_32px_-14px_rgba(230,0,102,0.55)]'
+          : 'border-[#101318]/15 hover:border-[#101318]/35 dark:border-white/[0.1] dark:hover:border-white/30'
       } ${anime.hidden ? 'opacity-60' : ''}`}
     >
       {/* Full-Bleed Poster Trigger */}

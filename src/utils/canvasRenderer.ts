@@ -1,6 +1,5 @@
 import type { AnimeItem, CommunityStats } from '../types/anime';
 import { getDisplayTitle } from './animeFilter';
-import { getRuntimeMode } from './api';
 import { computeStoryGridLayout, type StoryLayoutMode } from './storyLayout';
 
 export type StoryBackgroundTheme = 'obsidian' | 'crimson' | 'gold';
@@ -46,10 +45,8 @@ function loadImage(src: string): Promise<HTMLImageElement | null> {
 async function loadImageSmart(url: string | null): Promise<HTMLImageElement | null> {
   if (!url) return null;
   if (url.startsWith('https://')) {
-    if (getRuntimeMode() === 'server') {
-      const proxied = await loadImage(`./api/proxy-image?url=${encodeURIComponent(url)}`);
-      if (proxied) return proxied;
-    }
+    const proxied = await loadImage(`./api/proxy-image?url=${encodeURIComponent(url)}`);
+    if (proxied) return proxied;
     try {
       const res = await fetch(url, { mode: 'cors', cache: 'no-store' });
       if (res.ok) {
