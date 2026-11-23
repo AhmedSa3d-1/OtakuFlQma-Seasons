@@ -245,11 +245,11 @@ export function ExploreView({
 
       {/* States: Loading / Error / Empty / Grid */}
       {loading ? (
-        <div className="grid grid-cols-1 gap-5 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
-          {Array.from({ length: 8 }).map((_, i) => (
+        <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 sm:gap-4 lg:grid-cols-4 xl:grid-cols-5">
+          {Array.from({ length: 10 }).map((_, i) => (
             <div
               key={i}
-              className="h-[460px] animate-pulse rounded-xl border border-white/10 bg-[#181B22]"
+              className="aspect-[2/3] w-full animate-pulse rounded-xl border border-white/10 bg-[#181B22]"
             />
           ))}
         </div>
@@ -280,7 +280,7 @@ export function ExploreView({
       ) : (
         <div
           data-testid="anime-poster-grid"
-          className="grid grid-cols-1 gap-5 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4"
+          className="grid grid-cols-2 gap-3 sm:grid-cols-3 sm:gap-4 lg:grid-cols-4 xl:grid-cols-5"
         >
           {filteredItems.map((item) => (
             <AnimeCard

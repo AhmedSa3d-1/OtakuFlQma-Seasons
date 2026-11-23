@@ -299,21 +299,37 @@ export async function refreshSeasonData(
     }
   }
 
-  const [live, githubOverrides] = await Promise.all([
+  const [live, githubOverrides, snapshot] = await Promise.all([
     fetchSeasonFromAniListClient(normalizedKey),
     fetchSeasonOverridesJson(normalizedKey),
+    fetchStaticSeasonSnapshot(normalizedKey),
   ]);
-  saveClientSeasonCache(normalizedKey, live.items, live.fetchedAt);
+  const snapshotMap = new Map<number, AnimeItem>();
+  if (snapshot) {
+    for (const snapItem of snapshot.items) {
+      snapshotMap.set(snapItem.id, snapItem);
+    }
+  }
+  const enrichedItems = live.items.map((item) => {
+    const snap = snapshotMap.get(item.id);
+    if (!snap) return item;
+    return {
+      ...item,
+      arabicTitle: item.arabicTitle ?? snap.arabicTitle ?? null,
+      arabicSynopsis: item.arabicSynopsis ?? snap.arabicSynopsis ?? null,
+    };
+  });
+  saveClientSeasonCache(normalizedKey, enrichedItems, live.fetchedAt);
   const activeOverrides = loadDraftOverrides(normalizedKey) ?? githubOverrides;
 
   return {
     seasonKey: normalizedKey,
     season,
     year,
-    items: mergeSeasonOverrides(live.items, activeOverrides, Boolean(options?.includeHidden)),
+    items: mergeSeasonOverrides(enrichedItems, activeOverrides, Boolean(options?.includeHidden)),
     fetchedAt: live.fetchedAt,
     isLive: true,
-    totalBeforeOverrides: live.items.length,
+    totalBeforeOverrides: enrichedItems.length,
   };
 }
 

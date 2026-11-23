@@ -323,10 +323,33 @@ function readPublicOverridesJson(seasonKey: string) {
 }
 
 export function applyOverrides(items: AnimeItem[], seasonKey: string, includeHidden: boolean): AnimeItem[] {
+  const publicSnapshot = readPublicSeasonDataFile(seasonKey);
+  const snapshotMap = new Map<number, AnimeItem>();
+  if (publicSnapshot) {
+    for (const snapItem of publicSnapshot.items) {
+      snapshotMap.set(snapItem.id, snapItem);
+    }
+  }
+
+  const withSnapshotTranslations = items.map((item) => {
+    const snap = snapshotMap.get(item.id);
+    if (!snap) return item;
+    const arabicTitle = item.arabicTitle ?? snap.arabicTitle ?? null;
+    const arabicSynopsis = item.arabicSynopsis ?? snap.arabicSynopsis ?? null;
+    if (arabicTitle === item.arabicTitle && arabicSynopsis === item.arabicSynopsis) {
+      return item;
+    }
+    return {
+      ...item,
+      arabicTitle,
+      arabicSynopsis,
+    };
+  });
+
   const jsonOverrides = readPublicOverridesJson(seasonKey);
   const baseMerged = jsonOverrides
-    ? mergeSeasonOverrides(items, jsonOverrides, true)
-    : items;
+    ? mergeSeasonOverrides(withSnapshotTranslations, jsonOverrides, true)
+    : withSnapshotTranslations;
 
   const overrides = getOverridesForSeason(seasonKey);
   const merged = baseMerged.map((item) => {

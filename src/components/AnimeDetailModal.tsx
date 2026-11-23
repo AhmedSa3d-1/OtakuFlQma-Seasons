@@ -64,20 +64,20 @@ export function AnimeDetailModal({
         exit={{ opacity: 0, scale: 0.97, y: 8 }}
         transition={{ duration: 0.18, ease: [0.16, 1, 0.3, 1] }}
         onClick={(e) => e.stopPropagation()}
-        className="relative w-full max-w-3xl overflow-hidden rounded-2xl border border-white/15 bg-[#181B22] surface-elevated"
+        className="relative w-full max-w-3xl max-h-[90vh] overflow-y-auto md:overflow-hidden rounded-2xl border border-white/15 bg-[#181B22] surface-elevated"
       >
         <button
           type="button"
           onClick={onClose}
           aria-label="إغلاق تفاصيل الأنمي"
-          className="absolute top-4 left-4 z-10 flex h-10 w-10 items-center justify-center rounded-lg border border-white/15 bg-[#101318]/85 text-[#F5F5F5] transition-colors hover:border-[#D4AF65]/60 hover:text-[#D4AF65]"
+          className="absolute top-3 left-3 sm:top-4 sm:left-4 z-10 flex h-10 w-10 items-center justify-center rounded-lg border border-white/15 bg-[#101318]/85 text-[#F5F5F5] transition-colors hover:border-[#D4AF65]/60 hover:text-[#D4AF65]"
         >
           <X className="h-5 w-5" />
         </button>
 
         <div className="grid grid-cols-1 md:grid-cols-12">
           {/* Poster Column */}
-          <div className="relative aspect-[3/4] md:aspect-auto md:col-span-5 bg-[#101318] min-h-[280px]">
+          <div className="relative h-56 sm:h-64 md:h-auto md:min-h-[380px] md:col-span-5 bg-[#101318]">
             {anime.coverImage ? (
               <img
                 src={anime.coverImage}
@@ -92,12 +92,12 @@ export function AnimeDetailModal({
             )}
             <div
               aria-hidden="true"
-              className="pointer-events-none absolute inset-0 bg-gradient-to-t from-[#181B22]/70 via-transparent to-transparent md:bg-gradient-to-l"
+              className="pointer-events-none absolute inset-0 bg-gradient-to-t from-[#181B22]/85 via-transparent to-transparent md:bg-gradient-to-l"
             />
           </div>
 
           {/* Editorial Metadata Column */}
-          <div className="flex flex-col justify-between p-6 sm:p-8 md:col-span-7 space-y-6 max-h-[82vh] overflow-y-auto">
+          <div className="flex flex-col justify-between p-5 sm:p-8 md:col-span-7 space-y-5 md:max-h-[82vh] md:overflow-y-auto">
             <div className="space-y-4">
               <div className="flex flex-wrap items-center gap-2 text-xs font-medium text-[#D4AF65]">
                 {anime.pinned && (
@@ -129,6 +129,7 @@ export function AnimeDetailModal({
               <div>
                 <h3
                   id="anime-detail-title"
+                  dir="auto"
                   className="font-display text-2xl font-bold leading-snug text-[#F5F5F5] text-balance"
                 >
                   {primary}
@@ -160,7 +161,10 @@ export function AnimeDetailModal({
 
               <div className="space-y-2">
                 <p className="text-xs font-semibold text-[#D4AF65]">نبذة القصة</p>
-                <p dir="auto" className="text-sm leading-relaxed text-[#BEBBB5]">
+                <p
+                  dir={anime.arabicSynopsis?.trim() ? 'rtl' : 'auto'}
+                  className="whitespace-pre-line text-sm leading-relaxed text-[#BEBBB5]"
+                >
                   {synopsis}
                 </p>
               </div>
