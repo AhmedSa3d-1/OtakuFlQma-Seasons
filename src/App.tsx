@@ -1,0 +1,409 @@
+import { ArrowLeft } from 'lucide-react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
+import { AboutSection } from './components/AboutSection';
+import { AdminDashboardView } from './components/AdminDashboardView';
+import { CommunitySection } from './components/CommunitySection';
+import { ExploreView } from './components/ExploreView';
+import { HeroSection } from './components/HeroSection';
+import { Navbar, type AppView } from './components/Navbar';
+import { RankingsView } from './components/RankingsView';
+import { WishlistAndStoryView } from './components/WishlistAndStoryView';
+import type {
+  AdminSettings,
+  AnimeItem,
+  CommunityStats,
+} from './types/anime';
+import {
+  fetchBootstrap,
+  fetchCommunityStats,
+  fetchSeasonData,
+  refreshSeasonData,
+  syncCommunityPicks,
+} from './utils/api';
+import { moveWishlistItem, toggleWishlistId } from './utils/animeFilter';
+import { buildAvailableSeasons, formatSeasonOption, parseSeasonKey, type SeasonOption } from './utils/season';
+import {
+  getOrCreateParticipantId,
+  loadSeasonWishlist,
+  saveSeasonWishlist,
+} from './utils/storage';
+
+const DEFAULT_SEASONS = buildAvailableSeasons(2027, 3);
+const DEFAULT_SETTINGS: AdminSettings = {
+  activeSeason: 'WINTER_2027',
+  nextSeason: 'SPRING_2027',
+  customLogoUrl: null,
+  updatedAt: new Date().toISOString(),
+};
+
+const EMPTY_COMMUNITY: CommunityStats = {
+  seasonKey: 'WINTER_2027',
+  totalParticipants: 0,
+  totalSelections: 0,
+  lastUpdatedAt: null,
+  topPicks: [],
+  allRankings: [],
+};
+
+export default function App() {
+  const [view, setView] = useState<AppView>('home');
+  const [seasons, setSeasons] = useState<SeasonOption[]>(DEFAULT_SEASONS);
+  const [settings, setSettings] = useState<AdminSettings>(DEFAULT_SETTINGS);
+  const [selectedSeasonKey, setSelectedSeasonKey] = useState<string>('WINTER_2027');
+
+  const [seasonItems, setSeasonItems] = useState<AnimeItem[]>([]);
+  const [seasonLoading, setSeasonLoading] = useState(true);
+  const [seasonError, setSeasonError] = useState<string | null>(null);
+  const [fetchedAt, setFetchedAt] = useState<string | null>(null);
+  const [isRefreshing, setIsRefreshing] = useState(false);
+
+  const [wishlistIds, setWishlistIds] = useState<number[]>(() =>
+    loadSeasonWishlist('WINTER_2027')
+  );
+  const [communityStats, setCommunityStats] = useState<CommunityStats>(EMPTY_COMMUNITY);
+
+  const [adminToken, setAdminToken] = useState<string | null>(null);
+  const [previewMode, setPreviewMode] = useState(false);
+  const [seasonReloadTick, setSeasonReloadTick] = useState(0);
+
+  const participantId = useMemo(() => getOrCreateParticipantId(), []);
+
+  const currentSeasonOption = useMemo(() => {
+    const found = seasons.find((s) => s.key === selectedSeasonKey);
+    if (found) return found;
+    const parsed = parseSeasonKey(selectedSeasonKey);
+    return formatSeasonOption(parsed.season, parsed.year);
+  }, [seasons, selectedSeasonKey]);
+
+  // Initial bootstrap: active season, logo, available seasons, and real community summary
+  useEffect(() => {
+    let cancelled = false;
+    fetchBootstrap()
+      .then((res) => {
+        if (cancelled) return;
+        setSettings(res.settings);
+        setSeasons(res.availableSeasons);
+        setSelectedSeasonKey(res.settings.activeSeason);
+        setWishlistIds(loadSeasonWishlist(res.settings.activeSeason));
+        setCommunityStats(res.communitySummary);
+      })
+      .catch(() => {
+        // Continue with defaults if bootstrap fails temporarily
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  // Load season anime whenever selectedSeasonKey or previewMode changes
+  useEffect(() => {
+    let cancelled = false;
+    setSeasonLoading(true);
+    setSeasonError(null);
+
+    fetchSeasonData(selectedSeasonKey, {
+      includeHidden: previewMode && Boolean(adminToken),
+      token: adminToken,
+    })
+      .then((res) => {
+        if (cancelled) return;
+        setSeasonItems(res.items);
+        setFetchedAt(res.fetchedAt);
+      })
+      .catch((err: Error) => {
+        if (cancelled) return;
+        setSeasonError(err.message || 'تعذر تحميل بيانات الموسم.');
+      })
+      .finally(() => {
+        if (!cancelled) setSeasonLoading(false);
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [selectedSeasonKey, previewMode, adminToken, seasonReloadTick]);
+
+  // Load and periodically refresh community stats for the active display season
+  useEffect(() => {
+    let cancelled = false;
+    fetchCommunityStats(selectedSeasonKey)
+      .then((stats) => {
+        if (!cancelled) setCommunityStats(stats);
+      })
+      .catch(() => {});
+
+    const interval = setInterval(() => {
+      fetchCommunityStats(selectedSeasonKey)
+        .then((stats) => {
+          if (!cancelled) setCommunityStats(stats);
+        })
+        .catch(() => {});
+    }, 15000);
+
+    return () => {
+      cancelled = true;
+      clearInterval(interval);
+    };
+  }, [selectedSeasonKey, seasonReloadTick]);
+
+  const handleSelectSeason = useCallback((seasonKey: string) => {
+    setSelectedSeasonKey(seasonKey);
+    setWishlistIds(loadSeasonWishlist(seasonKey));
+  }, []);
+
+  const syncToCommunity = useCallback(
+    (seasonKey: string, nextIds: number[]) => {
+      syncCommunityPicks({
+        participantId,
+        seasonKey,
+        animeIds: nextIds,
+      })
+        .then((updatedStats) => {
+          setCommunityStats(updatedStats);
+        })
+        .catch(() => {});
+    },
+    [participantId]
+  );
+
+  const handleToggleWishlist = useCallback(
+    (animeId: number) => {
+      setWishlistIds((prev) => {
+        const next = toggleWishlistId(prev, animeId);
+        saveSeasonWishlist(selectedSeasonKey, next);
+        syncToCommunity(selectedSeasonKey, next);
+        return next;
+      });
+    },
+    [selectedSeasonKey, syncToCommunity]
+  );
+
+  const handleMoveWishlistItem = useCallback(
+    (index: number, direction: 'up' | 'down') => {
+      setWishlistIds((prev) => {
+        const next = moveWishlistItem(prev, index, direction);
+        saveSeasonWishlist(selectedSeasonKey, next);
+        return next;
+      });
+    },
+    [selectedSeasonKey]
+  );
+
+  const handleClearWishlist = useCallback(() => {
+    setWishlistIds([]);
+    saveSeasonWishlist(selectedSeasonKey, []);
+    syncToCommunity(selectedSeasonKey, []);
+  }, [selectedSeasonKey, syncToCommunity]);
+
+  const handleRefreshSeason = useCallback(async () => {
+    setIsRefreshing(true);
+    setSeasonError(null);
+    try {
+      const res = await refreshSeasonData(selectedSeasonKey, {
+        includeHidden: previewMode && Boolean(adminToken),
+        token: adminToken,
+      });
+      setSeasonItems(res.items);
+      setFetchedAt(res.fetchedAt);
+    } catch (err) {
+      setSeasonError((err as Error).message || 'تعذر تحديث بيانات الموسم.');
+    } finally {
+      setIsRefreshing(false);
+    }
+  }, [selectedSeasonKey, previewMode, adminToken]);
+
+  const wishlistItems = useMemo(() => {
+    const map = new Map<number, AnimeItem>();
+    for (const item of seasonItems) {
+      map.set(item.id, item);
+    }
+    return wishlistIds.map((id) => map.get(id)).filter((x): x is AnimeItem => Boolean(x));
+  }, [seasonItems, wishlistIds]);
+
+  const featuredAnime = useMemo(() => {
+    const visible = seasonItems.filter((i) => !i.hidden);
+    const pinned = visible.filter((i) => i.pinned);
+    if (pinned.length >= 3) return pinned.slice(0, 3);
+    const rest = visible.filter((i) => !i.pinned);
+    return [...pinned, ...rest].slice(0, 3);
+  }, [seasonItems]);
+
+  const handleNavigate = (nextView: AppView) => {
+    setView(nextView);
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  };
+
+  const handleSettingsUpdated = (updated: AdminSettings) => {
+    setSettings(updated);
+    setSelectedSeasonKey(updated.activeSeason);
+    setWishlistIds(loadSeasonWishlist(updated.activeSeason));
+  };
+
+  const showStickyWishlistBar =
+    wishlistIds.length > 0 && (view === 'explore' || view === 'home');
+
+  return (
+    <div className="min-h-screen flex flex-col bg-[#101318] text-[#F5F5F5]">
+      <Navbar
+        currentView={view}
+        onNavigate={handleNavigate}
+        wishlistCount={wishlistIds.length}
+        customLogoUrl={settings.customLogoUrl}
+        isPreviewMode={previewMode && Boolean(adminToken)}
+      />
+
+      <main className="flex-1">
+        {view === 'home' && (
+          <>
+            <HeroSection
+              seasonFullLabel={currentSeasonOption.fullLabel}
+              seasonLabelAr={currentSeasonOption.labelAr}
+              totalSeasonAnime={seasonItems.length}
+              wishlistCount={wishlistIds.length}
+              communityStats={communityStats}
+              featuredAnime={featuredAnime}
+              wishlistIds={wishlistIds}
+              onStartSelecting={() => handleNavigate('explore')}
+              onViewRankings={() => handleNavigate('rankings')}
+              onToggleWishlist={handleToggleWishlist}
+            />
+
+            <CommunitySection
+              seasonLabelAr={currentSeasonOption.labelAr}
+              stats={communityStats}
+              onViewAllRankings={() => handleNavigate('rankings')}
+              onStartSelecting={() => handleNavigate('explore')}
+            />
+
+            <AboutSection onStartSelecting={() => handleNavigate('explore')} />
+          </>
+        )}
+
+        {view === 'explore' && (
+          <ExploreView
+            seasons={seasons}
+            selectedSeasonKey={selectedSeasonKey}
+            onSelectSeason={handleSelectSeason}
+            items={seasonItems}
+            loading={seasonLoading}
+            error={seasonError}
+            fetchedAt={fetchedAt}
+            isRefreshing={isRefreshing}
+            onRefreshSeason={handleRefreshSeason}
+            wishlistIds={wishlistIds}
+            onToggleWishlist={handleToggleWishlist}
+          />
+        )}
+
+        {view === 'wishlist' && (
+          <WishlistAndStoryView
+            seasonOption={currentSeasonOption}
+            seasons={seasons}
+            onSelectSeason={handleSelectSeason}
+            wishlistItems={wishlistItems}
+            onMoveItem={handleMoveWishlistItem}
+            onRemoveItem={handleToggleWishlist}
+            onClearAll={handleClearWishlist}
+            onExploreClick={() => handleNavigate('explore')}
+            customLogoUrl={settings.customLogoUrl}
+          />
+        )}
+
+        {view === 'rankings' && (
+          <RankingsView
+            seasons={seasons}
+            initialSeasonKey={selectedSeasonKey}
+            customLogoUrl={settings.customLogoUrl}
+          />
+        )}
+
+        {view === 'about' && (
+          <AboutSection onStartSelecting={() => handleNavigate('explore')} />
+        )}
+
+        {view === 'admin' && (
+          <AdminDashboardView
+            seasons={seasons}
+            settings={settings}
+            adminToken={adminToken}
+            onTokenChange={(tok) => {
+              setAdminToken(tok);
+              if (!tok) setPreviewMode(false);
+            }}
+            onSettingsUpdated={handleSettingsUpdated}
+            previewMode={previewMode}
+            onTogglePreviewMode={() => setPreviewMode((p) => !p)}
+            onOverridesChanged={() => setSeasonReloadTick((t) => t + 1)}
+          />
+        )}
+      </main>
+
+      {/* Compact Sticky Selection Bar (<= 15% mobile height) */}
+      {showStickyWishlistBar && (
+        <div
+          data-testid="sticky-wishlist-bar"
+          className="sticky bottom-0 z-30 border-t border-[#E60066]/40 glass-surface"
+        >
+          <div className="mx-auto flex h-14 max-w-7xl items-center justify-between gap-4 px-4 sm:px-6 lg:px-8">
+            <p className="text-sm font-semibold text-[#F5F5F5] truncate">
+              تم اختيار{' '}
+              <span className="font-mono-nums font-bold text-[#FF1A75] tabular-nums">
+                {wishlistIds.length}
+              </span>{' '}
+              أنمي لموسم {currentSeasonOption.labelAr}
+            </p>
+
+            <button
+              type="button"
+              onClick={() => handleNavigate('wishlist')}
+              className="inline-flex items-center gap-2 rounded-lg bg-[#E60066] px-4 py-2 text-xs sm:text-sm font-bold text-white hover:bg-[#FF1A75] whitespace-nowrap shrink-0"
+            >
+              <span>عرض قائمتي</span>
+              <ArrowLeft className="h-4 w-4" />
+            </button>
+          </div>
+        </div>
+      )}
+
+      {/* Quiet Editorial Footer */}
+      <footer className="border-t border-white/10 bg-[#101318] py-8">
+        <div className="mx-auto flex max-w-7xl flex-col gap-4 px-4 sm:flex-row sm:items-center sm:justify-between sm:px-6 lg:px-8 text-xs text-[#BEBBB5]">
+          <div className="flex items-center gap-3">
+            <img
+              src={
+                settings.customLogoUrl ||
+                '/assets/aistudio/file_000000009c288246bfcd7daae0e8cb8e_372f86d9.png'
+              }
+              alt="شعار أوتاكو في القمة"
+              className="h-11 w-auto object-contain shrink-0"
+            />
+            <div className="space-y-1">
+              <p className="font-display text-sm font-bold text-[#F5F5F5]">
+                OtakuFlQma – أوتاكو في القمة
+              </p>
+              <p>اختار أنمياتك.. وشارك حماسك للموسم الجديد! · @OtakuFlQma</p>
+            </div>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-5">
+            <span>Facebook · Instagram · Threads</span>
+            <button
+              type="button"
+              onClick={() => handleNavigate('rankings')}
+              className="hover:text-[#F5F5F5] transition-colors"
+            >
+              ترتيب الأنميات
+            </button>
+            <button
+              type="button"
+              onClick={() => handleNavigate('admin')}
+              className="text-[#D4AF65] hover:underline transition-colors"
+            >
+              لوحة الإدارة
+            </button>
+          </div>
+        </div>
+      </footer>
+    </div>
+  );
+}

@@ -1,0 +1,6 @@
+{
+  "name": "OtakuFlQma – Anime Wishlist",
+  "description": "اختار أنمياتك.. وشارك حماسك للموسم الجديد! استعرض أنميات الموسم القادم، أنشئ قائمة المشاهدة، وصمّم صورة احترافية لمشاركتها مع أصدقائك.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

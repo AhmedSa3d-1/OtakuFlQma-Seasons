@@ -1,0 +1,284 @@
+import { Download, Image as ImageIcon, RefreshCw, Trophy } from 'lucide-react';
+import { useEffect, useState } from 'react';
+import type { CommunityStats } from '../types/anime';
+import { fetchCommunityStats } from '../utils/api';
+import { renderCommunityRankingsCanvas } from '../utils/canvasRenderer';
+import type { SeasonOption } from '../utils/season';
+
+interface RankingsViewProps {
+  seasons: SeasonOption[];
+  initialSeasonKey: string;
+  customLogoUrl?: string | null;
+}
+
+export function RankingsView({
+  seasons,
+  initialSeasonKey,
+  customLogoUrl,
+}: RankingsViewProps) {
+  const [seasonKey, setSeasonKey] = useState(initialSeasonKey);
+  const [stats, setStats] = useState<CommunityStats | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [graphicFormat, setGraphicFormat] = useState<'post_1080x1350' | 'story_1080x1920'>(
+    'post_1080x1350'
+  );
+  const [graphicUrl, setGraphicUrl] = useState<string | null>(null);
+  const [generating, setGenerating] = useState(false);
+
+  const selectedSeason =
+    seasons.find((s) => s.key === seasonKey) ?? seasons[0];
+
+  const loadStats = async (key: string) => {
+    try {
+      const res = await fetchCommunityStats(key);
+      setStats(res);
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  useEffect(() => {
+    setLoading(true);
+    setGraphicUrl(null);
+    loadStats(seasonKey);
+
+    const timer = setInterval(() => {
+      loadStats(seasonKey);
+    }, 15000);
+    return () => clearInterval(timer);
+  }, [seasonKey]);
+
+  const handleGenerateCommunityGraphic = async () => {
+    if (!stats || stats.topPicks.length === 0) return;
+    setGenerating(true);
+    try {
+      const res = await renderCommunityRankingsCanvas({
+        stats,
+        seasonLabelAr: selectedSeason.labelAr,
+        seasonLabelEn: selectedSeason.labelEn,
+        format: graphicFormat,
+        customLogoUrl,
+      });
+      setGraphicUrl(res.dataUrl);
+    } finally {
+      setGenerating(false);
+    }
+  };
+
+  const handleDownloadGraphic = () => {
+    if (!graphicUrl) return;
+    const link = document.createElement('a');
+    link.href = graphicUrl;
+    link.download = `otakuflqma-community-${seasonKey.toLowerCase()}-${graphicFormat}.png`;
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+  };
+
+  const top3 = stats?.allRankings.slice(0, 3) ?? [];
+
+  return (
+    <section className="mx-auto max-w-7xl px-4 py-10 sm:px-6 lg:px-8 space-y-10">
+      {/* Header */}
+      <div className="flex flex-col gap-4 border-b border-white/10 pb-6 md:flex-row md:items-end md:justify-between">
+        <div className="space-y-1">
+          <h2 className="font-display text-2xl font-bold text-[#F5F5F5] sm:text-3xl">
+            ترتيب الأنميات الأكثر انتظارًا
+          </h2>
+          <p className="text-sm text-[#BEBBB5]">
+            تحديث تلقائي كل 15 ثانية · آخر تحديث:{' '}
+            <span className="font-mono-nums text-[#F5F5F5]">
+              {stats?.lastUpdatedAt
+                ? new Date(stats.lastUpdatedAt).toLocaleString('ar-EG', {
+                    dateStyle: 'medium',
+                    timeStyle: 'short',
+                  })
+                : 'بانتظار مشاركات'}
+            </span>
+          </p>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-3">
+          <label htmlFor="rankings-season-select" className="sr-only">
+            تصفية حسب الموسم
+          </label>
+          <select
+            id="rankings-season-select"
+            value={seasonKey}
+            onChange={(e) => setSeasonKey(e.target.value)}
+            className="rounded-lg border border-white/15 bg-[#181B22] px-3.5 py-2.5 text-sm font-medium text-[#F5F5F5] min-h-[44px]"
+          >
+            {seasons.map((s) => (
+              <option key={s.key} value={s.key}>
+                {s.fullLabel}
+              </option>
+            ))}
+          </select>
+
+          <button
+            type="button"
+            onClick={() => loadStats(seasonKey)}
+            className="inline-flex items-center gap-2 rounded-lg border border-white/15 bg-[#181B22] px-4 py-2.5 text-sm font-medium text-[#F5F5F5] hover:border-[#D4AF65]/60 min-h-[44px]"
+          >
+            <RefreshCw className="h-4 w-4" />
+            <span>تحديث</span>
+          </button>
+        </div>
+      </div>
+
+      {loading ? (
+        <div className="h-64 animate-pulse rounded-2xl bg-[#181B22]" />
+      ) : !stats || stats.allRankings.length === 0 ? (
+        <div className="rounded-2xl border border-white/10 bg-[#181B22] p-12 text-center space-y-2">
+          <p className="font-display text-lg font-bold text-[#F5F5F5]">
+            لا توجد بيانات تصويت مسجلة لموسم {selectedSeason.labelAr} بعد
+          </p>
+          <p className="text-sm text-[#BEBBB5]">
+            تُحتسب النتائج فور قيام أي زائر بإضافة أنمي إلى قائمته الخاصة دون أي بيانات وهمية.
+          </p>
+        </div>
+      ) : (
+        <>
+          {/* Top 3 Podium */}
+          <div className="grid grid-cols-1 gap-5 md:grid-cols-3">
+            {top3.map((entry) => (
+              <div
+                key={entry.animeId}
+                className={`flex items-center gap-4 rounded-2xl border p-4 ${
+                  entry.rank === 1
+                    ? 'border-[#D4AF65] bg-[#1E222B]'
+                    : 'border-[#E60066]/45 bg-[#181B22]'
+                }`}
+              >
+                <div className="relative h-28 w-20 shrink-0 overflow-hidden rounded-lg bg-[#101318]">
+                  {entry.anime?.coverImage && (
+                    <img
+                      src={entry.anime.coverImage}
+                      alt={entry.anime.title}
+                      referrerPolicy="no-referrer"
+                      className="h-full w-full object-cover object-top"
+                    />
+                  )}
+                </div>
+                <div className="min-w-0 flex-1 space-y-1.5">
+                  <div className="flex items-center gap-1.5 text-xs font-bold text-[#D4AF65]">
+                    <Trophy className="h-4 w-4" />
+                    <span>المركز #{entry.rank}</span>
+                  </div>
+                  <h3 className="font-display text-base font-bold text-[#F5F5F5] line-clamp-2">
+                    {entry.anime?.title || `عمل رقم ${entry.animeId}`}
+                  </h3>
+                  <p className="font-mono-nums text-xs text-[#BEBBB5] tabular-nums">
+                    {entry.count} اختيار · {entry.percentage}% من المشاركين
+                  </p>
+                </div>
+              </div>
+            ))}
+          </div>
+
+          {/* Full Ranking List */}
+          <div className="overflow-hidden rounded-2xl border border-white/10 bg-[#181B22]">
+            <div className="border-b border-white/10 px-5 py-4 flex items-center justify-between text-xs text-[#BEBBB5]">
+              <span>الترتيب الكامل ({stats.allRankings.length} عمل)</span>
+              <span className="font-mono-nums tabular-nums">
+                {stats.totalParticipants} مشارك · {stats.totalSelections} اختيار
+              </span>
+            </div>
+
+            <div className="divide-y divide-white/10">
+              {stats.allRankings.map((entry) => (
+                <div key={entry.animeId} className="flex items-center gap-4 px-5 py-3.5">
+                  <span className="font-mono-nums w-10 text-base font-bold text-[#D4AF65] tabular-nums">
+                    #{entry.rank}
+                  </span>
+                  <div className="h-14 w-10 shrink-0 overflow-hidden rounded bg-[#101318]">
+                    {entry.anime?.coverImage && (
+                      <img
+                        src={entry.anime.coverImage}
+                        alt={entry.anime.title}
+                        referrerPolicy="no-referrer"
+                        className="h-full w-full object-cover object-top"
+                      />
+                    )}
+                  </div>
+                  <div className="min-w-0 flex-1">
+                    <p className="font-display text-sm font-bold text-[#F5F5F5] truncate">
+                      {entry.anime?.title || `عمل رقم ${entry.animeId}`}
+                    </p>
+                    <p className="text-xs text-[#BEBBB5] truncate">
+                      {entry.anime?.studios?.[0] || entry.anime?.format || 'أنمي موسمي'}
+                    </p>
+                  </div>
+                  <div className="text-left shrink-0">
+                    <p className="font-mono-nums text-sm font-bold text-[#F5F5F5] tabular-nums">
+                      {entry.percentage}%
+                    </p>
+                    <p className="font-mono-nums text-xs text-[#BEBBB5] tabular-nums">
+                      {entry.count} اختيار
+                    </p>
+                  </div>
+                </div>
+              ))}
+            </div>
+          </div>
+
+          {/* Community Social Export Studio */}
+          <div className="rounded-2xl border border-[#D4AF65]/30 bg-[#181B22] p-6 space-y-5">
+            <div className="flex flex-col gap-4 md:flex-row md:items-center md:justify-between">
+              <div className="space-y-1">
+                <h3 className="font-display text-xl font-bold text-[#F5F5F5]">
+                  اختيارات جمهور أوتاكو في القمة
+                </h3>
+                <p className="text-xs text-[#BEBBB5]">
+                  أنشئ صورة إحصائية احترافية لأكثر 10 أنميات انتظارًا جاهزة للنشر على صفحة @OtakuFlQma.
+                </p>
+              </div>
+
+              <div className="flex flex-wrap items-center gap-3">
+                <select
+                  aria-label="مقاس الصورة الإحصائية"
+                  value={graphicFormat}
+                  onChange={(e) =>
+                    setGraphicFormat(e.target.value as 'post_1080x1350' | 'story_1080x1920')
+                  }
+                  className="rounded-lg border border-white/15 bg-[#101318] px-3 py-2 text-sm text-[#F5F5F5] min-h-[42px]"
+                >
+                  <option value="post_1080x1350">منشور (1080 × 1350)</option>
+                  <option value="story_1080x1920">ستوري (1080 × 1920)</option>
+                </select>
+
+                <button
+                  type="button"
+                  onClick={handleGenerateCommunityGraphic}
+                  disabled={generating}
+                  className="inline-flex items-center gap-2 rounded-lg bg-[#E60066] px-5 py-2.5 text-sm font-bold text-white hover:bg-[#FF1A75] min-h-[42px]"
+                >
+                  <ImageIcon className="h-4 w-4" />
+                  <span>{generating ? 'جاري التوليد...' : 'توليد صورة الإحصائيات'}</span>
+                </button>
+              </div>
+            </div>
+
+            {graphicUrl && (
+              <div className="flex flex-col items-center gap-4 border-t border-white/10 pt-5">
+                <img
+                  src={graphicUrl}
+                  alt="صورة اختيارات جمهور أوتاكو في القمة"
+                  className="max-h-[480px] w-auto rounded-xl border border-white/15"
+                />
+                <button
+                  type="button"
+                  onClick={handleDownloadGraphic}
+                  className="inline-flex items-center gap-2 rounded-lg bg-[#D4AF65] px-5 py-2.5 text-sm font-bold text-[#101318] hover:opacity-90 min-h-[44px]"
+                >
+                  <Download className="h-4 w-4" />
+                  <span>تحميل الصورة الإحصائية</span>
+                </button>
+              </div>
+            )}
+          </div>
+        </>
+      )}
+    </section>
+  );
+}

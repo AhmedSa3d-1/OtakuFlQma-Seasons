@@ -1,0 +1,267 @@
+import { RefreshCw, Search } from 'lucide-react';
+import { useMemo, useState } from 'react';
+import type { AnimeCategory, AnimeItem, WeekdayKey } from '../types/anime';
+import { extractUniqueGenres, filterAndSortAnime } from '../utils/animeFilter';
+import { translateGenre, WEEKDAY_LABELS_AR, type SeasonOption } from '../utils/season';
+import { AnimeCard } from './AnimeCard';
+
+interface ExploreViewProps {
+  seasons: SeasonOption[];
+  selectedSeasonKey: string;
+  onSelectSeason: (seasonKey: string) => void;
+  items: AnimeItem[];
+  loading: boolean;
+  error: string | null;
+  fetchedAt: string | null;
+  isRefreshing: boolean;
+  onRefreshSeason: () => void;
+  wishlistIds: number[];
+  onToggleWishlist: (animeId: number) => void;
+}
+
+const CATEGORY_TABS: Array<{ id: 'all' | AnimeCategory; label: string }> = [
+  { id: 'all', label: 'الكل' },
+  { id: 'new', label: 'أنميات جديدة' },
+  { id: 'new_season', label: 'مواسم جديدة' },
+  { id: 'sequel', label: 'تكملات' },
+  { id: 'movie', label: 'أفلام' },
+];
+
+export function ExploreView({
+  seasons,
+  selectedSeasonKey,
+  onSelectSeason,
+  items,
+  loading,
+  error,
+  fetchedAt,
+  isRefreshing,
+  onRefreshSeason,
+  wishlistIds,
+  onToggleWishlist,
+}: ExploreViewProps) {
+  const [category, setCategory] = useState<'all' | AnimeCategory>('all');
+  const [genre, setGenre] = useState<string>('all');
+  const [weekday, setWeekday] = useState<'all' | WeekdayKey>('all');
+  const [search, setSearch] = useState('');
+
+  const availableGenres = useMemo(() => extractUniqueGenres(items), [items]);
+  const filteredItems = useMemo(
+    () =>
+      filterAndSortAnime(items, {
+        category,
+        genre,
+        weekday,
+        search,
+        includeHidden: false,
+      }),
+    [items, category, genre, weekday, search]
+  );
+
+  const resetFilters = () => {
+    setCategory('all');
+    setGenre('all');
+    setWeekday('all');
+    setSearch('');
+  };
+
+  const formattedUpdated = fetchedAt
+    ? new Date(fetchedAt).toLocaleString('ar-EG', {
+        dateStyle: 'medium',
+        timeStyle: 'short',
+      })
+    : '—';
+
+  return (
+    <section className="mx-auto max-w-7xl px-4 py-10 sm:px-6 lg:px-8 space-y-6">
+      {/* Header & Season Selector */}
+      <div className="flex flex-col gap-4 border-b border-white/10 pb-6 md:flex-row md:items-end md:justify-between">
+        <div className="space-y-1">
+          <h2 className="font-display text-2xl font-bold text-[#F5F5F5] sm:text-3xl">
+            استكشف أنميات الموسم
+          </h2>
+          <p className="text-sm text-[#BEBBB5]">
+            بيانات مباشرة من AniList · آخر تحديث:{' '}
+            <span className="font-mono-nums text-[#F5F5F5]">{formattedUpdated}</span>
+          </p>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-3">
+          <label htmlFor="explore-season-select" className="sr-only">
+            اختر الموسم
+          </label>
+          <select
+            id="explore-season-select"
+            value={selectedSeasonKey}
+            onChange={(e) => onSelectSeason(e.target.value)}
+            className="rounded-lg border border-white/15 bg-[#181B22] px-3.5 py-2.5 text-sm font-medium text-[#F5F5F5] min-h-[44px] focus:border-[#E60066] focus:outline-none"
+          >
+            {seasons.map((s) => (
+              <option key={s.key} value={s.key}>
+                {s.fullLabel}
+              </option>
+            ))}
+          </select>
+
+          <button
+            type="button"
+            onClick={onRefreshSeason}
+            disabled={isRefreshing || loading}
+            className="inline-flex items-center gap-2 rounded-lg border border-white/15 bg-[#181B22] px-4 py-2.5 text-sm font-medium text-[#F5F5F5] transition-colors hover:border-[#D4AF65]/60 hover:text-[#D4AF65] disabled:opacity-50 min-h-[44px] whitespace-nowrap"
+          >
+            <RefreshCw className={`h-4 w-4 ${isRefreshing ? 'animate-spin' : ''}`} />
+            <span>{isRefreshing ? 'جاري التحديث...' : 'تحديث بيانات الموسم'}</span>
+          </button>
+        </div>
+      </div>
+
+      {/* Filter Toolbar */}
+      <div className="rounded-xl border border-white/10 bg-[#181B22] p-4 space-y-4">
+        {/* Category Tabs */}
+        <div className="flex flex-wrap items-center gap-2" role="tablist" aria-label="تصنيف الأعمال">
+          {CATEGORY_TABS.map((tab) => {
+            const active = category === tab.id;
+            return (
+              <button
+                key={tab.id}
+                type="button"
+                role="tab"
+                aria-selected={active}
+                onClick={() => setCategory(tab.id)}
+                className={`rounded-lg px-4 py-2 text-sm font-semibold transition-colors min-h-[40px] whitespace-nowrap ${
+                  active
+                    ? 'bg-[#E60066] text-white'
+                    : 'bg-[#1E222B] text-[#BEBBB5] hover:text-[#F5F5F5]'
+                }`}
+              >
+                {tab.label}
+              </button>
+            );
+          })}
+        </div>
+
+        {/* Search + Dropdowns */}
+        <div className="grid grid-cols-1 gap-3 md:grid-cols-12">
+          <div className="relative md:col-span-6">
+            <Search className="pointer-events-none absolute right-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-[#BEBBB5]" />
+            <label htmlFor="anime-search" className="sr-only">
+              ابحث بالاسم العربي أو الإنجليزي
+            </label>
+            <input
+              id="anime-search"
+              type="search"
+              value={search}
+              onChange={(e) => setSearch(e.target.value)}
+              placeholder="ابحث بالاسم العربي أو الإنجليزي أو الاستوديو..."
+              className="w-full rounded-lg border border-white/15 bg-[#101318] py-2.5 pr-10 pl-4 text-sm text-[#F5F5F5] placeholder-[#BEBBB5]/70 min-h-[44px] focus:border-[#E60066] focus:outline-none"
+            />
+          </div>
+
+          <div className="md:col-span-3">
+            <label htmlFor="genre-filter" className="sr-only">
+              تصفية حسب التصنيف
+            </label>
+            <select
+              id="genre-filter"
+              value={genre}
+              onChange={(e) => setGenre(e.target.value)}
+              className="w-full rounded-lg border border-white/15 bg-[#101318] px-3.5 py-2.5 text-sm text-[#F5F5F5] min-h-[44px] focus:border-[#E60066] focus:outline-none"
+            >
+              <option value="all">كل التصنيفات</option>
+              {availableGenres.map((g) => (
+                <option key={g} value={g}>
+                  {translateGenre(g)} ({g})
+                </option>
+              ))}
+            </select>
+          </div>
+
+          <div className="md:col-span-3">
+            <label htmlFor="weekday-filter" className="sr-only">
+              تصفية حسب يوم العرض
+            </label>
+            <select
+              id="weekday-filter"
+              value={weekday}
+              onChange={(e) => setWeekday(e.target.value as 'all' | WeekdayKey)}
+              className="w-full rounded-lg border border-white/15 bg-[#101318] px-3.5 py-2.5 text-sm text-[#F5F5F5] min-h-[44px] focus:border-[#E60066] focus:outline-none"
+            >
+              <option value="all">كل أيام العرض</option>
+              {(Object.keys(WEEKDAY_LABELS_AR) as WeekdayKey[]).map((dayKey) => (
+                <option key={dayKey} value={dayKey}>
+                  {WEEKDAY_LABELS_AR[dayKey]}
+                </option>
+              ))}
+            </select>
+          </div>
+        </div>
+
+        <div className="flex items-center justify-between text-xs text-[#BEBBB5]">
+          <span className="tabular-nums">
+            يعرض <strong className="text-[#F5F5F5]">{filteredItems.length}</strong> من أصل{' '}
+            <strong className="text-[#F5F5F5]">{items.length}</strong> عمل
+          </span>
+          {(category !== 'all' || genre !== 'all' || weekday !== 'all' || search.trim() !== '') && (
+            <button
+              type="button"
+              onClick={resetFilters}
+              className="font-semibold text-[#D4AF65] hover:underline"
+            >
+              إعادة ضبط التصفية
+            </button>
+          )}
+        </div>
+      </div>
+
+      {/* States: Loading / Error / Empty / Grid */}
+      {loading ? (
+        <div className="grid grid-cols-1 gap-5 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
+          {Array.from({ length: 8 }).map((_, i) => (
+            <div
+              key={i}
+              className="h-[460px] animate-pulse rounded-xl border border-white/10 bg-[#181B22]"
+            />
+          ))}
+        </div>
+      ) : error ? (
+        <div className="rounded-xl border border-[#E60066]/40 bg-[#181B22] p-8 text-center space-y-4">
+          <p className="text-base font-semibold text-[#F5F5F5]">{error}</p>
+          <button
+            type="button"
+            onClick={onRefreshSeason}
+            className="rounded-lg bg-[#E60066] px-5 py-2.5 text-sm font-semibold text-white hover:bg-[#FF1A75]"
+          >
+            إعادة المحاولة
+          </button>
+        </div>
+      ) : filteredItems.length === 0 ? (
+        <div className="rounded-xl border border-white/10 bg-[#181B22] p-10 text-center space-y-3">
+          <p className="text-base font-semibold text-[#F5F5F5]">
+            لم يتم العثور على أنميات تطابق اختيارات البحث الحالية.
+          </p>
+          <button
+            type="button"
+            onClick={resetFilters}
+            className="rounded-lg border border-[#D4AF65]/60 px-4 py-2 text-sm font-semibold text-[#D4AF65] hover:bg-[#D4AF65]/10"
+          >
+            عرض جميع أنميات الموسم
+          </button>
+        </div>
+      ) : (
+        <div
+          data-testid="anime-poster-grid"
+          className="grid grid-cols-1 gap-5 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4"
+        >
+          {filteredItems.map((item) => (
+            <AnimeCard
+              key={item.id}
+              anime={item}
+              selected={wishlistIds.includes(item.id)}
+              onToggle={onToggleWishlist}
+            />
+          ))}
+        </div>
+      )}
+    </section>
+  );
+}
