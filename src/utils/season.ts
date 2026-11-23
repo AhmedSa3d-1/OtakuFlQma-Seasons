@@ -119,6 +119,60 @@ export function formatReleaseDateAr(
   };
 }
 
+export interface ReleaseStatusMeta {
+  dateText: string;
+  statusLabel: string;
+  statusKind: 'official' | 'estimated' | 'tba';
+  isConfirmed: boolean;
+}
+
+export function getReleaseStatusMeta(
+  startDate: { year: number | null; month: number | null; day: number | null },
+  precision: DatePrecision,
+  broadcastOverride?: string | null
+): ReleaseStatusMeta {
+  if (broadcastOverride && broadcastOverride.trim().length > 0) {
+    return {
+      dateText: broadcastOverride.trim(),
+      statusLabel: 'موعد رسمي',
+      statusKind: 'official',
+      isConfirmed: true,
+    };
+  }
+  if (precision === 'exact' && startDate.year && startDate.month && startDate.day) {
+    const monthName = MONTHS_AR[startDate.month - 1] ?? '';
+    return {
+      dateText: `${startDate.day} ${monthName} ${startDate.year}`,
+      statusLabel: 'موعد رسمي',
+      statusKind: 'official',
+      isConfirmed: true,
+    };
+  }
+  if (precision === 'month' && startDate.year && startDate.month) {
+    const monthName = MONTHS_AR[startDate.month - 1] ?? '';
+    return {
+      dateText: `${monthName} ${startDate.year}`,
+      statusLabel: 'موعد تقديري',
+      statusKind: 'estimated',
+      isConfirmed: false,
+    };
+  }
+  if (precision === 'year' && startDate.year) {
+    return {
+      dateText: `${startDate.year}`,
+      statusLabel: 'موعد تقديري',
+      statusKind: 'estimated',
+      isConfirmed: false,
+    };
+  }
+  return {
+    dateText: 'لم يُعلن بعد',
+    statusLabel: 'غير مؤكد',
+    statusKind: 'tba',
+    isConfirmed: false,
+  };
+}
+
 const WEEKDAY_BY_JS_DAY: WeekdayKey[] = [
   'sunday',
   'monday',
@@ -158,8 +212,8 @@ export const WEEKDAY_LABELS_AR: Record<WeekdayKey, string> = {
 export const CATEGORY_LABELS_AR: Record<AnimeCategory, string> = {
   new: 'أنمي جديد',
   new_season: 'موسم جديد',
-  sequel: 'تكملة / خاص',
-  movie: 'فيلم',
+  sequel: 'تكملة أحداث',
+  movie: 'فيلم أنمي',
 };
 
 export const FORMAT_LABELS_AR: Record<string, string> = {

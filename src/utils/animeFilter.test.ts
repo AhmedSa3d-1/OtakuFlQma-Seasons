@@ -5,6 +5,7 @@ import {
   deriveWeekday,
   formatReleaseDateAr,
   getDatePrecision,
+  getReleaseStatusMeta,
   parseSeasonKey,
 } from './season';
 import {
@@ -13,6 +14,7 @@ import {
   moveWishlistItem,
   toggleWishlistId,
 } from './animeFilter';
+import { getPosterMood } from './posterTheme';
 import type { AnimeItem } from '../types/anime';
 
 function makeAnime(overrides: Partial<AnimeItem> = {}): AnimeItem {
@@ -66,6 +68,27 @@ test('formatReleaseDateAr distinguishes official vs estimated vs tba dates', () 
   const tba = formatReleaseDateAr({ year: null, month: null, day: null }, 'tba');
   assert.equal(tba.isConfirmed, false);
   assert.equal(getDatePrecision({ year: 2027, month: null, day: null }), 'year');
+});
+
+test('getReleaseStatusMeta returns structured official, estimated, and unannounced statuses', () => {
+  const official = getReleaseStatusMeta({ year: 2027, month: 1, day: 9 }, 'exact');
+  assert.equal(official.statusKind, 'official');
+  assert.equal(official.statusLabel, 'موعد رسمي');
+
+  const estimated = getReleaseStatusMeta({ year: 2027, month: 4, day: null }, 'month');
+  assert.equal(estimated.statusKind, 'estimated');
+  assert.equal(estimated.statusLabel, 'موعد تقديري');
+
+  const tba = getReleaseStatusMeta({ year: null, month: null, day: null }, 'tba');
+  assert.equal(tba.statusKind, 'tba');
+  assert.equal(tba.dateText, 'لم يُعلن بعد');
+});
+
+test('getPosterMood maps anime genres deterministically to editorial moods', () => {
+  assert.equal(getPosterMood({ id: 10, genres: ['Action', 'Fantasy'], category: 'new' }).mood, 'action');
+  assert.equal(getPosterMood({ id: 11, genres: ['Mystery', 'Drama'], category: 'new' }).mood, 'mystery');
+  assert.equal(getPosterMood({ id: 12, genres: ['Romance'], category: 'new' }).mood, 'romance');
+  assert.equal(getPosterMood({ id: 13, genres: ['Comedy'], category: 'new' }).mood, 'comedy');
 });
 
 test('deriveWeekday computes UTC weekday when exact date exists and tba otherwise', () => {

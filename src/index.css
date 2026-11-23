@@ -40,6 +40,10 @@
     letter-spacing: 0.01em;
   }
 
+  .font-condensed {
+    font-family: 'Barlow Condensed', 'Cairo', system-ui, sans-serif;
+  }
+
   .font-mono-nums {
     font-family: 'IBM Plex Mono', monospace;
     font-variant-numeric: tabular-nums;
@@ -108,8 +112,98 @@
     #101318;
 }
 
+/* Editorial Anime Poster Mood Tokens */
+.poster-card-root {
+  --poster-accent: #D4AF65;
+  --poster-glow: rgba(212, 175, 101, 0.24);
+  --poster-tint: rgba(9, 11, 15, 0.96);
+  --poster-badge-bg: rgba(16, 19, 24, 0.62);
+  --poster-badge-border: rgba(212, 175, 101, 0.45);
+}
+
+.poster-card-root[data-poster-mood="action"] {
+  --poster-accent: #FB7185;
+  --poster-glow: rgba(230, 0, 102, 0.28);
+  --poster-tint: rgba(17, 8, 14, 0.97);
+  --poster-badge-bg: rgba(24, 10, 18, 0.66);
+  --poster-badge-border: rgba(251, 113, 133, 0.5);
+}
+
+.poster-card-root[data-poster-mood="fantasy"] {
+  --poster-accent: #C084FC;
+  --poster-glow: rgba(168, 85, 247, 0.26);
+  --poster-tint: rgba(12, 9, 20, 0.97);
+  --poster-badge-bg: rgba(18, 14, 30, 0.66);
+  --poster-badge-border: rgba(192, 132, 252, 0.48);
+}
+
+.poster-card-root[data-poster-mood="romance"] {
+  --poster-accent: #F472B6;
+  --poster-glow: rgba(244, 114, 182, 0.24);
+  --poster-tint: rgba(19, 10, 16, 0.96);
+  --poster-badge-bg: rgba(26, 14, 22, 0.64);
+  --poster-badge-border: rgba(244, 114, 182, 0.48);
+}
+
+.poster-card-root[data-poster-mood="mystery"] {
+  --poster-accent: #38BDF8;
+  --poster-glow: rgba(56, 189, 248, 0.24);
+  --poster-tint: rgba(7, 13, 20, 0.97);
+  --poster-badge-bg: rgba(10, 18, 28, 0.68);
+  --poster-badge-border: rgba(56, 189, 248, 0.46);
+}
+
+.poster-card-root[data-poster-mood="comedy"] {
+  --poster-accent: #FBBF24;
+  --poster-glow: rgba(251, 191, 36, 0.24);
+  --poster-tint: rgba(16, 13, 8, 0.96);
+  --poster-badge-bg: rgba(24, 19, 11, 0.64);
+  --poster-badge-border: rgba(251, 191, 36, 0.48);
+}
+
+.poster-glass-badge {
+  background: var(--poster-badge-bg);
+  border: 1px solid var(--poster-badge-border);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+}
+
+.poster-scrim {
+  background: linear-gradient(
+    to top,
+    var(--poster-tint) 0%,
+    rgba(9, 11, 15, 0.9) 34%,
+    rgba(9, 11, 15, 0.56) 60%,
+    rgba(9, 11, 15, 0.12) 100%
+  );
+}
+
+.poster-aura-glow {
+  background: radial-gradient(
+    circle at 80% 15%,
+    var(--poster-glow) 0%,
+    transparent 62%
+  );
+}
+
+.poster-gold-divider {
+  height: 1px;
+  background: linear-gradient(
+    270deg,
+    rgba(212, 175, 101, 0.92) 0%,
+    var(--poster-accent) 55%,
+    rgba(212, 175, 101, 0) 100%
+  );
+}
+
 @media (prefers-reduced-motion: reduce) {
   html {
     scroll-behavior: auto;
+  }
+
+  .poster-card-root,
+  .poster-card-root * {
+    transition-duration: 0.01ms !important;
+    animation-duration: 0.01ms !important;
   }
 }

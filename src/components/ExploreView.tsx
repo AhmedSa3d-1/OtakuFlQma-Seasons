@@ -253,7 +253,7 @@ export function ExploreView({
           {Array.from({ length: 10 }).map((_, i) => (
             <div
               key={i}
-              className="aspect-[2/3] w-full animate-pulse rounded-xl border border-[#101318]/10 bg-[#EFF1F5] dark:border-white/10 dark:bg-[#181B22]"
+              className="aspect-[5/8] sm:aspect-[2/3] w-full animate-pulse rounded-xl border border-[#101318]/10 bg-[#EFF1F5] dark:border-white/10 dark:bg-[#181B22]"
             />
           ))}
         </div>
