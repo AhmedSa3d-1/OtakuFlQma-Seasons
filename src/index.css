@@ -36,9 +36,38 @@
 }
 
 .glass-surface {
-  background: rgba(24, 27, 34, 0.78);
-  backdrop-filter: blur(14px);
-  -webkit-backdrop-filter: blur(14px);
+  background: rgba(16, 19, 24, 0.82);
+  backdrop-filter: blur(18px);
+  -webkit-backdrop-filter: blur(18px);
+}
+
+.surface-elevated {
+  box-shadow:
+    inset 0 1px 0 0 rgba(255, 255, 255, 0.06),
+    0 20px 50px -24px rgba(0, 0, 0, 0.75);
+}
+
+.editorial-hero-glow {
+  background:
+    radial-gradient(65% 55% at 80% 18%, rgba(230, 0, 102, 0.14) 0%, rgba(230, 0, 102, 0) 70%),
+    radial-gradient(50% 45% at 15% 75%, rgba(212, 175, 101, 0.09) 0%, rgba(212, 175, 101, 0) 70%),
+    #101318;
+}
+
+.gold-hairline {
+  height: 1px;
+  background: linear-gradient(
+    90deg,
+    rgba(212, 175, 101, 0) 0%,
+    rgba(212, 175, 101, 0.38) 50%,
+    rgba(212, 175, 101, 0) 100%
+  );
+}
+
+.studio-stage {
+  background:
+    radial-gradient(circle at 50% 35%, rgba(230, 0, 102, 0.12) 0%, rgba(16, 19, 24, 0) 65%),
+    #101318;
 }
 
 @media (prefers-reduced-motion: reduce) {

@@ -1,4 +1,5 @@
 import { Menu, X } from 'lucide-react';
+import { motion } from 'motion/react';
 import { useState } from 'react';
 
 export type AppView = 'home' | 'explore' | 'wishlist' | 'rankings' | 'about' | 'admin';
@@ -39,19 +40,19 @@ export function Navbar({
   const logoSrc = customLogoUrl || OFFICIAL_LOGO_URL;
 
   return (
-    <header className="sticky top-0 z-40 border-b border-white/10 glass-surface">
-      <div className="mx-auto flex max-w-7xl items-center justify-between gap-8 px-4 py-2.5 sm:px-6 lg:px-8">
+    <header className="sticky top-0 z-40 border-b border-white/[0.08] glass-surface">
+      <div className="mx-auto flex max-w-7xl items-center justify-between gap-8 px-4 py-3 sm:px-6 lg:px-8">
         {/* Zone 1: Brand Official Logo */}
         <button
           type="button"
           onClick={() => handleSelect('home')}
-          className="flex items-center whitespace-nowrap shrink-0 focus-visible:outline-2 focus-visible:outline-[#FF1A75] rounded-md"
+          className="flex items-center whitespace-nowrap shrink-0 rounded-md transition-opacity duration-150 hover:opacity-90 focus-visible:outline-2 focus-visible:outline-[#FF1A75]"
           aria-label="OtakuFlQma الصفحة الرئيسية"
         >
           <img
             src={logoSrc}
             alt="أوتاكو في القمة - OtakuFlQma"
-            className="h-11 w-auto max-w-[140px] object-contain"
+            className="h-11 w-auto max-w-[144px] object-contain"
           />
         </button>
 
@@ -67,7 +68,7 @@ export function Navbar({
                 key={item.id}
                 type="button"
                 onClick={() => handleSelect(item.id)}
-                className={`relative py-1.5 whitespace-nowrap shrink-0 transition-colors duration-150 focus-visible:outline-2 focus-visible:outline-[#FF1A75] rounded ${
+                className={`relative py-2 whitespace-nowrap shrink-0 transition-colors duration-150 focus-visible:outline-2 focus-visible:outline-[#FF1A75] rounded ${
                   active
                     ? 'text-[#F5F5F5] font-semibold'
                     : 'text-[#BEBBB5] hover:text-[#F5F5F5]'
@@ -75,9 +76,11 @@ export function Navbar({
               >
                 {item.label}
                 {active && (
-                  <span
+                  <motion.span
+                    layoutId="nav-active-underline"
                     aria-hidden="true"
-                    className="absolute inset-x-0 -bottom-0.5 h-0.5 bg-[#E60066] rounded-full"
+                    transition={{ duration: 0.18, ease: [0.16, 1, 0.3, 1] }}
+                    className="absolute inset-x-0 -bottom-0.5 h-[2px] rounded-full bg-gradient-to-l from-[#E60066] to-[#D4AF65]"
                   />
                 )}
               </button>
@@ -90,7 +93,7 @@ export function Navbar({
           <button
             type="button"
             onClick={() => handleSelect('wishlist')}
-            className="hidden md:inline-flex items-center gap-2 rounded-lg bg-[#E60066] px-4 py-2 text-sm font-semibold text-white transition-colors duration-150 hover:bg-[#FF1A75] whitespace-nowrap shrink-0 focus-visible:outline-2 focus-visible:outline-[#D4AF65]"
+            className="hidden md:inline-flex items-center gap-2 rounded-lg bg-[#E60066] px-4 py-2 text-sm font-semibold text-white shadow-[inset_0_1px_0_0_rgba(255,255,255,0.2),0_8px_20px_-8px_rgba(230,0,102,0.7)] transition-all duration-150 hover:bg-[#FF1A75] active:scale-[0.98] whitespace-nowrap shrink-0 focus-visible:outline-2 focus-visible:outline-[#D4AF65]"
           >
             <span>إنشاء صورتي</span>
             <span className="font-mono-nums text-xs text-white/90">({wishlistCount})</span>

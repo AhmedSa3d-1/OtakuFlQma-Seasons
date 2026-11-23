@@ -1,11 +1,14 @@
 import type { AnimeCategory, AnimeItem, WeekdayKey } from '../types/anime';
 
+export type AnimeSortBy = 'popularity' | 'releaseDate' | 'title';
+
 export interface AnimeFilterCriteria {
   category: 'all' | AnimeCategory;
   genre: string;
   weekday: 'all' | WeekdayKey;
   search: string;
   includeHidden?: boolean;
+  sortBy?: AnimeSortBy;
 }
 
 export function getDisplayTitle(item: AnimeItem): { primary: string; secondary: string } {
@@ -56,6 +59,21 @@ export function filterAndSortAnime(
   return filtered.sort((a, b) => {
     if (a.pinned !== b.pinned) {
       return a.pinned ? -1 : 1;
+    }
+    if (criteria.sortBy === 'releaseDate') {
+      const aDate =
+        (a.startDate.year ?? 9999) * 10000 +
+        (a.startDate.month ?? 99) * 100 +
+        (a.startDate.day ?? 99);
+      const bDate =
+        (b.startDate.year ?? 9999) * 10000 +
+        (b.startDate.month ?? 99) * 100 +
+        (b.startDate.day ?? 99);
+      if (aDate !== bDate) return aDate - bDate;
+    } else if (criteria.sortBy === 'title') {
+      const aTitle = getDisplayTitle(a).primary;
+      const bTitle = getDisplayTitle(b).primary;
+      return aTitle.localeCompare(bTitle, 'ar');
     }
     return b.popularity - a.popularity;
   });

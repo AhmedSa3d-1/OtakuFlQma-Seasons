@@ -1,5 +1,6 @@
 import type { AnimeItem, CommunityStats } from '../types/anime';
 import { getDisplayTitle } from './animeFilter';
+import { getRuntimeMode } from './api';
 import { computeStoryGridLayout, type StoryLayoutMode } from './storyLayout';
 
 export type StoryBackgroundTheme = 'obsidian' | 'crimson' | 'gold';
@@ -44,12 +45,26 @@ function loadImage(src: string): Promise<HTMLImageElement | null> {
 
 async function loadImageSmart(url: string | null): Promise<HTMLImageElement | null> {
   if (!url) return null;
-  const direct = await loadImage(url);
-  if (direct) return direct;
   if (url.startsWith('https://')) {
+    if (getRuntimeMode() === 'server') {
+      const proxied = await loadImage(`./api/proxy-image?url=${encodeURIComponent(url)}`);
+      if (proxied) return proxied;
+    }
+    try {
+      const res = await fetch(url, { mode: 'cors', cache: 'no-store' });
+      if (res.ok) {
+        const blob = await res.blob();
+        const objUrl = URL.createObjectURL(blob);
+        const img = await loadImage(objUrl);
+        URL.revokeObjectURL(objUrl);
+        if (img) return img;
+      }
+    } catch {
+      // Fallback below
+    }
     return loadImage(`./api/proxy-image?url=${encodeURIComponent(url)}`);
   }
-  return null;
+  return loadImage(url);
 }
 
 function drawRoundedRect(
@@ -228,10 +243,29 @@ export async function renderStoryWishlistCanvas(
     }
   }
 
-  // Subtle architectural outer hairline
+  // Subtle architectural outer hairline + gold corner ticks
   ctx.strokeStyle = 'rgba(212, 175, 101, 0.24)';
   ctx.lineWidth = 2;
   drawRoundedRect(ctx, 28, 28, WIDTH - 56, HEIGHT - 56, 28);
+  ctx.stroke();
+
+  ctx.strokeStyle = 'rgba(212, 175, 101, 0.65)';
+  ctx.lineWidth = 3;
+  const cornerLen = 34;
+  // Top-left & top-right subtle architectural accents
+  ctx.beginPath();
+  ctx.moveTo(46, 80);
+  ctx.lineTo(46, 46);
+  ctx.lineTo(80, 46);
+  ctx.moveTo(WIDTH - 80, 46);
+  ctx.lineTo(WIDTH - 46, 46);
+  ctx.lineTo(WIDTH - 46, 80);
+  ctx.moveTo(46, HEIGHT - 80);
+  ctx.lineTo(46, HEIGHT - 46);
+  ctx.lineTo(80, HEIGHT - 46);
+  ctx.moveTo(WIDTH - 80, HEIGHT - 46);
+  ctx.lineTo(WIDTH - 46, HEIGHT - 46);
+  ctx.lineTo(WIDTH - 46, HEIGHT - 80);
   ctx.stroke();
 
   // 2. Top Editorial Header
@@ -269,6 +303,15 @@ export async function renderStoryWishlistCanvas(
     if (!cell) return;
     const posterImg = loadedPosters[index];
     const { primary } = getDisplayTitle(item);
+
+    ctx.save();
+    ctx.shadowColor = 'rgba(0, 0, 0, 0.55)';
+    ctx.shadowBlur = 24;
+    ctx.shadowOffsetY = 12;
+    drawRoundedRect(ctx, cell.x, cell.y, cell.width, cell.height, cell.radius);
+    ctx.fillStyle = '#1E222B';
+    ctx.fill();
+    ctx.restore();
 
     ctx.save();
     drawRoundedRect(ctx, cell.x, cell.y, cell.width, cell.height, cell.radius);

@@ -1,4 +1,5 @@
 import { ArrowLeft } from 'lucide-react';
+import { AnimatePresence, motion, MotionConfig } from 'motion/react';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { AboutSection } from './components/AboutSection';
 import { AdminDashboardView } from './components/AdminDashboardView';
@@ -245,17 +246,26 @@ export default function App() {
     wishlistIds.length > 0 && (view === 'explore' || view === 'home');
 
   return (
-    <div className="min-h-screen flex flex-col bg-[#101318] text-[#F5F5F5]">
-      <Navbar
-        currentView={view}
-        onNavigate={handleNavigate}
-        wishlistCount={wishlistIds.length}
-        customLogoUrl={settings.customLogoUrl}
-        isPreviewMode={previewMode && (getRuntimeMode() === 'static' || Boolean(adminToken))}
-      />
+    <MotionConfig reducedMotion="user">
+      <div className="min-h-screen flex flex-col bg-[#101318] text-[#F5F5F5]">
+        <Navbar
+          currentView={view}
+          onNavigate={handleNavigate}
+          wishlistCount={wishlistIds.length}
+          customLogoUrl={settings.customLogoUrl}
+          isPreviewMode={previewMode && (getRuntimeMode() === 'static' || Boolean(adminToken))}
+        />
 
-      <main className="flex-1">
-        {view === 'home' && (
+        <main className="flex-1">
+          <AnimatePresence mode="wait">
+            <motion.div
+              key={view}
+              initial={{ opacity: 0, y: 6 }}
+              animate={{ opacity: 1, y: 0 }}
+              exit={{ opacity: 0, y: -4 }}
+              transition={{ duration: 0.16, ease: [0.16, 1, 0.3, 1] }}
+            >
+              {view === 'home' && (
           <>
             <HeroSection
               seasonFullLabel={currentSeasonOption.fullLabel}
@@ -323,91 +333,95 @@ export default function App() {
           <AboutSection onStartSelecting={() => handleNavigate('explore')} />
         )}
 
-        {view === 'admin' && (
-          <AdminDashboardView
-            seasons={seasons}
-            settings={settings}
-            adminToken={adminToken}
-            onTokenChange={(tok) => {
-              setAdminToken(tok);
-              if (!tok) setPreviewMode(false);
-            }}
-            onSettingsUpdated={handleSettingsUpdated}
-            previewMode={previewMode}
-            onTogglePreviewMode={() => setPreviewMode((p) => !p)}
-            onOverridesChanged={() => setSeasonReloadTick((t) => t + 1)}
-          />
-        )}
-      </main>
+              {view === 'admin' && (
+                <AdminDashboardView
+                  seasons={seasons}
+                  settings={settings}
+                  adminToken={adminToken}
+                  onTokenChange={(tok) => {
+                    setAdminToken(tok);
+                    if (!tok) setPreviewMode(false);
+                  }}
+                  onSettingsUpdated={handleSettingsUpdated}
+                  previewMode={previewMode}
+                  onTogglePreviewMode={() => setPreviewMode((p) => !p)}
+                  onOverridesChanged={() => setSeasonReloadTick((t) => t + 1)}
+                />
+              )}
+            </motion.div>
+          </AnimatePresence>
+        </main>
 
-      {/* Compact Sticky Selection Bar (<= 15% mobile height) */}
-      {showStickyWishlistBar && (
-        <div
-          data-testid="sticky-wishlist-bar"
-          className="sticky bottom-0 z-30 border-t border-[#E60066]/40 glass-surface"
-        >
-          <div className="mx-auto flex h-14 max-w-7xl items-center justify-between gap-4 px-4 sm:px-6 lg:px-8">
-            <p className="text-sm font-semibold text-[#F5F5F5] truncate">
-              تم اختيار{' '}
-              <span className="font-mono-nums font-bold text-[#FF1A75] tabular-nums">
-                {wishlistIds.length}
-              </span>{' '}
-              أنمي لموسم {currentSeasonOption.labelAr}
-            </p>
-
-            <button
-              type="button"
-              onClick={() => handleNavigate('wishlist')}
-              className="inline-flex items-center gap-2 rounded-lg bg-[#E60066] px-4 py-2 text-xs sm:text-sm font-bold text-white hover:bg-[#FF1A75] whitespace-nowrap shrink-0"
-            >
-              <span>عرض قائمتي</span>
-              <ArrowLeft className="h-4 w-4" />
-            </button>
-          </div>
-        </div>
-      )}
-
-      {/* Quiet Editorial Footer */}
-      <footer className="border-t border-white/10 bg-[#101318] py-8">
-        <div className="mx-auto flex max-w-7xl flex-col gap-4 px-4 sm:flex-row sm:items-center sm:justify-between sm:px-6 lg:px-8 text-xs text-[#BEBBB5]">
-          <div className="flex items-center gap-3">
-            <img
-              src={
-                settings.customLogoUrl ||
-                './assets/aistudio/file_000000009c288246bfcd7daae0e8cb8e_372f86d9.png'
-              }
-              alt="شعار أوتاكو في القمة"
-              className="h-11 w-auto object-contain shrink-0"
-            />
-            <div className="space-y-1">
-              <p className="font-display text-sm font-bold text-[#F5F5F5]">
-                {getLoadedSiteConfig().brandName} – {getLoadedSiteConfig().brandNameAr}
+        {/* Compact Sticky Selection Bar (<= 15% mobile height) */}
+        {showStickyWishlistBar && (
+          <div
+            data-testid="sticky-wishlist-bar"
+            className="sticky bottom-0 z-30 border-t border-[#E60066]/40 glass-surface"
+          >
+            <div className="mx-auto flex h-14 max-w-7xl items-center justify-between gap-4 px-4 sm:px-6 lg:px-8">
+              <p className="text-sm font-semibold text-[#F5F5F5] truncate">
+                تم اختيار{' '}
+                <span className="font-mono-nums font-bold text-[#FF1A75] tabular-nums">
+                  {wishlistIds.length}
+                </span>{' '}
+                أنمي لموسم {currentSeasonOption.labelAr}
               </p>
-              <p>
-                اختار أنمياتك.. وشارك حماسك للموسم الجديد! · {getLoadedSiteConfig().social.handle}
-              </p>
+
+              <button
+                type="button"
+                onClick={() => handleNavigate('wishlist')}
+                className="inline-flex items-center gap-2 rounded-lg bg-[#E60066] px-4 py-2 text-xs sm:text-sm font-bold text-white shadow-[inset_0_1px_0_0_rgba(255,255,255,0.2)] hover:bg-[#FF1A75] whitespace-nowrap shrink-0"
+              >
+                <span>عرض قائمتي</span>
+                <ArrowLeft className="h-4 w-4" />
+              </button>
             </div>
           </div>
+        )}
 
-          <div className="flex flex-wrap items-center gap-5">
-            <span>{getLoadedSiteConfig().social.platforms.join(' · ')}</span>
-            <button
-              type="button"
-              onClick={() => handleNavigate('rankings')}
-              className="hover:text-[#F5F5F5] transition-colors"
-            >
-              ترتيب الأنميات
-            </button>
-            <button
-              type="button"
-              onClick={() => handleNavigate('admin')}
-              className="text-[#D4AF65] hover:underline transition-colors"
-            >
-              لوحة الإدارة
-            </button>
+        {/* Quiet Editorial Footer */}
+        <footer className="bg-[#101318]">
+          <div aria-hidden="true" className="gold-hairline" />
+          <div className="mx-auto flex max-w-7xl flex-col gap-4 px-4 py-9 sm:flex-row sm:items-center sm:justify-between sm:px-6 lg:px-8 text-xs text-[#BEBBB5]">
+            <div className="flex items-center gap-3.5">
+              <img
+                src={
+                  settings.customLogoUrl ||
+                  './assets/aistudio/file_000000009c288246bfcd7daae0e8cb8e_372f86d9.png'
+                }
+                alt="شعار أوتاكو في القمة"
+                className="h-11 w-auto object-contain shrink-0"
+              />
+              <div className="space-y-1">
+                <p className="font-display text-sm font-bold text-[#F5F5F5]">
+                  {getLoadedSiteConfig().brandName} – {getLoadedSiteConfig().brandNameAr}
+                </p>
+                <p>
+                  اختار أنمياتك.. وشارك حماسك للموسم الجديد! · {getLoadedSiteConfig().social.handle}
+                </p>
+              </div>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-5">
+              <span>{getLoadedSiteConfig().social.platforms.join(' · ')}</span>
+              <button
+                type="button"
+                onClick={() => handleNavigate('rankings')}
+                className="hover:text-[#F5F5F5] transition-colors"
+              >
+                ترتيب الأنميات
+              </button>
+              <button
+                type="button"
+                onClick={() => handleNavigate('admin')}
+                className="text-[#D4AF65] hover:underline transition-colors"
+              >
+                لوحة الإدارة
+              </button>
+            </div>
           </div>
-        </div>
-      </footer>
-    </div>
+        </footer>
+      </div>
+    </MotionConfig>
   );
 }

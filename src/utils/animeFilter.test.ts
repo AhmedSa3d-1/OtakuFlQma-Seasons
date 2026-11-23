@@ -129,3 +129,30 @@ test('toggleWishlistId and moveWishlistItem update order cleanly', () => {
   ids = toggleWishlistId(ids, 30);
   assert.deepEqual(ids, [10, 20]);
 });
+
+test('filterAndSortAnime supports releaseDate and title sorting while preserving pinned priority', () => {
+  const items = [
+    makeAnime({ id: 1, startDate: { year: 2027, month: 1, day: 20 }, arabicTitle: 'زهرة' }),
+    makeAnime({ id: 2, startDate: { year: 2027, month: 1, day: 5 }, arabicTitle: 'أمل' }),
+    makeAnime({ id: 3, startDate: { year: 2027, month: 2, day: 1 }, pinned: true, arabicTitle: 'مغامرة' }),
+  ];
+
+  const byDate = filterAndSortAnime(items, {
+    category: 'all',
+    genre: 'all',
+    weekday: 'all',
+    search: '',
+    sortBy: 'releaseDate',
+  });
+  assert.deepEqual(byDate.map((i) => i.id), [3, 2, 1]);
+
+  const byTitle = filterAndSortAnime(items, {
+    category: 'all',
+    genre: 'all',
+    weekday: 'all',
+    search: '',
+    sortBy: 'title',
+  });
+  assert.deepEqual(byTitle.map((i) => i.id), [3, 2, 1]);
+});
+

@@ -30,29 +30,32 @@ export function HeroSection({
   const topCommunityPick = communityStats.topPicks[0];
 
   return (
-    <section className="border-b border-white/10 bg-[#101318]">
-      <div className="mx-auto max-w-7xl px-4 py-12 sm:px-6 lg:px-8 lg:py-16">
-        <div className="grid grid-cols-1 gap-8 lg:grid-cols-12 lg:items-stretch">
+    <section className="relative overflow-hidden border-b border-white/[0.08] editorial-hero-glow">
+      <div className="mx-auto max-w-7xl px-4 py-12 sm:px-6 lg:px-8 lg:py-20">
+        <div className="grid grid-cols-1 gap-10 lg:grid-cols-12 lg:items-stretch">
           {/* Editorial Copy Column */}
-          <div className="flex flex-col justify-center space-y-6 lg:col-span-7">
-            <div className="space-y-2">
-              <p className="text-sm font-semibold text-[#D4AF65]">
-                الموسم القادم: <span dir="ltr">{seasonFullLabel}</span>
-              </p>
-              <h1 className="font-display text-4xl font-extrabold leading-tight text-[#F5F5F5] sm:text-5xl text-balance">
+          <div className="flex flex-col justify-center space-y-6 lg:col-span-6">
+            <div className="space-y-3">
+              <div className="flex items-center gap-3 text-sm font-semibold text-[#D4AF65]">
+                <span aria-hidden="true" className="h-[1px] w-7 bg-[#D4AF65]/80" />
+                <p>
+                  الموسم القادم: <span dir="ltr">{seasonFullLabel}</span>
+                </p>
+              </div>
+              <h1 className="font-display text-4xl font-extrabold leading-[1.15] text-[#F5F5F5] sm:text-5xl lg:text-[3.25rem] text-balance">
                 إيه الأنميات اللي مستنيها الموسم الجاي؟
               </h1>
             </div>
 
-            <p className="max-w-2xl text-base leading-relaxed text-[#BEBBB5] sm:text-lg">
+            <p className="max-w-xl text-base leading-relaxed text-[#BEBBB5] sm:text-lg">
               اكتشف أنميات الموسم الجديد، اختار الأعمال اللي ناوي تتابعها، وشارك قائمتك مع أصحابك!
             </p>
 
-            <div className="flex flex-wrap items-center gap-4 pt-1">
+            <div className="flex flex-wrap items-center gap-4 pt-2">
               <button
                 type="button"
                 onClick={onStartSelecting}
-                className="inline-flex items-center gap-2 rounded-lg bg-[#E60066] px-6 py-3 text-base font-bold text-white transition-colors duration-150 hover:bg-[#FF1A75] min-h-[44px] whitespace-nowrap focus-visible:outline-2 focus-visible:outline-[#D4AF65]"
+                className="inline-flex items-center gap-2.5 rounded-lg bg-[#E60066] px-6 py-3.5 text-base font-bold text-white shadow-[inset_0_1px_0_0_rgba(255,255,255,0.22),0_12px_28px_-10px_rgba(230,0,102,0.75)] transition-all duration-150 hover:bg-[#FF1A75] hover:-translate-y-0.5 active:scale-[0.98] min-h-[46px] whitespace-nowrap focus-visible:outline-2 focus-visible:outline-[#D4AF65]"
               >
                 <span>ابدأ اختيار أنمياتك</span>
                 <ArrowLeft className="h-4 w-4" />
@@ -61,7 +64,7 @@ export function HeroSection({
               <button
                 type="button"
                 onClick={onViewRankings}
-                className="inline-flex items-center gap-2 rounded-lg border border-white/15 bg-[#181B22] px-5 py-3 text-sm font-semibold text-[#F5F5F5] transition-colors duration-150 hover:border-[#D4AF65]/60 hover:text-[#D4AF65] min-h-[44px] whitespace-nowrap"
+                className="inline-flex items-center gap-2 rounded-lg border border-white/15 bg-[#181B22]/90 px-5 py-3.5 text-sm font-semibold text-[#F5F5F5] transition-all duration-150 hover:border-[#D4AF65]/60 hover:text-[#D4AF65] active:scale-[0.98] min-h-[46px] whitespace-nowrap"
               >
                 <span>شاهد ترتيب الجمهور</span>
               </button>
@@ -69,24 +72,24 @@ export function HeroSection({
           </div>
 
           {/* Visual Showcase Panel */}
-          <div className="relative min-h-[280px] lg:min-h-[360px] overflow-hidden rounded-2xl border border-white/10 bg-[#181B22] lg:col-span-5">
+          <div className="relative min-h-[300px] lg:min-h-[400px] overflow-hidden rounded-2xl border border-white/[0.12] bg-[#181B22] surface-elevated lg:col-span-6">
             <img
               src="./src/assets/images/hero_anime_showcase_1795393451746.jpg"
               alt="مشهد إعلان موسم الأنمي الجديد"
-              className="h-full w-full object-cover lg:absolute lg:inset-0"
+              className="absolute inset-0 h-full w-full object-cover"
             />
             <div
               aria-hidden="true"
-              className="absolute inset-0 bg-gradient-to-t from-[#101318] via-[#101318]/65 to-transparent"
+              className="absolute inset-0 bg-gradient-to-t from-[#101318] via-[#101318]/65 to-[#101318]/15"
             />
-            <div className="relative z-10 flex h-full flex-col justify-end p-5 space-y-3">
+            <div className="relative z-10 flex h-full flex-col justify-end p-5 sm:p-6 space-y-3.5">
               <div className="flex items-center justify-between text-xs text-[#D4AF65]">
                 <span className="font-semibold">أبرز أعمال {seasonLabelAr}</span>
-                <span>اختيار سريع</span>
+                <span className="text-[#BEBBB5]">اختيار سريع</span>
               </div>
 
               {featuredAnime.length > 0 ? (
-                <div className="grid grid-cols-3 gap-2.5">
+                <div className="grid grid-cols-3 gap-3">
                   {featuredAnime.slice(0, 3).map((item) => {
                     const isPicked = wishlistIds.includes(item.id);
                     const { primary } = getDisplayTitle(item);
@@ -95,10 +98,10 @@ export function HeroSection({
                         key={item.id}
                         type="button"
                         onClick={() => onToggleWishlist(item.id)}
-                        className={`group relative overflow-hidden rounded-lg border text-right transition-all ${
+                        className={`group relative overflow-hidden rounded-xl border text-right transition-all duration-200 hover:-translate-y-1 ${
                           isPicked
-                            ? 'border-[#E60066] ring-1 ring-[#E60066]'
-                            : 'border-white/15 hover:border-white/40'
+                            ? 'border-[#E60066] ring-1 ring-[#E60066] shadow-[0_12px_24px_-10px_rgba(230,0,102,0.55)]'
+                            : 'border-white/15 hover:border-[#D4AF65]/60'
                         }`}
                       >
                         <div className="aspect-[3/4] w-full bg-[#1E222B]">
@@ -107,15 +110,15 @@ export function HeroSection({
                               src={item.coverImage}
                               alt={primary}
                               referrerPolicy="no-referrer"
-                              className="h-full w-full object-cover object-top"
+                              className="h-full w-full object-cover object-top transition-transform duration-300 group-hover:scale-105"
                             />
                           )}
                         </div>
-                        <div className="absolute inset-x-0 bottom-0 bg-gradient-to-t from-black/95 via-black/70 to-transparent p-2">
+                        <div className="absolute inset-x-0 bottom-0 bg-gradient-to-t from-[#101318] via-[#101318]/85 to-transparent p-2.5 pt-8">
                           <p className="text-[11px] font-bold text-[#F5F5F5] line-clamp-1">
                             {primary}
                           </p>
-                          <span className="mt-0.5 inline-flex items-center gap-1 text-[10px] font-semibold text-[#D4AF65]">
+                          <span className="mt-1 inline-flex items-center gap-1 text-[10px] font-semibold text-[#D4AF65]">
                             {isPicked ? (
                               <>
                                 <Check className="h-3 w-3 text-[#FF1A75]" />
@@ -124,7 +127,7 @@ export function HeroSection({
                             ) : (
                               <>
                                 <Plus className="h-3 w-3" />
-                                <span>أضف</span>
+                                <span>أضف للقائمة</span>
                               </>
                             )}
                           </span>
@@ -142,35 +145,35 @@ export function HeroSection({
           </div>
         </div>
 
-        {/* Full-Width Interactive Stats Row */}
-        <div className="mt-8 grid grid-cols-1 gap-4 sm:grid-cols-3">
-          <div className="rounded-xl border border-white/10 bg-[#181B22] px-5 py-4">
+        {/* Full-Width Architectural Horizon KPI Strip */}
+        <div className="mt-10 overflow-hidden rounded-2xl border border-white/[0.09] bg-[#181B22]/90 surface-elevated grid grid-cols-1 divide-y divide-white/[0.08] sm:grid-cols-3 sm:divide-y-0 sm:divide-x sm:divide-x-reverse">
+          <div className="px-6 py-5">
             <p className="text-xs font-medium text-[#BEBBB5]">أنميات {seasonLabelAr}</p>
-            <p className="mt-1 font-mono-nums text-2xl font-bold text-[#F5F5F5] tabular-nums">
+            <p className="mt-1.5 font-mono-nums text-2xl font-bold text-[#F5F5F5] tabular-nums">
               {totalSeasonAnime}
             </p>
           </div>
 
-          <div className="rounded-xl border border-white/10 bg-[#181B22] px-5 py-4">
+          <div className="px-6 py-5">
             <p className="text-xs font-medium text-[#BEBBB5]">الأعمال التي اخترتها</p>
-            <p className="mt-1 font-mono-nums text-2xl font-bold text-[#E60066] tabular-nums">
+            <p className="mt-1.5 font-mono-nums text-2xl font-bold text-[#E60066] tabular-nums">
               {wishlistCount}
             </p>
           </div>
 
-          <div className="rounded-xl border border-white/10 bg-[#181B22] px-5 py-4">
+          <div className="px-6 py-5">
             <p className="text-xs font-medium text-[#BEBBB5]">
               {topCommunityPick ? 'الأكثر انتظارًا في المجتمع' : 'المشاركون في الاستفتاء'}
             </p>
             {topCommunityPick ? (
-              <p className="mt-1 text-base font-bold text-[#D4AF65] truncate">
+              <p className="mt-1.5 text-base font-bold text-[#D4AF65] truncate">
                 {topCommunityPick.anime?.title || `#${topCommunityPick.animeId}`}{' '}
                 <span className="font-mono-nums text-xs text-[#BEBBB5]">
                   ({topCommunityPick.count} اختيار)
                 </span>
               </p>
             ) : (
-              <p className="mt-1 font-mono-nums text-2xl font-bold text-[#D4AF65] tabular-nums">
+              <p className="mt-1.5 font-mono-nums text-2xl font-bold text-[#D4AF65] tabular-nums">
                 {communityStats.totalParticipants}
               </p>
             )}

@@ -83,8 +83,12 @@ export function RankingsView({
   return (
     <section className="mx-auto max-w-7xl px-4 py-10 sm:px-6 lg:px-8 space-y-10">
       {/* Header */}
-      <div className="flex flex-col gap-4 border-b border-white/10 pb-6 md:flex-row md:items-end md:justify-between">
-        <div className="space-y-1">
+      <div className="flex flex-col gap-4 border-b border-white/[0.08] pb-6 md:flex-row md:items-end md:justify-between">
+        <div className="space-y-1.5">
+          <div className="flex items-center gap-3 text-xs font-semibold text-[#D4AF65]">
+            <span aria-hidden="true" className="h-[1px] w-6 bg-[#D4AF65]/80" />
+            <span>استفتاء الجمهور المباشر</span>
+          </div>
           <h2 className="font-display text-2xl font-bold text-[#F5F5F5] sm:text-3xl">
             ترتيب الأنميات الأكثر انتظارًا
           </h2>
@@ -151,9 +155,9 @@ export function RankingsView({
             {top3.map((entry) => (
               <div
                 key={entry.animeId}
-                className={`flex items-center gap-4 rounded-2xl border p-4 ${
+                className={`flex items-center gap-4 rounded-2xl border p-4 surface-elevated ${
                   entry.rank === 1
-                    ? 'border-[#D4AF65] bg-[#1E222B]'
+                    ? 'border-[#D4AF65]/70 bg-[#1E222B]'
                     : 'border-[#E60066]/45 bg-[#181B22]'
                 }`}
               >
@@ -184,7 +188,7 @@ export function RankingsView({
           </div>
 
           {/* Full Ranking List */}
-          <div className="overflow-hidden rounded-2xl border border-white/10 bg-[#181B22]">
+          <div className="overflow-hidden rounded-2xl border border-white/[0.09] bg-[#181B22] surface-elevated">
             <div className="border-b border-white/10 px-5 py-4 flex items-center justify-between text-xs text-[#BEBBB5]">
               <span>الترتيب الكامل ({stats.allRankings.length} عمل)</span>
               <span className="font-mono-nums tabular-nums">
