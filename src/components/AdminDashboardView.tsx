@@ -1,36 +1,85 @@
 import {
+  Activity,
+  AlertCircle,
+  Bell,
+  CalendarRange,
+  CheckCircle2,
+  ClipboardCheck,
+  Database,
   Eye,
   EyeOff,
+  FileEdit,
+  Film,
+  KeyRound,
+  LayoutDashboard,
   Lock,
-  Pin,
-  RotateCcw,
-  Save,
+  LogOut,
+  Menu,
+  PanelRightClose,
+  PanelRightOpen,
   Search,
+  Settings as SettingsIcon,
+  Shield,
+  Users,
+  X,
 } from 'lucide-react';
-import { useEffect, useMemo, useState } from 'react';
-import type { AdminSettings, AnimeItem } from '../types/anime';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import type {
+  AdminSessionUser,
+  AdminSettings,
+  SiteConfigSettings,
+} from '../types/anime';
 import {
   claimAdminPasscode,
   fetchAdminAuthStatus,
-  fetchSeasonData,
+  fetchAdminNotifications,
+  fetchGlobalAdminSearch,
   loginAdminPasscode,
-  resetAnimeOverrideApi,
-  saveAdminSettingsApi,
-  saveAnimeOverrideApi,
+  type GlobalSearchResponse,
 } from '../utils/api';
-import { getDisplayTitle } from '../utils/animeFilter';
 import type { SeasonOption } from '../utils/season';
+import { AdminActivityLogs } from './admin/AdminActivityLogs';
+import { AdminAnimeManager } from './admin/AdminAnimeManager';
+import { AdminCommunityManager } from './admin/AdminCommunityManager';
+import { AdminContentManager } from './admin/AdminContentManager';
+import { AdminDataBackup } from './admin/AdminDataBackup';
+import { AdminNotifications } from './admin/AdminNotifications';
+import { AdminOverview } from './admin/AdminOverview';
+import { AdminReviewQuality } from './admin/AdminReviewQuality';
+import { AdminSeasonsManager } from './admin/AdminSeasonsManager';
+import { AdminSettingsPanel } from './admin/AdminSettingsPanel';
+import { AdminUsersRoles } from './admin/AdminUsersRoles';
+import { ROLE_LABELS_AR, type AdminSectionId } from './admin/adminTypes';
 
 interface AdminDashboardViewProps {
   seasons: SeasonOption[];
   settings: AdminSettings;
   adminToken: string | null;
   onTokenChange: (token: string | null) => void;
-  onSettingsUpdated: (settings: AdminSettings) => void;
+  onSettingsUpdated: (settings: AdminSettings, siteConfig?: SiteConfigSettings) => void;
   previewMode: boolean;
   onTogglePreviewMode: () => void;
   onOverridesChanged: () => void;
 }
+
+const NAV_ITEMS: Array<{
+  id: AdminSectionId;
+  label: string;
+  icon: typeof LayoutDashboard;
+  group: 'core' | 'cms' | 'system';
+}> = [
+  { id: 'overview', label: 'النظرة العامة', icon: LayoutDashboard, group: 'core' },
+  { id: 'anime', label: 'إدارة الأنميات', icon: Film, group: 'core' },
+  { id: 'seasons', label: 'المواسم والجدول', icon: CalendarRange, group: 'core' },
+  { id: 'community', label: 'المجتمع والتصويت', icon: Users, group: 'core' },
+  { id: 'content', label: 'المحتوى والصفحات', icon: FileEdit, group: 'cms' },
+  { id: 'review', label: 'المراجعة والجودة', icon: ClipboardCheck, group: 'cms' },
+  { id: 'notifications', label: 'الإشعارات', icon: Bell, group: 'cms' },
+  { id: 'users', label: 'الفريق والصلاحيات', icon: Shield, group: 'system' },
+  { id: 'logs', label: 'سجل النشاطات', icon: Activity, group: 'system' },
+  { id: 'backup', label: 'البيانات والنسخ', icon: Database, group: 'system' },
+  { id: 'settings', label: 'الإعدادات العامة', icon: SettingsIcon, group: 'system' },
+];
 
 export function AdminDashboardView({
   seasons,
@@ -42,573 +91,720 @@ export function AdminDashboardView({
   onTogglePreviewMode,
   onOverridesChanged,
 }: AdminDashboardViewProps) {
+  const [authChecking, setAuthChecking] = useState(true);
   const [needsSetup, setNeedsSetup] = useState(false);
-  const [checkingAuth, setCheckingAuth] = useState(true);
-  const [passcode, setPasscode] = useState('');
+  const [sessionUser, setSessionUser] = useState<AdminSessionUser | null>(null);
+
+  // Auth Inputs
+  const [usernameInput, setUsernameInput] = useState('');
+  const [displayNameInput, setDisplayNameInput] = useState('');
+  const [passcodeInput, setPasscodeInput] = useState('');
   const [authError, setAuthError] = useState<string | null>(null);
+  const [authLoading, setAuthLoading] = useState(false);
 
-  const [activeSeason, setActiveSeason] = useState(settings.activeSeason);
-  const [nextSeason, setNextSeason] = useState(settings.nextSeason);
-  const [customLogoUrl, setCustomLogoUrl] = useState(settings.customLogoUrl ?? '');
-  const [savingSettings, setSavingSettings] = useState(false);
-  const [settingsMsg, setSettingsMsg] = useState<string | null>(null);
+  // Shell State
+  const [activeSection, setActiveSection] = useState<AdminSectionId>('overview');
+  const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
+  const [mobileDrawerOpen, setMobileDrawerOpen] = useState(false);
+  const [unreadNotifications, setUnreadNotifications] = useState(0);
 
-  const [manageSeasonKey, setManageSeasonKey] = useState(settings.activeSeason);
-  const [animeList, setAnimeList] = useState<AnimeItem[]>([]);
-  const [loadingAnime, setLoadingAnime] = useState(false);
+  // Cross-section focus state
+  const [animeFocusSeason, setAnimeFocusSeason] = useState<string>(settings.activeSeason);
+  const [animeFocusId, setAnimeFocusId] = useState<number | null>(null);
+
+  // Global Search
   const [searchQuery, setSearchQuery] = useState('');
+  const [searchResults, setSearchResults] = useState<GlobalSearchResponse | null>(null);
+  const [searching, setSearching] = useState(false);
+  const [searchOpen, setSearchOpen] = useState(false);
+  const searchBoxRef = useRef<HTMLDivElement>(null);
 
-  const [editingAnime, setEditingAnime] = useState<AnimeItem | null>(null);
-  const [editArabicTitle, setEditArabicTitle] = useState('');
-  const [editArabicSynopsis, setEditArabicSynopsis] = useState('');
-  const [editBroadcast, setEditBroadcast] = useState('');
-  const [savingOverride, setSavingOverride] = useState(false);
+  // Toast Feedback
+  const [toast, setToast] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
+
+  const showToast = useCallback((type: 'success' | 'error', text: string) => {
+    setToast({ type, text });
+  }, []);
 
   useEffect(() => {
+    if (!toast) return;
+    const t = setTimeout(() => setToast(null), 4200);
+    return () => clearTimeout(t);
+  }, [toast]);
+
+  const onTokenChangeRef = useRef(onTokenChange);
+  onTokenChangeRef.current = onTokenChange;
+  const verifiedTokenRef = useRef<string | null>(null);
+
+  // Verify auth session only when adminToken actually changes
+  useEffect(() => {
+    if (adminToken && verifiedTokenRef.current === adminToken) {
+      setAuthChecking(false);
+      return;
+    }
+
     let cancelled = false;
+    setAuthChecking((prev) => (sessionUser ? prev : true));
     fetchAdminAuthStatus(adminToken)
       .then((res) => {
         if (cancelled) return;
         setNeedsSetup(res.needsSetup);
-        if (!res.authenticated && adminToken) {
-          onTokenChange(null);
+        if (res.authenticated && res.user) {
+          verifiedTokenRef.current = adminToken;
+          setSessionUser(res.user);
+        } else {
+          verifiedTokenRef.current = null;
+          setSessionUser(null);
+          if (adminToken) onTokenChangeRef.current(null);
         }
       })
       .catch(() => {
-        // Ignore network errors cleanly
+        if (!cancelled) {
+          verifiedTokenRef.current = null;
+          setSessionUser(null);
+        }
       })
       .finally(() => {
-        if (!cancelled) setCheckingAuth(false);
+        if (!cancelled) setAuthChecking(false);
       });
     return () => {
       cancelled = true;
     };
-  }, [adminToken, onTokenChange]);
+  }, [adminToken]);
 
-  const loadManageSeason = async (key: string, token: string | null) => {
-    setLoadingAnime(true);
-    try {
-      const res = await fetchSeasonData(key, { includeHidden: true, token });
-      setAnimeList(res.items);
-    } finally {
-      setLoadingAnime(false);
-    }
-  };
-
+  // Load unread notifications count when logged in
   useEffect(() => {
-    if (adminToken) {
-      loadManageSeason(manageSeasonKey, adminToken);
+    if (!adminToken || !sessionUser) return;
+    let cancelled = false;
+    fetchAdminNotifications(adminToken)
+      .then((res) => {
+        if (!cancelled) setUnreadNotifications(res.unreadCount);
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [adminToken, sessionUser]);
+
+  // Global Search debounce
+  useEffect(() => {
+    if (!adminToken || !sessionUser || searchQuery.trim().length < 2) {
+      setSearchResults(null);
+      return;
     }
-  }, [adminToken, manageSeasonKey]);
+    const timer = setTimeout(() => {
+      setSearching(true);
+      fetchGlobalAdminSearch(adminToken, searchQuery.trim())
+        .then((res) => {
+          setSearchResults(res);
+          setSearchOpen(true);
+        })
+        .catch(() => {})
+        .finally(() => setSearching(false));
+    }, 260);
+    return () => clearTimeout(timer);
+  }, [searchQuery, adminToken, sessionUser]);
+
+  // Close search dropdown on outside click
+  useEffect(() => {
+    const handleClickOutside = (e: MouseEvent) => {
+      if (searchBoxRef.current && !searchBoxRef.current.contains(e.target as Node)) {
+        setSearchOpen(false);
+      }
+    };
+    document.addEventListener('mousedown', handleClickOutside);
+    return () => document.removeEventListener('mousedown', handleClickOutside);
+  }, []);
 
   const handleAuthSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setAuthError(null);
+    setAuthLoading(true);
     try {
       const res = needsSetup
-        ? await claimAdminPasscode(passcode)
-        : await loginAdminPasscode(passcode);
+        ? await claimAdminPasscode(
+            passcodeInput,
+            usernameInput.trim() || undefined,
+            displayNameInput.trim() || undefined
+          )
+        : await loginAdminPasscode(passcodeInput, usernameInput.trim() || undefined);
+      verifiedTokenRef.current = res.token;
+      setSessionUser(res.user);
+      onTokenChangeRef.current(res.token);
+      setPasscodeInput('');
       setNeedsSetup(false);
-      onTokenChange(res.token);
-      setPasscode('');
+      showToast('success', `مرحبًا ${res.user.displayName}، تم تسجيل الدخول بنجاح.`);
     } catch (err) {
-      setAuthError((err as Error).message);
-    }
-  };
-
-  const handleSaveSettings = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!adminToken) return;
-    setSavingSettings(true);
-    setSettingsMsg(null);
-    try {
-      const res = await saveAdminSettingsApi(adminToken, {
-        activeSeason,
-        nextSeason,
-        customLogoUrl: customLogoUrl.trim() === '' ? null : customLogoUrl.trim(),
-      });
-      onSettingsUpdated(res.settings);
-      setSettingsMsg('تم حفظ إعدادات المواسم والشعار بنجاح.');
-    } catch (err) {
-      setSettingsMsg((err as Error).message);
+      setAuthError((err as Error).message || 'بيانات الدخول غير صحيحة.');
     } finally {
-      setSavingSettings(false);
+      setAuthLoading(false);
     }
   };
 
-  const handleLogoFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    if (!file) return;
-    if (file.size > 512 * 1024) {
-      setSettingsMsg('يفضل ألا يتجاوز حجم الشعار 512 كيلوبايت.');
-      return;
+  const jumpToAnimeEditor = useCallback((seasonKey: string, animeId?: number) => {
+    setAnimeFocusSeason(seasonKey);
+    setAnimeFocusId(animeId ?? null);
+    setActiveSection('anime');
+    setSearchOpen(false);
+    setMobileDrawerOpen(false);
+  }, []);
+
+  const navigateSection = useCallback((section: AdminSectionId, seasonKey?: string, animeId?: number) => {
+    if (section === 'anime' && seasonKey) {
+      setAnimeFocusSeason(seasonKey);
+      setAnimeFocusId(animeId ?? null);
+    } else if (section !== 'anime') {
+      setAnimeFocusId(null);
     }
-    const reader = new FileReader();
-    reader.onload = () => {
-      if (typeof reader.result === 'string') {
-        setCustomLogoUrl(reader.result);
-      }
-    };
-    reader.readAsDataURL(file);
-  };
+    setActiveSection(section);
+    setSearchOpen(false);
+    setMobileDrawerOpen(false);
+  }, []);
 
-  const handleToggleFlag = async (item: AnimeItem, field: 'hidden' | 'pinned') => {
-    if (!adminToken) return;
-    const nextVal = !item[field];
-    const updatedList = animeList.map((a) => (a.id === item.id ? { ...a, [field]: nextVal } : a));
-    setAnimeList(updatedList);
+  const handleAnimeNotify = useCallback(
+    (msg: string, kind: 'success' | 'error' = 'success') => {
+      showToast(kind, msg);
+    },
+    [showToast]
+  );
 
-    await saveAnimeOverrideApi(adminToken, manageSeasonKey, item.id, {
-      [field]: nextVal,
-    });
-    onOverridesChanged();
-  };
+  const handleNavigateOverviewSection = useCallback(
+    (section: AdminSectionId) => {
+      navigateSection(section);
+    },
+    [navigateSection]
+  );
 
-  const openEditor = (item: AnimeItem) => {
-    setEditingAnime(item);
-    setEditArabicTitle(item.arabicTitle ?? '');
-    setEditArabicSynopsis(item.arabicSynopsis ?? '');
-    setEditBroadcast(item.broadcastOverride ?? '');
-  };
+  const handleJumpToAnimeSeason = useCallback(
+    (seasonKey: string) => {
+      jumpToAnimeEditor(seasonKey);
+    },
+    [jumpToAnimeEditor]
+  );
 
-  const handleSaveEditor = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!editingAnime || !adminToken) return;
-    setSavingOverride(true);
-    try {
-      await saveAnimeOverrideApi(adminToken, manageSeasonKey, editingAnime.id, {
-        arabicTitle: editArabicTitle.trim() || null,
-        arabicSynopsis: editArabicSynopsis.trim() || null,
-        broadcastOverride: editBroadcast.trim() || null,
-      });
-      await loadManageSeason(manageSeasonKey, adminToken);
-      setEditingAnime(null);
+  const handleSettingsSaved = useCallback(
+    (nextSettings: AdminSettings, nextCfg?: SiteConfigSettings) => {
+      onSettingsUpdated(nextSettings, nextCfg);
       onOverridesChanged();
-    } finally {
-      setSavingOverride(false);
-    }
-  };
+    },
+    [onSettingsUpdated, onOverridesChanged]
+  );
 
-  const handleResetOverride = async (animeId: number) => {
-    if (!adminToken) return;
-    await resetAnimeOverrideApi(adminToken, manageSeasonKey, animeId);
-    await loadManageSeason(manageSeasonKey, adminToken);
-    onOverridesChanged();
-  };
-
-  const filteredAnime = useMemo(() => {
-    const q = searchQuery.trim().toLowerCase();
-    if (!q) return animeList;
-    return animeList.filter((a) =>
-      [a.arabicTitle ?? '', a.title.english ?? '', a.title.romaji].some((t) =>
-        t.toLowerCase().includes(q)
-      )
-    );
-  }, [animeList, searchQuery]);
-
-  if (checkingAuth) {
+  // Auth loading
+  if (authChecking) {
     return (
-      <section className="mx-auto max-w-3xl px-4 py-16 text-center text-sm text-[#4B5563] dark:text-[#BEBBB5]">
-        جاري التحقق من حالة لوحة الإدارة...
+      <section className="mx-auto max-w-md px-4 py-20">
+        <div className="h-64 animate-pulse rounded-2xl border border-[#101318]/10 bg-white dark:border-white/10 dark:bg-[#181B22]" />
       </section>
     );
   }
 
-  if (!adminToken) {
+  // Unauthenticated View (Claim or Login)
+  if (!adminToken || !sessionUser) {
     return (
-      <section className="mx-auto max-w-md px-4 py-16">
+      <section className="mx-auto max-w-md px-4 py-14 sm:py-20">
         <form
           onSubmit={handleAuthSubmit}
-          className="rounded-2xl border border-[#101318]/10 bg-white dark:border-white/10 dark:bg-[#181B22] surface-elevated p-6 space-y-5"
+          className="rounded-2xl border border-[#101318]/12 bg-white dark:border-white/12 dark:bg-[#181B22] surface-elevated p-6 sm:p-8 space-y-5"
         >
           <div className="flex items-center gap-3">
-            <div className="flex h-10 w-10 items-center justify-center rounded-lg bg-[#E60066]/15 text-[#E60066]">
-              <Lock className="h-5 w-5" />
+            <div className="flex h-11 w-11 items-center justify-center rounded-xl bg-[#E60066]/15 text-[#E60066]">
+              {needsSetup ? <KeyRound className="h-5 w-5" /> : <Lock className="h-5 w-5" />}
             </div>
             <div>
-              <h2 className="font-display text-xl font-bold text-[#101318] dark:text-[#F5F5F5]">
-                {needsSetup ? 'إعداد رمز لوحة الإدارة لأول مرة' : 'دخول لوحة الإدارة'}
-              </h2>
+              <h1 className="font-display text-lg font-bold text-[#101318] dark:text-[#F5F5F5]">
+                {needsSetup ? 'تفعيل لوحة إدارة OtakuFlQma' : 'تسجيل الدخول للوحة الإدارة'}
+              </h1>
               <p className="text-xs text-[#4B5563] dark:text-[#BEBBB5]">
                 {needsSetup
-                  ? 'اختر رمز مرور لإدارة المواسم وتعديل بيانات الأنميات.'
-                  : 'أدخل رمز الإدارة للمتابعة.'}
+                  ? 'أنشئ حساب المدير العام الأول (Super Admin) لبدء إدارة المحتوى.'
+                  : 'أدخل رمز مرور الإدارة (أو اسم المستخدم والرمز للحسابات الفرعية).'}
               </p>
             </div>
           </div>
 
-          <div className="space-y-1.5">
-            <label
-              htmlFor="admin-passcode-input"
-              className="block text-xs font-medium text-[#4B5563] dark:text-[#BEBBB5]"
-            >
-              رمز الإدارة
-            </label>
-            <input
-              id="admin-passcode-input"
-              type="password"
-              required
-              minLength={4}
-              value={passcode}
-              onChange={(e) => setPasscode(e.target.value)}
-              placeholder="••••••"
-              className="w-full rounded-lg border border-[#101318]/15 bg-[#F6F7F9] px-3.5 py-2.5 text-sm text-[#101318] dark:border-white/15 dark:bg-[#101318] dark:text-[#F5F5F5] min-h-[44px]"
-            />
-          </div>
-
           {authError && (
-            <p className="text-xs font-medium text-[#C80058] dark:text-[#FF1A75]">{authError}</p>
+            <div
+              role="alert"
+              className="flex items-center gap-2 rounded-lg border border-rose-500/40 bg-rose-500/10 px-3 py-2 text-xs font-semibold text-rose-700 dark:text-rose-300"
+            >
+              <AlertCircle className="h-4 w-4 shrink-0" />
+              <span>{authError}</span>
+            </div>
           )}
+
+          <div className="space-y-3">
+            <div>
+              <label className="mb-1 block text-xs font-semibold text-[#4B5563] dark:text-[#BEBBB5]">
+                اسم المستخدم {needsSetup ? '(افتراضي: admin)' : '(اختياري للمدير العام)'}
+              </label>
+              <input
+                type="text"
+                dir="ltr"
+                value={usernameInput}
+                onChange={(e) => setUsernameInput(e.target.value)}
+                placeholder="admin"
+                className="w-full rounded-lg border border-[#101318]/15 bg-[#F6F7F9] dark:border-white/15 dark:bg-[#101318] px-3 py-2.5 text-sm text-[#101318] dark:text-[#F5F5F5] outline-none focus:border-[#E60066]"
+              />
+            </div>
+
+            {needsSetup && (
+              <div>
+                <label className="mb-1 block text-xs font-semibold text-[#4B5563] dark:text-[#BEBBB5]">
+                  الاسم المعروض في اللوحة
+                </label>
+                <input
+                  type="text"
+                  value={displayNameInput}
+                  onChange={(e) => setDisplayNameInput(e.target.value)}
+                  placeholder="المدير العام"
+                  className="w-full rounded-lg border border-[#101318]/15 bg-[#F6F7F9] dark:border-white/15 dark:bg-[#101318] px-3 py-2.5 text-sm text-[#101318] dark:text-[#F5F5F5] outline-none focus:border-[#E60066]"
+                />
+              </div>
+            )}
+
+            <div>
+              <label className="mb-1 block text-xs font-semibold text-[#4B5563] dark:text-[#BEBBB5]">
+                رمز المرور (Passcode)
+              </label>
+              <input
+                type="password"
+                dir="ltr"
+                required
+                minLength={needsSetup ? 6 : 1}
+                value={passcodeInput}
+                onChange={(e) => setPasscodeInput(e.target.value)}
+                placeholder="••••••••"
+                className="w-full rounded-lg border border-[#101318]/15 bg-[#F6F7F9] dark:border-white/15 dark:bg-[#101318] px-3 py-2.5 text-sm text-[#101318] dark:text-[#F5F5F5] outline-none focus:border-[#E60066]"
+              />
+            </div>
+          </div>
 
           <button
             type="submit"
-            className="w-full rounded-lg bg-[#E60066] px-4 py-2.5 text-sm font-bold text-white hover:bg-[#FF1A75] min-h-[44px]"
+            disabled={authLoading}
+            className="w-full rounded-xl bg-[#E60066] py-2.5 text-sm font-bold text-white hover:bg-[#FF1A75] disabled:opacity-60"
           >
-            {needsSetup ? 'حفظ الرمز والدخول' : 'تسجيل الدخول'}
+            {authLoading
+              ? 'جارٍ التحقق...'
+              : needsSetup
+                ? 'اعتماد الرمز والدخول'
+                : 'دخول لوحة الإدارة'}
           </button>
         </form>
       </section>
     );
   }
 
-  return (
-    <section className="mx-auto max-w-7xl px-4 py-10 sm:px-6 lg:px-8 space-y-8">
-      <div className="flex flex-col gap-4 border-b border-[#101318]/10 dark:border-white/10 pb-6 md:flex-row md:items-center md:justify-between">
-        <div>
-          <h2 className="font-display text-2xl font-bold text-[#101318] dark:text-[#F5F5F5]">
-            لوحة إدارة OtakuFlQma
-          </h2>
-          <p className="text-sm text-[#4B5563] dark:text-[#BEBBB5]">
-            إدارة الموسم المعروض، الشعار، تثبيت وإخفاء الأعمال، وتخصيص الأسماء والنبذات العربية مباشرة من لوحة الإدارة.
-          </p>
-        </div>
-
-        <div className="flex flex-wrap items-center gap-3">
-          <button
-            type="button"
-            onClick={onTogglePreviewMode}
-            className={`rounded-lg border px-4 py-2 text-sm font-semibold min-h-[42px] ${
-              previewMode
-                ? 'border-[#9A721E] bg-[#9A721E]/10 text-[#9A721E] dark:border-[#D4AF65] dark:bg-[#D4AF65]/15 dark:text-[#D4AF65]'
-                : 'border-[#101318]/15 bg-white text-[#101318] dark:border-white/15 dark:bg-[#181B22] dark:text-[#F5F5F5]'
-            }`}
-          >
-            {previewMode ? 'إيقاف وضع المعاينة' : 'معاينة الموقع قبل النشر'}
-          </button>
-
-          <button
-            type="button"
-            onClick={() => onTokenChange(null)}
-            className="rounded-lg border border-[#101318]/15 bg-white px-4 py-2 text-sm text-[#4B5563] hover:text-[#101318] dark:border-white/15 dark:bg-[#181B22] dark:text-[#BEBBB5] dark:hover:text-[#F5F5F5] min-h-[42px]"
-          >
-            تسجيل خروج
-          </button>
-        </div>
-      </div>
-
-      {/* Season & Brand Settings */}
-      <form
-        onSubmit={handleSaveSettings}
-        className="rounded-2xl border border-[#101318]/10 bg-white dark:border-white/10 dark:bg-[#181B22] surface-elevated p-6 space-y-5"
-      >
-        <h3 className="font-display text-lg font-bold text-[#101318] dark:text-[#F5F5F5]">
-          إعدادات المواسم والشعار الرسمي
-        </h3>
-
-        <div className="grid grid-cols-1 gap-4 md:grid-cols-3">
-          <div className="space-y-1.5">
-            <label
-              htmlFor="admin-active-season"
-              className="block text-xs font-medium text-[#4B5563] dark:text-[#BEBBB5]"
-            >
-              الموسم المعروض افتراضيًا
-            </label>
-            <select
-              id="admin-active-season"
-              value={activeSeason}
-              onChange={(e) => setActiveSeason(e.target.value)}
-              className="w-full rounded-lg border border-[#101318]/15 bg-[#F6F7F9] px-3 py-2.5 text-sm text-[#101318] dark:border-white/15 dark:bg-[#101318] dark:text-[#F5F5F5] min-h-[44px]"
-            >
-              {seasons.map((s) => (
-                <option key={s.key} value={s.key}>
-                  {s.fullLabel}
-                </option>
-              ))}
-            </select>
-          </div>
-
-          <div className="space-y-1.5">
-            <label
-              htmlFor="admin-next-season"
-              className="block text-xs font-medium text-[#4B5563] dark:text-[#BEBBB5]"
-            >
-              الموسم القادم التالي
-            </label>
-            <select
-              id="admin-next-season"
-              value={nextSeason}
-              onChange={(e) => setNextSeason(e.target.value)}
-              className="w-full rounded-lg border border-[#101318]/15 bg-[#F6F7F9] px-3 py-2.5 text-sm text-[#101318] dark:border-white/15 dark:bg-[#101318] dark:text-[#F5F5F5] min-h-[44px]"
-            >
-              {seasons.map((s) => (
-                <option key={s.key} value={s.key}>
-                  {s.fullLabel}
-                </option>
-              ))}
-            </select>
-          </div>
-
-          <div className="space-y-1.5">
-            <label
-              htmlFor="admin-logo-upload"
-              className="block text-xs font-medium text-[#4B5563] dark:text-[#BEBBB5]"
-            >
-              شعار OtakuFlQma المخصص (اختياري)
-            </label>
-            <div className="flex items-center gap-2">
-              <input
-                id="admin-logo-upload"
-                type="file"
-                accept="image/png,image/jpeg,image/webp"
-                onChange={handleLogoFileChange}
-                className="w-full text-xs text-[#4B5563] dark:text-[#BEBBB5] file:ml-3 file:rounded-lg file:border-0 file:bg-[#EFF1F5] file:px-3 file:py-2 file:text-xs file:font-semibold file:text-[#101318] dark:file:bg-[#1E222B] dark:file:text-[#F5F5F5]"
-              />
-              {customLogoUrl && (
-                <button
-                  type="button"
-                  onClick={() => setCustomLogoUrl('')}
-                  className="text-xs text-[#C80058] dark:text-[#FF1A75] hover:underline shrink-0"
-                >
-                  إزالة
-                </button>
-              )}
-            </div>
-          </div>
-        </div>
-
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <button
-            type="submit"
-            disabled={savingSettings}
-            className="inline-flex items-center gap-2 rounded-lg bg-[#E60066] px-5 py-2.5 text-sm font-bold text-white hover:bg-[#FF1A75] min-h-[44px]"
-          >
-            <Save className="h-4 w-4" />
-            <span>{savingSettings ? 'جاري الحفظ...' : 'حفظ الإعدادات'}</span>
-          </button>
-          {settingsMsg && (
-            <p className="text-xs font-medium text-[#9A721E] dark:text-[#D4AF65]">{settingsMsg}</p>
+  const renderSidebarLinks = (isMobile = false) => (
+    <nav className="flex-1 space-y-4 overflow-y-auto px-2.5 py-4">
+      {(
+        [
+          { key: 'core', title: 'الإدارة الأساسية' },
+          { key: 'cms', title: 'المحتوى والجودة' },
+          { key: 'system', title: 'النظام والأمان' },
+        ] as const
+      ).map((grp) => (
+        <div key={grp.key} className="space-y-1">
+          {(!sidebarCollapsed || isMobile) && (
+            <p className="px-3 pb-1 text-[10px] font-bold uppercase tracking-wider text-[#4B5563] dark:text-[#BEBBB5]/70">
+              {grp.title}
+            </p>
           )}
+          {NAV_ITEMS.filter((item) => item.group === grp.key).map((item) => {
+            const Icon = item.icon;
+            const active = activeSection === item.id;
+            return (
+              <button
+                key={item.id}
+                type="button"
+                title={item.label}
+                onClick={() => navigateSection(item.id)}
+                className={`flex w-full items-center justify-between gap-2.5 rounded-lg px-3 py-2.5 text-xs font-semibold transition-colors ${
+                  active
+                    ? 'bg-[#E60066] text-white shadow-sm'
+                    : 'text-[#374151] hover:bg-[#F6F7F9] hover:text-[#101318] dark:text-[#BEBBB5] dark:hover:bg-white/[0.06] dark:hover:text-[#F5F5F5]'
+                }`}
+              >
+                <span className="flex items-center gap-2.5 min-w-0">
+                  <Icon className="h-4 w-4 shrink-0" />
+                  {(!sidebarCollapsed || isMobile) && (
+                    <span className="truncate">{item.label}</span>
+                  )}
+                </span>
+                {item.id === 'notifications' && unreadNotifications > 0 && (
+                  <span
+                    className={`font-mono-nums rounded-full px-1.5 py-0.5 text-[10px] font-bold ${
+                      active
+                        ? 'bg-white text-[#E60066]'
+                        : 'bg-[#E60066] text-white'
+                    }`}
+                  >
+                    {unreadNotifications}
+                  </span>
+                )}
+              </button>
+            );
+          })}
         </div>
-      </form>
+      ))}
+    </nav>
+  );
 
-      {/* Anime Overrides Manager */}
-      <div className="rounded-2xl border border-[#101318]/10 bg-white dark:border-white/10 dark:bg-[#181B22] surface-elevated p-6 space-y-5">
-        <div className="flex flex-col gap-3 md:flex-row md:items-center md:justify-between">
-          <h3 className="font-display text-lg font-bold text-[#101318] dark:text-[#F5F5F5]">
-            إدارة أنميات الموسم
-          </h3>
-
-          <div className="flex flex-wrap items-center gap-3">
-            <select
-              aria-label="اختر موسم الإدارة"
-              value={manageSeasonKey}
-              onChange={(e) => setManageSeasonKey(e.target.value)}
-              className="rounded-lg border border-[#101318]/15 bg-[#F6F7F9] px-3 py-2 text-sm text-[#101318] dark:border-white/15 dark:bg-[#101318] dark:text-[#F5F5F5] min-h-[42px]"
+  return (
+    <div className="mx-auto max-w-[1600px] px-2 py-4 sm:px-4 lg:px-6">
+      <div className="flex min-h-[calc(100vh-9rem)] overflow-hidden rounded-2xl border border-[#101318]/12 bg-[#F6F7F9] dark:border-white/[0.08] dark:bg-[#101318]">
+        {/* Desktop Collapsible Sidebar */}
+        <aside
+          className={`hidden lg:flex flex-col shrink-0 border-l border-[#101318]/10 bg-white dark:border-white/[0.08] dark:bg-[#181B22] transition-all duration-200 ${
+            sidebarCollapsed ? 'w-[74px]' : 'w-64'
+          }`}
+        >
+          <div className="flex h-14 items-center justify-between border-b border-[#101318]/10 dark:border-white/[0.08] px-3">
+            {!sidebarCollapsed && (
+              <span className="font-display text-sm font-bold text-[#101318] dark:text-[#F5F5F5] truncate">
+                نظام إدارة OtakuFlQma
+              </span>
+            )}
+            <button
+              type="button"
+              onClick={() => setSidebarCollapsed((c) => !c)}
+              aria-label="طي أو توسيع القائمة الجانبية"
+              className="rounded-lg p-1.5 text-[#4B5563] hover:text-[#101318] dark:text-[#BEBBB5] dark:hover:text-[#F5F5F5]"
             >
-              {seasons.map((s) => (
-                <option key={s.key} value={s.key}>
-                  {s.fullLabel}
-                </option>
-              ))}
-            </select>
-
-            <div className="relative">
-              <Search className="pointer-events-none absolute right-3 top-1/2 h-4 w-4 -translate-y-1/2 text-[#4B5563] dark:text-[#BEBBB5]" />
-              <input
-                type="search"
-                value={searchQuery}
-                onChange={(e) => setSearchQuery(e.target.value)}
-                placeholder="بحث..."
-                className="rounded-lg border border-[#101318]/15 bg-[#F6F7F9] py-2 pr-9 pl-3 text-sm text-[#101318] placeholder-[#6B7280] dark:border-white/15 dark:bg-[#101318] dark:text-[#F5F5F5] min-h-[42px]"
-              />
-            </div>
+              {sidebarCollapsed ? (
+                <PanelRightOpen className="h-4 w-4" />
+              ) : (
+                <PanelRightClose className="h-4 w-4" />
+              )}
+            </button>
           </div>
-        </div>
+          {renderSidebarLinks(false)}
+        </aside>
 
-        {loadingAnime ? (
-          <p className="text-sm text-[#4B5563] dark:text-[#BEBBB5]">جاري تحميل أنميات الموسم...</p>
-        ) : (
-          <div className="divide-y divide-[#101318]/10 dark:divide-white/10 max-h-[540px] overflow-y-auto rounded-xl border border-[#101318]/10 bg-[#F6F7F9] dark:border-white/10 dark:bg-[#101318]">
-            {filteredAnime.map((item) => {
-              const { primary, secondary } = getDisplayTitle(item);
-              return (
-                <div
-                  key={item.id}
-                  className="flex flex-col gap-3 p-3.5 sm:flex-row sm:items-center sm:justify-between"
-                >
-                  <div className="flex items-center gap-3 min-w-0">
-                    <div className="h-14 w-10 shrink-0 overflow-hidden rounded bg-[#EFF1F5] dark:bg-[#181B22]">
-                      {item.coverImage && (
-                        <img
-                          src={item.coverImage}
-                          alt={primary}
-                          referrerPolicy="no-referrer"
-                          className="h-full w-full object-cover object-top"
-                        />
-                      )}
-                    </div>
-                    <div className="min-w-0">
-                      <p className="font-display text-sm font-bold text-[#101318] dark:text-[#F5F5F5] truncate">
-                        {primary}
-                      </p>
-                      <p className="text-xs text-[#4B5563] dark:text-[#BEBBB5] truncate" dir="ltr">
-                        {secondary || item.title.romaji}
-                      </p>
-                    </div>
-                  </div>
-
-                  <div className="flex flex-wrap items-center gap-2 shrink-0">
-                    <button
-                      type="button"
-                      onClick={() => handleToggleFlag(item, 'pinned')}
-                      className={`inline-flex items-center gap-1.5 rounded-lg border px-3 py-1.5 text-xs font-semibold min-h-[36px] ${
-                        item.pinned
-                          ? 'border-[#9A721E] bg-[#9A721E]/10 text-[#9A721E] dark:border-[#D4AF65] dark:bg-[#D4AF65]/15 dark:text-[#D4AF65]'
-                          : 'border-[#101318]/15 bg-white text-[#4B5563] dark:border-white/15 dark:bg-[#181B22] dark:text-[#BEBBB5]'
-                      }`}
-                    >
-                      <Pin className="h-3.5 w-3.5" />
-                      <span>{item.pinned ? 'مثبت' : 'تثبيت'}</span>
-                    </button>
-
-                    <button
-                      type="button"
-                      onClick={() => handleToggleFlag(item, 'hidden')}
-                      className={`inline-flex items-center gap-1.5 rounded-lg border px-3 py-1.5 text-xs font-semibold min-h-[36px] ${
-                        item.hidden
-                          ? 'border-[#E60066] bg-[#E60066]/10 text-[#C80058] dark:bg-[#E60066]/15 dark:text-[#FF1A75]'
-                          : 'border-[#101318]/15 bg-white text-[#4B5563] dark:border-white/15 dark:bg-[#181B22] dark:text-[#BEBBB5]'
-                      }`}
-                    >
-                      {item.hidden ? <EyeOff className="h-3.5 w-3.5" /> : <Eye className="h-3.5 w-3.5" />}
-                      <span>{item.hidden ? 'مخفي' : 'إخفاء'}</span>
-                    </button>
-
-                    <button
-                      type="button"
-                      onClick={() => openEditor(item)}
-                      className="rounded-lg border border-[#101318]/15 bg-white px-3 py-1.5 text-xs font-semibold text-[#101318] hover:border-[#9A721E] dark:border-white/15 dark:bg-[#181B22] dark:text-[#F5F5F5] dark:hover:border-[#D4AF65] min-h-[36px]"
-                    >
-                      تعديل البيانات
-                    </button>
-
-                    {(item.arabicTitle || item.arabicSynopsis || item.broadcastOverride || item.pinned || item.hidden) && (
-                      <button
-                        type="button"
-                        onClick={() => handleResetOverride(item.id)}
-                        aria-label={`استعادة الأصل لـ ${primary}`}
-                        className="rounded-lg border border-[#101318]/15 bg-white p-2 text-[#4B5563] hover:text-[#101318] dark:border-white/10 dark:bg-[#181B22] dark:text-[#BEBBB5] dark:hover:text-[#F5F5F5] min-h-[36px]"
-                      >
-                        <RotateCcw className="h-3.5 w-3.5" />
-                      </button>
-                    )}
-                  </div>
-                </div>
-              );
-            })}
+        {/* Mobile Drawer Overlay */}
+        {mobileDrawerOpen && (
+          <div
+            className="fixed inset-0 z-50 flex lg:hidden bg-black/60 backdrop-blur-sm"
+            onClick={() => setMobileDrawerOpen(false)}
+          >
+            <aside
+              onClick={(e) => e.stopPropagation()}
+              className="flex h-full w-72 flex-col border-l border-[#101318]/10 bg-white dark:border-white/10 dark:bg-[#181B22]"
+            >
+              <div className="flex h-14 items-center justify-between border-b border-[#101318]/10 dark:border-white/10 px-4">
+                <span className="font-display text-sm font-bold text-[#101318] dark:text-[#F5F5F5]">
+                  لوحة الإدارة CMS
+                </span>
+                <button type="button" onClick={() => setMobileDrawerOpen(false)}>
+                  <X className="h-5 w-5 text-[#4B5563] dark:text-[#BEBBB5]" />
+                </button>
+              </div>
+              {renderSidebarLinks(true)}
+            </aside>
           </div>
         )}
-      </div>
 
-      {/* Inline Modal for Editing Arabic Metadata */}
-      {editingAnime && (
-        <div
-          role="dialog"
-          aria-modal="true"
-          aria-labelledby="edit-anime-modal-title"
-          className="fixed inset-0 z-50 flex items-center justify-center bg-black/65 dark:bg-black/75 p-4"
-        >
-          <form
-            onSubmit={handleSaveEditor}
-            className="w-full max-w-lg rounded-2xl border border-[#101318]/15 bg-white dark:border-white/15 dark:bg-[#181B22] surface-elevated p-6 space-y-4"
-          >
-            <h4
-              id="edit-anime-modal-title"
-              className="font-display text-lg font-bold text-[#101318] dark:text-[#F5F5F5]"
-            >
-              تعديل بيانات: {editingAnime.title.english || editingAnime.title.romaji}
-            </h4>
-
-            <div className="space-y-1.5">
-              <label
-                htmlFor="edit-arabic-title"
-                className="block text-xs font-medium text-[#4B5563] dark:text-[#BEBBB5]"
-              >
-                الاسم العربي
-              </label>
-              <input
-                id="edit-arabic-title"
-                type="text"
-                value={editArabicTitle}
-                onChange={(e) => setEditArabicTitle(e.target.value)}
-                placeholder="مثال: فريرين: ما وراء نهاية الرحلة"
-                className="w-full rounded-lg border border-[#101318]/15 bg-[#F6F7F9] px-3.5 py-2.5 text-sm text-[#101318] dark:border-white/15 dark:bg-[#101318] dark:text-[#F5F5F5] min-h-[42px]"
-              />
-            </div>
-
-            <div className="space-y-1.5">
-              <label
-                htmlFor="edit-broadcast"
-                className="block text-xs font-medium text-[#4B5563] dark:text-[#BEBBB5]"
-              >
-                بيانات أو موعد العرض المخصص
-              </label>
-              <input
-                id="edit-broadcast"
-                type="text"
-                value={editBroadcast}
-                onChange={(e) => setEditBroadcast(e.target.value)}
-                placeholder="مثال: 9 يناير 2027 – كل سبت"
-                className="w-full rounded-lg border border-[#101318]/15 bg-[#F6F7F9] px-3.5 py-2.5 text-sm text-[#101318] dark:border-white/15 dark:bg-[#101318] dark:text-[#F5F5F5] min-h-[42px]"
-              />
-            </div>
-
-            <div className="space-y-1.5">
-              <label
-                htmlFor="edit-arabic-synopsis"
-                className="block text-xs font-medium text-[#4B5563] dark:text-[#BEBBB5]"
-              >
-                وصف القصة بالعربية
-              </label>
-              <textarea
-                id="edit-arabic-synopsis"
-                rows={4}
-                value={editArabicSynopsis}
-                onChange={(e) => setEditArabicSynopsis(e.target.value)}
-                placeholder="اكتب ملخصًا عربيًا جذابًا..."
-                className="w-full rounded-lg border border-[#101318]/15 bg-[#F6F7F9] px-3.5 py-2.5 text-sm text-[#101318] dark:border-white/15 dark:bg-[#101318] dark:text-[#F5F5F5]"
-              />
-            </div>
-
-            <div className="flex items-center justify-end gap-3 pt-2">
+        {/* Workspace Main Column */}
+        <div className="flex flex-1 flex-col min-w-0">
+          {/* Topbar */}
+          <header className="sticky top-0 z-20 flex flex-wrap items-center justify-between gap-3 border-b border-[#101318]/10 bg-white/95 dark:border-white/[0.08] dark:bg-[#181B22]/95 px-4 py-2.5 backdrop-blur-sm">
+            <div className="flex items-center gap-2.5 flex-1 min-w-[200px]">
               <button
                 type="button"
-                onClick={() => setEditingAnime(null)}
-                className="rounded-lg border border-[#101318]/15 px-4 py-2 text-sm text-[#4B5563] hover:text-[#101318] dark:border-white/15 dark:text-[#BEBBB5] dark:hover:text-[#F5F5F5] min-h-[42px]"
+                onClick={() => setMobileDrawerOpen(true)}
+                aria-label="فتح قائمة الإدارة"
+                className="inline-flex h-9 w-9 items-center justify-center rounded-lg border border-[#101318]/15 dark:border-white/15 lg:hidden"
               >
-                إلغاء
+                <Menu className="h-4 w-4 text-[#101318] dark:text-[#F5F5F5]" />
               </button>
+
+              {/* Global Search */}
+              <div ref={searchBoxRef} className="relative flex-1 max-w-md">
+                <Search className="pointer-events-none absolute right-3 top-1/2 h-4 w-4 -translate-y-1/2 text-[#4B5563] dark:text-[#BEBBB5]" />
+                <input
+                  type="text"
+                  value={searchQuery}
+                  onFocus={() => searchResults && setSearchOpen(true)}
+                  onChange={(e) => setSearchQuery(e.target.value)}
+                  placeholder="بحث شامل: أنمي، موسم، صفحة، سجل نشاط..."
+                  className="w-full rounded-lg border border-[#101318]/15 bg-[#F6F7F9] dark:border-white/15 dark:bg-[#101318] pr-9 pl-3 py-1.5 text-xs text-[#101318] dark:text-[#F5F5F5] outline-none focus:border-[#E60066]"
+                />
+                {searching && (
+                  <span className="absolute left-3 top-1/2 -translate-y-1/2 text-[10px] text-[#E60066]">
+                    ...
+                  </span>
+                )}
+
+                {searchOpen && searchResults && (
+                  <div className="absolute right-0 left-0 top-full z-40 mt-1.5 max-h-96 overflow-y-auto rounded-xl border border-[#101318]/15 bg-white dark:border-white/15 dark:bg-[#181B22] shadow-2xl p-3 space-y-3 text-xs">
+                    {searchResults.anime.length === 0 &&
+                    searchResults.seasons.length === 0 &&
+                    searchResults.pages.length === 0 &&
+                    searchResults.logs.length === 0 ? (
+                      <p className="py-4 text-center text-[#4B5563] dark:text-[#BEBBB5]">
+                        لا توجد نتائج مطابقة لـ "{searchQuery}"
+                      </p>
+                    ) : (
+                      <>
+                        {searchResults.anime.length > 0 && (
+                          <div className="space-y-1">
+                            <p className="text-[10px] font-bold text-[#9A721E] dark:text-[#D4AF65]">
+                              الأنميات
+                            </p>
+                            {searchResults.anime.map((a) => (
+                              <button
+                                key={`${a.seasonKey}-${a.id}`}
+                                type="button"
+                                onClick={() => jumpToAnimeEditor(a.seasonKey, a.id)}
+                                className="flex w-full items-center justify-between gap-2 rounded-lg p-2 text-right hover:bg-[#F6F7F9] dark:hover:bg-[#101318]"
+                              >
+                                <span className="font-semibold text-[#101318] dark:text-[#F5F5F5] truncate">
+                                  {a.title}
+                                </span>
+                                <span className="font-mono-nums text-[10px] text-[#4B5563] dark:text-[#BEBBB5] shrink-0">
+                                  {a.seasonKey}
+                                </span>
+                              </button>
+                            ))}
+                          </div>
+                        )}
+                        {searchResults.seasons.length > 0 && (
+                          <div className="space-y-1">
+                            <p className="text-[10px] font-bold text-[#9A721E] dark:text-[#D4AF65]">
+                              المواسم
+                            </p>
+                            {searchResults.seasons.map((s) => (
+                              <button
+                                key={s.seasonKey}
+                                type="button"
+                                onClick={() => navigateSection('seasons')}
+                                className="flex w-full items-center justify-between rounded-lg p-2 text-right hover:bg-[#F6F7F9] dark:hover:bg-[#101318]"
+                              >
+                                <span className="font-semibold text-[#101318] dark:text-[#F5F5F5]">
+                                  {s.labelAr}
+                                </span>
+                                <span className="font-mono-nums text-[10px] text-[#4B5563] dark:text-[#BEBBB5]">
+                                  {s.seasonKey}
+                                </span>
+                              </button>
+                            ))}
+                          </div>
+                        )}
+                        {searchResults.pages.length > 0 && (
+                          <div className="space-y-1">
+                            <p className="text-[10px] font-bold text-[#9A721E] dark:text-[#D4AF65]">
+                              صفحات المحتوى
+                            </p>
+                            {searchResults.pages.map((p) => (
+                              <button
+                                key={p.id}
+                                type="button"
+                                onClick={() => navigateSection('content')}
+                                className="block w-full rounded-lg p-2 text-right hover:bg-[#F6F7F9] dark:hover:bg-[#101318]"
+                              >
+                                <p className="font-semibold text-[#101318] dark:text-[#F5F5F5]">
+                                  {p.title}
+                                </p>
+                              </button>
+                            ))}
+                          </div>
+                        )}
+                      </>
+                    )}
+                  </div>
+                )}
+              </div>
+            </div>
+
+            {/* Right Controls */}
+            <div className="flex items-center gap-2">
               <button
-                type="submit"
-                disabled={savingOverride}
-                className="rounded-lg bg-[#E60066] px-5 py-2 text-sm font-bold text-white hover:bg-[#FF1A75] min-h-[42px]"
+                type="button"
+                onClick={onTogglePreviewMode}
+                title="تبديل وضع معاينة الأنميات المخفية على الموقع العام"
+                className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-xs font-semibold ${
+                  previewMode
+                    ? 'border-[#E60066] bg-[#E60066]/12 text-[#C80058] dark:text-[#FF4D94]'
+                    : 'border-[#101318]/15 text-[#4B5563] dark:border-white/15 dark:text-[#BEBBB5]'
+                }`}
               >
-                {savingOverride ? 'جاري الحفظ...' : 'حفظ التعديلات'}
+                {previewMode ? <Eye className="h-3.5 w-3.5" /> : <EyeOff className="h-3.5 w-3.5" />}
+                <span className="hidden sm:inline">
+                  {previewMode ? 'المعاينة مفعلة' : 'وضع المعاينة'}
+                </span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => navigateSection('notifications')}
+                aria-label="الإشعارات"
+                className="relative flex h-8 w-8 items-center justify-center rounded-lg border border-[#101318]/15 dark:border-white/15 text-[#4B5563] dark:text-[#BEBBB5] hover:text-[#101318] dark:hover:text-[#F5F5F5]"
+              >
+                <Bell className="h-4 w-4" />
+                {unreadNotifications > 0 && (
+                  <span className="absolute -top-1 -left-1 flex h-4 min-w-[16px] items-center justify-center rounded-full bg-[#E60066] px-1 font-mono-nums text-[9px] font-bold text-white">
+                    {unreadNotifications}
+                  </span>
+                )}
+              </button>
+
+              <div className="hidden md:flex flex-col items-end px-2 leading-tight">
+                <span className="text-xs font-bold text-[#101318] dark:text-[#F5F5F5]">
+                  {sessionUser.displayName}
+                </span>
+                <span className="text-[10px] text-[#9A721E] dark:text-[#D4AF65]">
+                  {ROLE_LABELS_AR[sessionUser.role]}
+                </span>
+              </div>
+
+              <button
+                type="button"
+                onClick={() => {
+                  verifiedTokenRef.current = null;
+                  onTokenChangeRef.current(null);
+                  setSessionUser(null);
+                }}
+                title="تسجيل الخروج"
+                className="inline-flex items-center gap-1 rounded-lg border border-rose-500/35 px-2.5 py-1.5 text-xs font-semibold text-rose-700 dark:text-rose-300 hover:bg-rose-500/10"
+              >
+                <LogOut className="h-3.5 w-3.5" />
+                <span className="hidden sm:inline">خروج</span>
               </button>
             </div>
-          </form>
+          </header>
+
+          {/* Global Toast */}
+          {toast && (
+            <div className="px-4 pt-3 sm:px-6">
+              <div
+                role="status"
+                className={`flex items-center justify-between gap-3 rounded-xl border px-4 py-2.5 text-xs font-semibold ${
+                  toast.type === 'success'
+                    ? 'border-emerald-500/35 bg-emerald-500/10 text-emerald-800 dark:text-emerald-200'
+                    : 'border-rose-500/40 bg-rose-500/10 text-rose-800 dark:text-rose-200'
+                }`}
+              >
+                <span className="flex items-center gap-2">
+                  {toast.type === 'success' ? (
+                    <CheckCircle2 className="h-4 w-4 text-emerald-500" />
+                  ) : (
+                    <AlertCircle className="h-4 w-4 text-rose-500" />
+                  )}
+                  {toast.text}
+                </span>
+                <button type="button" onClick={() => setToast(null)}>
+                  <X className="h-3.5 w-3.5" />
+                </button>
+              </div>
+            </div>
+          )}
+
+          {/* Active Section Content */}
+          <div className="flex-1 p-4 sm:p-6">
+            {activeSection === 'overview' && (
+              <AdminOverview token={adminToken} onNavigateSection={handleNavigateOverviewSection} />
+            )}
+
+            {activeSection === 'anime' && (
+              <AdminAnimeManager
+                token={adminToken}
+                role={sessionUser.role}
+                seasons={seasons}
+                initialSeasonKey={animeFocusSeason}
+                initialFocusAnimeId={animeFocusId}
+                onDataChanged={onOverridesChanged}
+                onNotify={handleAnimeNotify}
+              />
+            )}
+
+            {activeSection === 'seasons' && (
+              <AdminSeasonsManager
+                token={adminToken}
+                role={sessionUser.role}
+                activeSeasonKey={settings.activeSeason}
+                onSeasonChanged={onOverridesChanged}
+                onJumpToAnimeSeason={handleJumpToAnimeSeason}
+                onToast={showToast}
+              />
+            )}
+
+            {activeSection === 'community' && (
+              <AdminCommunityManager
+                token={adminToken}
+                role={sessionUser.role}
+                initialSeasonKey={settings.activeSeason}
+                onCommunityChanged={onOverridesChanged}
+                onToast={showToast}
+              />
+            )}
+
+            {activeSection === 'content' && (
+              <AdminContentManager
+                token={adminToken}
+                role={sessionUser.role}
+                onContentSaved={onOverridesChanged}
+                onToast={showToast}
+              />
+            )}
+
+            {activeSection === 'review' && (
+              <AdminReviewQuality
+                token={adminToken}
+                role={sessionUser.role}
+                seasons={seasons}
+                activeSeasonKey={settings.activeSeason}
+                onJumpToAnime={jumpToAnimeEditor}
+                onDataUpdated={onOverridesChanged}
+                onToast={showToast}
+              />
+            )}
+
+            {activeSection === 'notifications' && (
+              <AdminNotifications
+                token={adminToken}
+                onUnreadCountChange={setUnreadNotifications}
+                onNavigateTarget={navigateSection}
+                onToast={showToast}
+              />
+            )}
+
+            {activeSection === 'users' && (
+              <AdminUsersRoles
+                token={adminToken}
+                role={sessionUser.role}
+                currentUsername={sessionUser.username}
+                onToast={showToast}
+              />
+            )}
+
+            {activeSection === 'logs' && (
+              <AdminActivityLogs token={adminToken} onToast={showToast} />
+            )}
+
+            {activeSection === 'backup' && (
+              <AdminDataBackup
+                token={adminToken}
+                role={sessionUser.role}
+                seasons={seasons}
+                activeSeasonKey={settings.activeSeason}
+                onDataRestored={onOverridesChanged}
+                onToast={showToast}
+              />
+            )}
+
+            {activeSection === 'settings' && (
+              <AdminSettingsPanel
+                token={adminToken}
+                role={sessionUser.role}
+                seasons={seasons}
+                onSettingsSaved={handleSettingsSaved}
+                onToast={showToast}
+              />
+            )}
+          </div>
         </div>
-      )}
-    </section>
+      </div>
+    </div>
   );
 }

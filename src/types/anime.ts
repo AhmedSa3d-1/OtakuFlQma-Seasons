@@ -16,6 +16,38 @@ export type WeekdayKey =
 
 export type DatePrecision = 'exact' | 'month' | 'year' | 'tba';
 
+export type ContentReviewStatus =
+  | 'draft'
+  | 'in_review'
+  | 'published'
+  | 'needs_update'
+  | 'archived';
+
+export type SourceMaterial =
+  | 'MANGA'
+  | 'LIGHT_NOVEL'
+  | 'WEB_NOVEL'
+  | 'VISUAL_NOVEL'
+  | 'VIDEO_GAME'
+  | 'ORIGINAL'
+  | 'OTHER';
+
+export type ProductionStatus =
+  | 'NOT_YET_RELEASED'
+  | 'RELEASING'
+  | 'FINISHED'
+  | 'CANCELLED'
+  | 'HIATUS';
+
+export type AdminRole = 'super_admin' | 'admin' | 'editor' | 'viewer';
+
+export type SeasonLifecycleStatus = 'upcoming' | 'active' | 'finished' | 'archived';
+
+export interface ExternalLinkItem {
+  label: string;
+  url: string;
+}
+
 export interface AnimeOverride {
   seasonKey: string;
   animeId: number;
@@ -60,6 +92,17 @@ export interface AnimeItem {
   hidden: boolean;
   pinned: boolean;
   broadcastOverride: string | null;
+  // Extended CMS metadata (optional on raw seeds, populated when managed in DB)
+  sourceMaterial?: SourceMaterial | string | null;
+  productionStatus?: ProductionStatus | string | null;
+  officialSiteUrl?: string | null;
+  externalLinks?: ExternalLinkItem[];
+  score?: number | null;
+  reviewStatus?: ContentReviewStatus;
+  dataSource?: 'anilist' | 'manual' | 'imported';
+  lastVerifiedAt?: string | null;
+  isCustom?: boolean;
+  updatedAt?: string | null;
 }
 
 export interface SeasonDataResponse {
@@ -92,6 +135,9 @@ export interface CommunityStats {
   totalParticipants: number;
   totalSelections: number;
   lastUpdatedAt: string | null;
+  votingOpen?: boolean;
+  votingStartAt?: string | null;
+  votingEndAt?: string | null;
   topPicks: CommunityPickRank[];
   allRankings: CommunityPickRank[];
 }
@@ -103,6 +149,172 @@ export interface AdminSettings {
   updatedAt: string;
 }
 
+export interface SeasonMetaRecord {
+  seasonKey: string;
+  seasonName: SeasonName;
+  year: number;
+  labelAr: string;
+  labelEn: string;
+  status: SeasonLifecycleStatus;
+  votingOpen: boolean;
+  votingStartAt: string | null;
+  votingEndAt: string | null;
+  isArchived: boolean;
+  animeCount?: number;
+  updatedAt: string;
+}
+
+export interface SiteFaqItem {
+  q: string;
+  a: string;
+}
+
+export interface SitePillarItem {
+  index: string;
+  title: string;
+  description: string;
+}
+
+export interface SocialLinkItem {
+  platform: string;
+  label: string;
+  url: string;
+}
+
+export interface SiteContentData {
+  heroTag: string;
+  heroTitle: string;
+  heroSubtitle: string;
+  heroPrimaryCta: string;
+  heroSecondaryCta: string;
+  aboutBadge: string;
+  aboutTitle: string;
+  aboutDescription: string;
+  aboutPillars: SitePillarItem[];
+  privacyTitle: string;
+  privacyBody: string;
+  termsTitle: string;
+  termsBody: string;
+  faqTitle: string;
+  faqItems: SiteFaqItem[];
+  announcementEnabled: boolean;
+  announcementText: string;
+  announcementType: 'info' | 'warning' | 'promo';
+  announcementLink: string;
+  footerBrandTitle: string;
+  footerTagline: string;
+  footerCopyright: string;
+  socialLinks: SocialLinkItem[];
+  updatedAt: string;
+}
+
+export interface SiteConfigSettings {
+  siteName: string;
+  siteDescription: string;
+  faviconUrl: string | null;
+  defaultTheme: 'dark' | 'light';
+  defaultLanguage: 'ar' | 'en';
+  showEstimatedDates: boolean;
+  communityVotingDefaultOpen: boolean;
+  privacyAnonymousNotice: string;
+  seoTitle: string;
+  seoDescription: string;
+  notifyUpcomingDays: number;
+  notifyIncompleteArabic: boolean;
+  updatedAt: string;
+}
+
+export interface AdminUserProfile {
+  id: number;
+  username: string;
+  displayName: string;
+  role: AdminRole;
+  isActive: boolean;
+  createdAt: string;
+  lastLoginAt: string | null;
+}
+
+export interface AdminSessionUser {
+  userId: number;
+  username: string;
+  displayName: string;
+  role: AdminRole;
+}
+
+export interface ActivityLogEntry {
+  id: number;
+  actorUsername: string;
+  actorRole: AdminRole | string;
+  actionType: string;
+  entityType: string;
+  entityId: string | null;
+  summary: string;
+  detailsJson: string | null;
+  createdAt: string;
+}
+
+export interface AdminNotificationItem {
+  key: string;
+  type: 'needs_update' | 'upcoming_season' | 'pending_review' | 'data_quality' | 'system';
+  severity: 'info' | 'warning' | 'critical';
+  title: string;
+  message: string;
+  seasonKey?: string;
+  animeId?: number;
+  state: 'unread' | 'read' | 'archived';
+  createdAt: string;
+}
+
+export interface DataQualityIssue {
+  animeId: number;
+  seasonKey: string;
+  title: string;
+  reviewStatus: ContentReviewStatus;
+  issueType:
+    | 'missing_arabic_title'
+    | 'missing_synopsis'
+    | 'missing_image'
+    | 'missing_studio'
+    | 'invalid_url'
+    | 'duplicate_title'
+    | 'imminent_premiere'
+    | 'schedule_conflict';
+  severity: 'warning' | 'critical' | 'info';
+  message: string;
+}
+
+export interface AdminOverviewAnalytics {
+  timeframe: '7d' | '30d' | '90d' | 'all';
+  kpis: {
+    totalAnime: number;
+    currentSeasonAnime: number;
+    upcomingAnime: number;
+    completedAnime: number;
+    postponedOrCancelledAnime: number;
+    totalCommunityVotes: number;
+    totalParticipants: number;
+    pendingReviewCount: number;
+    needsUpdateCount: number;
+  };
+  charts: {
+    categoryDistribution: Array<{ key: string; label: string; count: number }>;
+    statusDistribution: Array<{ key: string; label: string; count: number }>;
+    seasonComparison: Array<{
+      seasonKey: string;
+      label: string;
+      animeCount: number;
+      votesCount: number;
+      participantsCount: number;
+    }>;
+    votingTimeline: Array<{ date: string; votes: number }>;
+    databaseGrowth: Array<{ label: string; count: number }>;
+  };
+  latestAnime: AnimeItem[];
+  latestEdits: ActivityLogEntry[];
+  mostPopularAnime: AnimeItem[];
+  mostWishlistedAnime: CommunityPickRank[];
+}
+
 export interface BootstrapResponse {
   settings: AdminSettings;
   availableSeasons: Array<{
@@ -112,6 +324,10 @@ export interface BootstrapResponse {
     labelAr: string;
     labelEn: string;
     fullLabel: string;
+    status?: SeasonLifecycleStatus;
+    votingOpen?: boolean;
   }>;
   communitySummary: CommunityStats;
+  siteContent?: SiteContentData;
+  siteConfig?: SiteConfigSettings;
 }

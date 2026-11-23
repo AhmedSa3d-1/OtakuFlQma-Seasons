@@ -1,4 +1,4 @@
-import { ArrowLeft } from 'lucide-react';
+import { ArrowLeft, ExternalLink, Megaphone, X } from 'lucide-react';
 import { AnimatePresence, motion, MotionConfig } from 'motion/react';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { AboutSection } from './components/AboutSection';
@@ -7,12 +7,15 @@ import { CommunitySection } from './components/CommunitySection';
 import { ExploreView } from './components/ExploreView';
 import { HeroSection } from './components/HeroSection';
 import { Navbar, type AppView } from './components/Navbar';
+import { PublicInfoModal, type PublicDocType } from './components/PublicInfoModal';
 import { RankingsView } from './components/RankingsView';
 import { WishlistAndStoryView } from './components/WishlistAndStoryView';
 import type {
   AdminSettings,
   AnimeItem,
   CommunityStats,
+  SiteConfigSettings,
+  SiteContentData,
 } from './types/anime';
 import {
   fetchBootstrap,
@@ -49,10 +52,25 @@ const EMPTY_COMMUNITY: CommunityStats = {
   allRankings: [],
 };
 
+function sanitizeHttpLink(url: string | undefined): string | null {
+  if (!url) return null;
+  try {
+    const parsed = new URL(url.trim());
+    if (parsed.protocol === 'http:' || parsed.protocol === 'https:') {
+      return parsed.toString();
+    }
+    return null;
+  } catch {
+    return null;
+  }
+}
+
 export default function App() {
   const [view, setView] = useState<AppView>('home');
   const [seasons, setSeasons] = useState<SeasonOption[]>(DEFAULT_SEASONS);
   const [settings, setSettings] = useState<AdminSettings>(DEFAULT_SETTINGS);
+  const [siteContent, setSiteContent] = useState<SiteContentData | undefined>(undefined);
+  const [siteConfig, setSiteConfig] = useState<SiteConfigSettings | undefined>(undefined);
   const [selectedSeasonKey, setSelectedSeasonKey] = useState<string>('WINTER_2027');
 
   const [seasonItems, setSeasonItems] = useState<AnimeItem[]>([]);
@@ -65,11 +83,14 @@ export default function App() {
     loadSeasonWishlist('WINTER_2027')
   );
   const [communityStats, setCommunityStats] = useState<CommunityStats>(EMPTY_COMMUNITY);
+  const [communityNotice, setCommunityNotice] = useState<string | null>(null);
 
   const [adminToken, setAdminToken] = useState<string | null>(null);
   const [previewMode, setPreviewMode] = useState(false);
   const [seasonReloadTick, setSeasonReloadTick] = useState(0);
   const [theme, setTheme] = useState<ThemeMode>(() => loadThemePreference());
+  const [announcementDismissed, setAnnouncementDismissed] = useState(false);
+  const [activePublicDoc, setActivePublicDoc] = useState<PublicDocType | null>(null);
 
   const participantId = useMemo(() => getOrCreateParticipantId(), []);
 
@@ -84,6 +105,17 @@ export default function App() {
     saveThemePreference(theme);
   }, [theme]);
 
+  // Sync document SEO title & description when siteConfig changes
+  useEffect(() => {
+    if (siteConfig?.seoTitle) {
+      document.title = siteConfig.seoTitle;
+    }
+    if (siteConfig?.seoDescription) {
+      const desc = document.querySelector('meta[name="description"]');
+      if (desc) desc.setAttribute('content', siteConfig.seoDescription);
+    }
+  }, [siteConfig]);
+
   const handleToggleTheme = useCallback(() => {
     setTheme((prev) => (prev === 'dark' ? 'light' : 'dark'));
   }, []);
@@ -95,27 +127,37 @@ export default function App() {
     return formatSeasonOption(parsed.season, parsed.year);
   }, [seasons, selectedSeasonKey]);
 
-  // Initial bootstrap: active season, logo, available seasons, and real community summary
-  useEffect(() => {
-    let cancelled = false;
-    fetchBootstrap()
+  const reloadBootstrap = useCallback((isInitial = false) => {
+    return fetchBootstrap()
       .then((res) => {
-        if (cancelled) return;
         setSettings(res.settings);
         setSeasons(res.availableSeasons);
-        setSelectedSeasonKey(res.settings.activeSeason);
-        setWishlistIds(loadSeasonWishlist(res.settings.activeSeason));
-        setCommunityStats(res.communitySummary);
+        if (res.siteContent) setSiteContent(res.siteContent);
+        if (res.siteConfig) setSiteConfig(res.siteConfig);
+        if (isInitial) {
+          setSelectedSeasonKey(res.settings.activeSeason);
+          setWishlistIds(loadSeasonWishlist(res.settings.activeSeason));
+          setCommunityStats(res.communitySummary);
+        }
       })
       .catch(() => {
         // Continue with defaults if bootstrap fails temporarily
       });
-    return () => {
-      cancelled = true;
-    };
   }, []);
 
-  // Load season anime whenever selectedSeasonKey or previewMode changes
+  // Initial bootstrap: active season, logo, available seasons, CMS content & community summary
+  useEffect(() => {
+    reloadBootstrap(true);
+  }, [reloadBootstrap]);
+
+  // Re-sync CMS content & season list whenever admin triggers data reload
+  useEffect(() => {
+    if (seasonReloadTick > 0) {
+      reloadBootstrap(false);
+    }
+  }, [seasonReloadTick, reloadBootstrap]);
+
+  // Load season anime whenever selectedSeasonKey, previewMode, or reloadTick changes
   useEffect(() => {
     let cancelled = false;
     setSeasonLoading(true);
@@ -169,6 +211,7 @@ export default function App() {
   const handleSelectSeason = useCallback((seasonKey: string) => {
     setSelectedSeasonKey(seasonKey);
     setWishlistIds(loadSeasonWishlist(seasonKey));
+    setCommunityNotice(null);
   }, []);
 
   const syncToCommunity = useCallback(
@@ -180,8 +223,13 @@ export default function App() {
       })
         .then((updatedStats) => {
           setCommunityStats(updatedStats);
+          setCommunityNotice(null);
         })
-        .catch(() => {});
+        .catch((err: Error) => {
+          if (err.message) {
+            setCommunityNotice(err.message);
+          }
+        });
     },
     [participantId]
   );
@@ -253,18 +301,79 @@ export default function App() {
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
 
-  const handleSettingsUpdated = (updated: AdminSettings) => {
-    setSettings(updated);
-    setSelectedSeasonKey(updated.activeSeason);
-    setWishlistIds(loadSeasonWishlist(updated.activeSeason));
-  };
+  const handleSettingsUpdated = useCallback(
+    (updated: AdminSettings, updatedCfg?: SiteConfigSettings) => {
+      setSettings(updated);
+      if (updatedCfg) setSiteConfig(updatedCfg);
+      setSelectedSeasonKey(updated.activeSeason);
+      setWishlistIds(loadSeasonWishlist(updated.activeSeason));
+    },
+    []
+  );
+
+  const handleAdminTokenChange = useCallback((tok: string | null) => {
+    setAdminToken(tok);
+    if (!tok) setPreviewMode(false);
+  }, []);
+
+  const handleTogglePreviewMode = useCallback(() => {
+    setPreviewMode((p) => !p);
+  }, []);
+
+  const handleOverridesChanged = useCallback(() => {
+    setSeasonReloadTick((t) => t + 1);
+  }, []);
 
   const showStickyWishlistBar =
     wishlistIds.length > 0 && (view === 'explore' || view === 'home');
 
+  const safeAnnouncementLink = sanitizeHttpLink(siteContent?.announcementLink);
+  const showAnnouncement =
+    view !== 'admin' &&
+    !announcementDismissed &&
+    Boolean(siteContent?.announcementEnabled && siteContent.announcementText.trim());
+
   return (
     <MotionConfig reducedMotion="user">
       <div className="min-h-screen flex flex-col bg-[#F6F7F9] text-[#101318] dark:bg-[#101318] dark:text-[#F5F5F5] transition-colors duration-200">
+        {showAnnouncement && siteContent && (
+          <div
+            className={`border-b px-4 py-2 text-xs font-semibold ${
+              siteContent.announcementType === 'warning'
+                ? 'border-amber-500/35 bg-amber-500/12 text-amber-900 dark:text-amber-200'
+                : siteContent.announcementType === 'promo'
+                  ? 'border-[#E60066]/35 bg-[#E60066]/12 text-[#C80058] dark:text-[#FF8AB5]'
+                  : 'border-sky-500/30 bg-sky-500/10 text-sky-900 dark:text-sky-200'
+            }`}
+          >
+            <div className="mx-auto flex max-w-7xl items-center justify-between gap-3">
+              <div className="flex items-center gap-2 min-w-0">
+                <Megaphone className="h-3.5 w-3.5 shrink-0" />
+                <span className="truncate">{siteContent.announcementText}</span>
+                {safeAnnouncementLink && (
+                  <a
+                    href={safeAnnouncementLink}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="inline-flex items-center gap-1 underline shrink-0"
+                  >
+                    <span>التفاصيل</span>
+                    <ExternalLink className="h-3 w-3" />
+                  </a>
+                )}
+              </div>
+              <button
+                type="button"
+                aria-label="إخفاء الإعلان"
+                onClick={() => setAnnouncementDismissed(true)}
+                className="shrink-0 opacity-75 hover:opacity-100"
+              >
+                <X className="h-3.5 w-3.5" />
+              </button>
+            </div>
+          </div>
+        )}
+
         <Navbar
           currentView={view}
           onNavigate={handleNavigate}
@@ -274,6 +383,17 @@ export default function App() {
           theme={theme}
           onToggleTheme={handleToggleTheme}
         />
+
+        {communityNotice && view !== 'admin' && (
+          <div className="border-b border-amber-500/30 bg-amber-500/10 px-4 py-2 text-center text-xs font-semibold text-amber-900 dark:text-amber-200">
+            <div className="mx-auto flex max-w-7xl items-center justify-between gap-2">
+              <span>{communityNotice}</span>
+              <button type="button" onClick={() => setCommunityNotice(null)}>
+                <X className="h-3.5 w-3.5" />
+              </button>
+            </div>
+          </div>
+        )}
 
         <main className="flex-1">
           <AnimatePresence mode="wait">
@@ -285,86 +405,90 @@ export default function App() {
               transition={{ duration: 0.16, ease: [0.16, 1, 0.3, 1] }}
             >
               {view === 'home' && (
-          <>
-            <HeroSection
-              seasonFullLabel={currentSeasonOption.fullLabel}
-              seasonLabelAr={currentSeasonOption.labelAr}
-              totalSeasonAnime={seasonItems.length}
-              wishlistCount={wishlistIds.length}
-              communityStats={communityStats}
-              featuredAnime={featuredAnime}
-              wishlistIds={wishlistIds}
-              onStartSelecting={() => handleNavigate('explore')}
-              onViewRankings={() => handleNavigate('rankings')}
-              onToggleWishlist={handleToggleWishlist}
-            />
+                <>
+                  <HeroSection
+                    seasonFullLabel={currentSeasonOption.fullLabel}
+                    seasonLabelAr={currentSeasonOption.labelAr}
+                    totalSeasonAnime={seasonItems.length}
+                    wishlistCount={wishlistIds.length}
+                    communityStats={communityStats}
+                    featuredAnime={featuredAnime}
+                    wishlistIds={wishlistIds}
+                    siteContent={siteContent}
+                    onStartSelecting={() => handleNavigate('explore')}
+                    onViewRankings={() => handleNavigate('rankings')}
+                    onToggleWishlist={handleToggleWishlist}
+                  />
 
-            <CommunitySection
-              seasonLabelAr={currentSeasonOption.labelAr}
-              stats={communityStats}
-              onViewAllRankings={() => handleNavigate('rankings')}
-              onStartSelecting={() => handleNavigate('explore')}
-            />
+                  <CommunitySection
+                    seasonLabelAr={currentSeasonOption.labelAr}
+                    stats={communityStats}
+                    onViewAllRankings={() => handleNavigate('rankings')}
+                    onStartSelecting={() => handleNavigate('explore')}
+                  />
 
-            <AboutSection onStartSelecting={() => handleNavigate('explore')} />
-          </>
-        )}
+                  <AboutSection
+                    siteContent={siteContent}
+                    onStartSelecting={() => handleNavigate('explore')}
+                  />
+                </>
+              )}
 
-        {view === 'explore' && (
-          <ExploreView
-            seasons={seasons}
-            selectedSeasonKey={selectedSeasonKey}
-            onSelectSeason={handleSelectSeason}
-            items={seasonItems}
-            loading={seasonLoading}
-            error={seasonError}
-            fetchedAt={fetchedAt}
-            isRefreshing={isRefreshing}
-            onRefreshSeason={handleRefreshSeason}
-            wishlistIds={wishlistIds}
-            onToggleWishlist={handleToggleWishlist}
-          />
-        )}
+              {view === 'explore' && (
+                <ExploreView
+                  seasons={seasons}
+                  selectedSeasonKey={selectedSeasonKey}
+                  onSelectSeason={handleSelectSeason}
+                  items={seasonItems}
+                  loading={seasonLoading}
+                  error={seasonError}
+                  fetchedAt={fetchedAt}
+                  isRefreshing={isRefreshing}
+                  onRefreshSeason={handleRefreshSeason}
+                  wishlistIds={wishlistIds}
+                  onToggleWishlist={handleToggleWishlist}
+                />
+              )}
 
-        {view === 'wishlist' && (
-          <WishlistAndStoryView
-            seasonOption={currentSeasonOption}
-            seasons={seasons}
-            onSelectSeason={handleSelectSeason}
-            wishlistItems={wishlistItems}
-            onMoveItem={handleMoveWishlistItem}
-            onRemoveItem={handleToggleWishlist}
-            onClearAll={handleClearWishlist}
-            onExploreClick={() => handleNavigate('explore')}
-            customLogoUrl={settings.customLogoUrl}
-          />
-        )}
+              {view === 'wishlist' && (
+                <WishlistAndStoryView
+                  seasonOption={currentSeasonOption}
+                  seasons={seasons}
+                  onSelectSeason={handleSelectSeason}
+                  wishlistItems={wishlistItems}
+                  onMoveItem={handleMoveWishlistItem}
+                  onRemoveItem={handleToggleWishlist}
+                  onClearAll={handleClearWishlist}
+                  onExploreClick={() => handleNavigate('explore')}
+                  customLogoUrl={settings.customLogoUrl}
+                />
+              )}
 
-        {view === 'rankings' && (
-          <RankingsView
-            seasons={seasons}
-            initialSeasonKey={selectedSeasonKey}
-            customLogoUrl={settings.customLogoUrl}
-          />
-        )}
+              {view === 'rankings' && (
+                <RankingsView
+                  seasons={seasons}
+                  initialSeasonKey={selectedSeasonKey}
+                  customLogoUrl={settings.customLogoUrl}
+                />
+              )}
 
-        {view === 'about' && (
-          <AboutSection onStartSelecting={() => handleNavigate('explore')} />
-        )}
+              {view === 'about' && (
+                <AboutSection
+                  siteContent={siteContent}
+                  onStartSelecting={() => handleNavigate('explore')}
+                />
+              )}
 
               {view === 'admin' && (
                 <AdminDashboardView
                   seasons={seasons}
                   settings={settings}
                   adminToken={adminToken}
-                  onTokenChange={(tok) => {
-                    setAdminToken(tok);
-                    if (!tok) setPreviewMode(false);
-                  }}
+                  onTokenChange={handleAdminTokenChange}
                   onSettingsUpdated={handleSettingsUpdated}
                   previewMode={previewMode}
-                  onTogglePreviewMode={() => setPreviewMode((p) => !p)}
-                  onOverridesChanged={() => setSeasonReloadTick((t) => t + 1)}
+                  onTogglePreviewMode={handleTogglePreviewMode}
+                  onOverridesChanged={handleOverridesChanged}
                 />
               )}
             </motion.div>
@@ -413,16 +537,59 @@ export default function App() {
               />
               <div className="space-y-1">
                 <p className="font-display text-sm font-bold text-[#101318] dark:text-[#F5F5F5]">
-                  OtakuFlQma – أوتاكو في القمة
+                  {siteContent?.footerBrandTitle || 'OtakuFlQma – أوتاكو في القمة'}
                 </p>
                 <p>
-                  اختار أنمياتك.. وشارك حماسك للموسم الجديد! · @OtakuFlQma
+                  {siteContent?.footerTagline ||
+                    'اختار أنمياتك.. وشارك حماسك للموسم الجديد!'} ·{' '}
+                  {siteContent?.footerCopyright || '© OtakuFlQma'}
                 </p>
               </div>
             </div>
 
-            <div className="flex flex-wrap items-center gap-5">
-              <span>Facebook · Instagram · Threads</span>
+            <div className="flex flex-wrap items-center gap-4 sm:gap-5">
+              {siteContent?.socialLinks && siteContent.socialLinks.length > 0 ? (
+                <div className="flex flex-wrap items-center gap-3">
+                  {siteContent.socialLinks.map((link, idx) => {
+                    const safeHref = sanitizeHttpLink(link.url);
+                    return safeHref ? (
+                      <a
+                        key={`${link.platform}-${idx}`}
+                        href={safeHref}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="hover:text-[#101318] dark:hover:text-[#F5F5F5] transition-colors"
+                      >
+                        {link.label}
+                      </a>
+                    ) : null;
+                  })}
+                </div>
+              ) : (
+                <span>Facebook · Instagram · Threads</span>
+              )}
+
+              <button
+                type="button"
+                onClick={() => setActivePublicDoc('faq')}
+                className="hover:text-[#101318] dark:hover:text-[#F5F5F5] transition-colors"
+              >
+                الأسئلة الشائعة
+              </button>
+              <button
+                type="button"
+                onClick={() => setActivePublicDoc('privacy')}
+                className="hover:text-[#101318] dark:hover:text-[#F5F5F5] transition-colors"
+              >
+                الخصوصية
+              </button>
+              <button
+                type="button"
+                onClick={() => setActivePublicDoc('terms')}
+                className="hover:text-[#101318] dark:hover:text-[#F5F5F5] transition-colors"
+              >
+                الشروط
+              </button>
               <button
                 type="button"
                 onClick={() => handleNavigate('rankings')}
@@ -440,6 +607,14 @@ export default function App() {
             </div>
           </div>
         </footer>
+
+        {activePublicDoc && (
+          <PublicInfoModal
+            docType={activePublicDoc}
+            siteContent={siteContent}
+            onClose={() => setActivePublicDoc(null)}
+          />
+        )}
       </div>
     </MotionConfig>
   );

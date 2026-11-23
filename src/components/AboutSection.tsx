@@ -1,10 +1,12 @@
 import { ArrowLeft } from 'lucide-react';
+import type { SiteContentData } from '../types/anime';
 
 interface AboutSectionProps {
+  siteContent?: SiteContentData;
   onStartSelecting: () => void;
 }
 
-const PILLARS = [
+const DEFAULT_PILLARS = [
   {
     index: '01',
     title: 'استعراض منظم وموثوق',
@@ -25,7 +27,17 @@ const PILLARS = [
   },
 ];
 
-export function AboutSection({ onStartSelecting }: AboutSectionProps) {
+export function AboutSection({ siteContent, onStartSelecting }: AboutSectionProps) {
+  const badge = siteContent?.aboutBadge || 'عن التجربة';
+  const title = siteContent?.aboutTitle || 'اختار أنمياتك.. وشارك حماسك للموسم الجديد!';
+  const description =
+    siteContent?.aboutDescription ||
+    'منصة OtakuFlQma (أوتاكو في القمة) صُممت لتكون مساحة اجتماعية تفاعلية تجمع عشاق الأنمي قبل انطلاق كل موسم جديد، بعيدًا عن قوائم المشاهدة المعقدة أو إجبارك على إنشاء حساب.';
+  const pillars =
+    siteContent?.aboutPillars && siteContent.aboutPillars.length > 0
+      ? siteContent.aboutPillars
+      : DEFAULT_PILLARS;
+
   return (
     <section className="border-b border-[#101318]/10 bg-[#F6F7F9] dark:border-white/[0.08] dark:bg-[#101318] transition-colors duration-200">
       <div className="mx-auto max-w-7xl px-4 py-16 sm:px-6 lg:px-8 lg:py-20">
@@ -34,13 +46,13 @@ export function AboutSection({ onStartSelecting }: AboutSectionProps) {
           <div className="space-y-5 lg:col-span-5">
             <div className="flex items-center gap-3 text-xs font-semibold text-[#9A721E] dark:text-[#D4AF65]">
               <span aria-hidden="true" className="h-[1px] w-6 bg-[#9A721E]/75 dark:bg-[#D4AF65]/80" />
-              <span>عن التجربة</span>
+              <span>{badge}</span>
             </div>
             <h2 className="font-display text-2xl font-bold leading-snug text-[#101318] dark:text-[#F5F5F5] sm:text-3xl text-balance">
-              اختار أنمياتك.. وشارك حماسك للموسم الجديد!
+              {title}
             </h2>
             <p className="text-sm leading-relaxed text-[#4B5563] dark:text-[#BEBBB5] sm:text-base">
-              منصة OtakuFlQma (أوتاكو في القمة) صُممت لتكون مساحة اجتماعية تفاعلية تجمع عشاق الأنمي قبل انطلاق كل موسم جديد، بعيدًا عن قوائم المشاهدة المعقدة أو إجبارك على إنشاء حساب.
+              {description}
             </p>
             <div className="pt-1">
               <button
@@ -54,9 +66,9 @@ export function AboutSection({ onStartSelecting }: AboutSectionProps) {
             </div>
           </div>
 
-          {/* Asymmetric Editorial Numbered Ledger (Whitespace + Hairlines instead of 3 boxed clones) */}
+          {/* Asymmetric Editorial Numbered Ledger */}
           <div className="divide-y divide-[#101318]/10 border-y border-[#101318]/10 dark:divide-white/[0.08] dark:border-white/[0.08] lg:col-span-7">
-            {PILLARS.map((item) => (
+            {pillars.map((item) => (
               <div
                 key={item.index}
                 className="group flex flex-col gap-3 py-6 sm:flex-row sm:items-baseline sm:gap-8"

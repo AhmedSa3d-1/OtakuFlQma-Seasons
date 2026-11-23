@@ -1,14 +1,32 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
-import type { AdminSettings, AnimeOverride } from '../types/anime';
+import type {
+  ActivityLogEntry,
+  AdminRole,
+  AdminSettings,
+  AdminUserProfile,
+  AnimeCategory,
+  AnimeItem,
+  AnimeOverride,
+  ContentReviewStatus,
+  DatePrecision,
+  ExternalLinkItem,
+  SeasonLifecycleStatus,
+  SeasonMetaRecord,
+  SeasonName,
+  SiteConfigSettings,
+  SiteContentData,
+  WeekdayKey,
+} from '../types/anime';
+import { buildAvailableSeasons, formatSeasonOption, parseSeasonKey } from '../utils/season';
 
 const DATA_DIR = path.resolve(process.cwd(), 'data');
 if (!fs.existsSync(DATA_DIR)) {
   fs.mkdirSync(DATA_DIR, { recursive: true });
 }
 
-const DB_PATH = path.join(DATA_DIR, 'otakuflqma.db');
+export const DB_PATH = path.join(DATA_DIR, 'otakuflqma.db');
 export const db = new DatabaseSync(DB_PATH);
 
 db.exec(`
@@ -42,6 +60,98 @@ db.exec(`
     PRIMARY KEY (season_key, anime_id)
   );
 
+  CREATE TABLE IF NOT EXISTS anime_records (
+    season_key TEXT NOT NULL,
+    anime_id INTEGER NOT NULL,
+    title_romaji TEXT,
+    title_english TEXT,
+    title_native TEXT,
+    arabic_title TEXT,
+    arabic_synopsis TEXT,
+    description TEXT,
+    cover_image TEXT,
+    banner_image TEXT,
+    format TEXT,
+    category TEXT,
+    genres_json TEXT,
+    studios_json TEXT,
+    start_year INTEGER,
+    start_month INTEGER,
+    start_day INTEGER,
+    date_precision TEXT,
+    weekday TEXT,
+    episodes INTEGER,
+    episodes_estimated INTEGER,
+    source_material TEXT,
+    production_status TEXT,
+    popularity INTEGER,
+    score REAL,
+    official_site_url TEXT,
+    external_links_json TEXT,
+    broadcast_override TEXT,
+    hidden INTEGER NOT NULL DEFAULT 0,
+    pinned INTEGER NOT NULL DEFAULT 0,
+    review_status TEXT NOT NULL DEFAULT 'published',
+    data_source TEXT NOT NULL DEFAULT 'anilist',
+    last_verified_at TEXT,
+    is_custom INTEGER NOT NULL DEFAULT 0,
+    is_deleted INTEGER NOT NULL DEFAULT 0,
+    updated_at TEXT NOT NULL,
+    PRIMARY KEY (season_key, anime_id)
+  );
+
+  CREATE TABLE IF NOT EXISTS seasons_meta (
+    season_key TEXT PRIMARY KEY,
+    season_name TEXT NOT NULL,
+    year INTEGER NOT NULL,
+    label_ar TEXT NOT NULL,
+    label_en TEXT NOT NULL,
+    status TEXT NOT NULL DEFAULT 'upcoming',
+    voting_open INTEGER NOT NULL DEFAULT 1,
+    voting_start_at TEXT,
+    voting_end_at TEXT,
+    is_archived INTEGER NOT NULL DEFAULT 0,
+    updated_at TEXT NOT NULL
+  );
+
+  CREATE TABLE IF NOT EXISTS site_cms_store (
+    key TEXT PRIMARY KEY,
+    value_json TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+  );
+
+  CREATE TABLE IF NOT EXISTS admin_users (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    username TEXT NOT NULL UNIQUE,
+    display_name TEXT NOT NULL,
+    role TEXT NOT NULL DEFAULT 'editor',
+    passcode_hash TEXT NOT NULL,
+    is_active INTEGER NOT NULL DEFAULT 1,
+    created_at TEXT NOT NULL,
+    last_login_at TEXT
+  );
+
+  CREATE TABLE IF NOT EXISTS activity_logs (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    actor_username TEXT NOT NULL,
+    actor_role TEXT NOT NULL,
+    action_type TEXT NOT NULL,
+    entity_type TEXT NOT NULL,
+    entity_id TEXT,
+    summary TEXT NOT NULL,
+    details_json TEXT,
+    created_at TEXT NOT NULL
+  );
+
+  CREATE INDEX IF NOT EXISTS idx_activity_logs_created
+    ON activity_logs (created_at DESC);
+
+  CREATE TABLE IF NOT EXISTS notification_states (
+    notification_key TEXT PRIMARY KEY,
+    state TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+  );
+
   CREATE TABLE IF NOT EXISTS community_participants (
     participant_id TEXT NOT NULL,
     season_key TEXT NOT NULL,
@@ -73,6 +183,111 @@ if (!existingSettings) {
      VALUES (1, 'WINTER_2027', 'SPRING_2027', NULL, NULL, ?, 0)`
   ).run(new Date().toISOString());
 }
+
+// Ensure default seasons exist in seasons_meta
+{
+  const existingSeasonCount = (
+    db.prepare('SELECT COUNT(*) AS cnt FROM seasons_meta').get() as { cnt: number }
+  ).cnt;
+  if (existingSeasonCount === 0) {
+    const defaults = buildAvailableSeasons(2027, 3);
+    const now = new Date().toISOString();
+    const insertSeason = db.prepare(
+      `INSERT OR IGNORE INTO seasons_meta
+       (season_key, season_name, year, label_ar, label_en, status, voting_open, is_archived, updated_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, 0, ?)`
+    );
+    for (const s of defaults) {
+      const status: SeasonLifecycleStatus = s.key === 'WINTER_2027' ? 'active' : 'upcoming';
+      insertSeason.run(s.key, s.season, s.year, s.labelAr, s.labelEn, status, 1, now);
+    }
+  }
+}
+
+export const DEFAULT_SITE_CONTENT: SiteContentData = {
+  heroTag: 'الموسم القادم',
+  heroTitle: 'إيه الأنميات اللي مستنيها الموسم الجاي؟',
+  heroSubtitle:
+    'اكتشف أنميات الموسم الجديد، اختار الأعمال اللي ناوي تتابعها، وشارك قائمتك مع أصحابك!',
+  heroPrimaryCta: 'ابدأ اختيار أنمياتك',
+  heroSecondaryCta: 'شاهد ترتيب الجمهور',
+  aboutBadge: 'عن التجربة',
+  aboutTitle: 'اختار أنمياتك.. وشارك حماسك للموسم الجديد!',
+  aboutDescription:
+    'منصة OtakuFlQma (أوتاكو في القمة) صُممت لتكون مساحة اجتماعية تفاعلية تجمع عشاق الأنمي قبل انطلاق كل موسم جديد، بعيدًا عن قوائم المشاهدة المعقدة أو إجبارك على إنشاء حساب.',
+  aboutPillars: [
+    {
+      index: '01',
+      title: 'استعراض منظم وموثوق',
+      description:
+        'بيانات رسمية محدثة مباشرة من AniList مع تمييز واضح بين مواعيد العرض المؤكدة والتقديرية دون أي تواريخ مختلقة.',
+    },
+    {
+      index: '02',
+      title: 'صورة ستوري جاهزة للنشر',
+      description:
+        'صمّم بطاقة 1080×1920 تضم بوسترات أعمالك المنتظرة بتوزيع تلقائي يحافظ على وضوح الشخصيات والأسماء.',
+    },
+    {
+      index: '03',
+      title: 'تصويت مجهول وشفاف',
+      description:
+        'اختياراتك تساهم تلقائيًا في إحصائيات جمهور أوتاكو في القمة باستخدام معرف عشوائي دون أي حساب أو بيانات شخصية.',
+    },
+  ],
+  privacyTitle: 'سياسة الخصوصية – OtakuFlQma',
+  privacyBody:
+    'نحن نحترم خصوصيتك بالكامل. التصويت وبناء قائمة الانتظار في OtakuFlQma يتم بشكل مجهول تمامًا دون طلب تسجيل دخول أو بريد إلكتروني أو أسماء شخصية. نستخدم معرفًا عشوائيًا محليًا لحفظ اختياراتك في متصفحك ومزامنة الإحصائيات المجمعة فقط.',
+  termsTitle: 'شروط الاستخدام – OtakuFlQma',
+  termsBody:
+    'تُعرض بيانات الأنمي ومواعيد العرض لأغراض إعلامية ومجتمعية اعتمادًا على المصادر الرسمية (مثل AniList) والتحديثات الإدارية المعتمدة. يحق لإدارة المنصة تحديث أو تصحيح البيانات أو إغلاق التصويت الموسمي عند انتهاء فترة الاستفتاء.',
+  faqTitle: 'الأسئلة الشائعة',
+  faqItems: [
+    {
+      q: 'هل أحتاج إلى إنشاء حساب لاختيار أنمياتي أو التصويت؟',
+      a: 'لا، جميع الميزات متاحة مجانًا وبشكل فوري ومجهول دون أي تسجيل دخول.',
+    },
+    {
+      q: 'كيف تُحتسب نتائج ترتيب جمهور أوتاكو في القمة؟',
+      a: 'بمجرد إضافتك أو إزالتك لأي أنمي في قائمتك، يتحدث الترتيب المجتمعي مباشرة بأرقام حقيقية ومجمعة.',
+    },
+    {
+      q: 'كيف يمكنني نشر قائمتي كصورة ستوري؟',
+      a: 'انتقل إلى صفحة "قائمتي" واضغط على إنشاء بطاقة الستوري لتحميل صورة عالية الدقة جاهزة للنشر.',
+    },
+  ],
+  announcementEnabled: false,
+  announcementText: 'استفتاء موسم شتاء 2027 مفتوح الآن — شاركنا اختياراتك!',
+  announcementType: 'info',
+  announcementLink: '',
+  footerBrandTitle: 'OtakuFlQma – أوتاكو في القمة',
+  footerTagline: 'اختار أنمياتك.. وشارك حماسك للموسم الجديد! · @OtakuFlQma',
+  footerCopyright: '© 2027 OtakuFlQma. جميع الحقوق محفوظة.',
+  socialLinks: [
+    { platform: 'Facebook', label: 'فيسبوك', url: 'https://facebook.com' },
+    { platform: 'Instagram', label: 'إنستغرام', url: 'https://instagram.com' },
+    { platform: 'Threads', label: 'ثريدز', url: 'https://threads.net' },
+  ],
+  updatedAt: new Date().toISOString(),
+};
+
+export const DEFAULT_SITE_CONFIG: SiteConfigSettings = {
+  siteName: 'OtakuFlQma – أنمياتي المنتظرة',
+  siteDescription:
+    'اكتشف أنميات الموسم القادم، أنشئ قائمتك الخاصة، وشارك اختياراتك مع جمهور أوتاكو في القمة.',
+  faviconUrl: null,
+  defaultTheme: 'dark',
+  defaultLanguage: 'ar',
+  showEstimatedDates: true,
+  communityVotingDefaultOpen: true,
+  privacyAnonymousNotice:
+    'المشاركة مجهولة تمامًا بدون تسجيل دخول ولا يتم جمع أو عرض أي بيانات شخصية للمشاركين.',
+  seoTitle: 'OtakuFlQma – Anime Wishlist | أنمياتي المنتظرة',
+  seoDescription: 'دليل أنميات الموسم التفاعلي واستفتاء جمهور أوتاكو في القمة.',
+  notifyUpcomingDays: 45,
+  notifyIncompleteArabic: true,
+  updatedAt: new Date().toISOString(),
+};
 
 export function getAdminSettings(): AdminSettings & { customized?: boolean } {
   const row = db
@@ -242,7 +457,859 @@ export function deleteAnimeOverride(seasonKey: string, animeId: number): void {
     seasonKey,
     animeId
   );
+  db.prepare('DELETE FROM anime_records WHERE season_key = ? AND anime_id = ?').run(
+    seasonKey,
+    animeId
+  );
 }
+
+// =========================================================================
+// Full CMS Anime Records (Custom + Edited + Review Workflow + Deletion)
+// =========================================================================
+
+export interface StoredAnimeRecordRow {
+  season_key: string;
+  anime_id: number;
+  title_romaji: string | null;
+  title_english: string | null;
+  title_native: string | null;
+  arabic_title: string | null;
+  arabic_synopsis: string | null;
+  description: string | null;
+  cover_image: string | null;
+  banner_image: string | null;
+  format: string | null;
+  category: string | null;
+  genres_json: string | null;
+  studios_json: string | null;
+  start_year: number | null;
+  start_month: number | null;
+  start_day: number | null;
+  date_precision: string | null;
+  weekday: string | null;
+  episodes: number | null;
+  episodes_estimated: number | null;
+  source_material: string | null;
+  production_status: string | null;
+  popularity: number | null;
+  score: number | null;
+  official_site_url: string | null;
+  external_links_json: string | null;
+  broadcast_override: string | null;
+  hidden: number;
+  pinned: number;
+  review_status: string;
+  data_source: string;
+  last_verified_at: string | null;
+  is_custom: number;
+  is_deleted: number;
+  updated_at: string;
+}
+
+export function getAnimeRecordsForSeason(seasonKey: string): Map<number, StoredAnimeRecordRow> {
+  const rows = db
+    .prepare('SELECT * FROM anime_records WHERE season_key = ?')
+    .all(seasonKey) as unknown as StoredAnimeRecordRow[];
+  const map = new Map<number, StoredAnimeRecordRow>();
+  for (const row of rows) {
+    map.set(row.anime_id, row);
+  }
+  return map;
+}
+
+export function storedRowToAnimeItem(
+  row: StoredAnimeRecordRow,
+  season: SeasonName,
+  year: number
+): AnimeItem {
+  let genres: string[] = [];
+  let studios: string[] = [];
+  let externalLinks: ExternalLinkItem[] = [];
+  try {
+    if (row.genres_json) genres = JSON.parse(row.genres_json);
+  } catch {
+    genres = [];
+  }
+  try {
+    if (row.studios_json) studios = JSON.parse(row.studios_json);
+  } catch {
+    studios = [];
+  }
+  try {
+    if (row.external_links_json) externalLinks = JSON.parse(row.external_links_json);
+  } catch {
+    externalLinks = [];
+  }
+
+  return {
+    id: row.anime_id,
+    title: {
+      romaji: row.title_romaji || row.title_english || 'Untitled Anime',
+      english: row.title_english ?? null,
+      native: row.title_native ?? null,
+    },
+    arabicTitle: row.arabic_title ?? null,
+    arabicSynopsis: row.arabic_synopsis ?? null,
+    description: row.description ?? null,
+    format: row.format ?? 'TV',
+    category: (row.category as AnimeCategory) || 'new',
+    genres,
+    studios,
+    startDate: {
+      year: row.start_year ?? null,
+      month: row.start_month ?? null,
+      day: row.start_day ?? null,
+    },
+    datePrecision: (row.date_precision as DatePrecision) || 'tba',
+    weekday: (row.weekday as WeekdayKey) || 'tba',
+    episodes: row.episodes ?? null,
+    episodesEstimated: row.episodes_estimated === null ? true : Boolean(row.episodes_estimated),
+    season,
+    seasonYear: year,
+    status: row.production_status ?? null,
+    coverImage: row.cover_image ?? null,
+    bannerImage: row.banner_image ?? null,
+    popularity: row.popularity ?? 1000,
+    nextAiringAt: null,
+    hidden: Boolean(row.hidden),
+    pinned: Boolean(row.pinned),
+    broadcastOverride: row.broadcast_override ?? null,
+    sourceMaterial: row.source_material ?? null,
+    productionStatus: row.production_status ?? null,
+    officialSiteUrl: row.official_site_url ?? null,
+    externalLinks,
+    score: row.score ?? null,
+    reviewStatus: (row.review_status as ContentReviewStatus) || 'published',
+    dataSource: (row.data_source as 'anilist' | 'manual' | 'imported') || 'manual',
+    lastVerifiedAt: row.last_verified_at ?? null,
+    isCustom: Boolean(row.is_custom),
+    updatedAt: row.updated_at,
+  };
+}
+
+export function allocateNextCustomAnimeId(): number {
+  const row = db
+    .prepare('SELECT MAX(anime_id) AS max_id FROM anime_records WHERE anime_id >= 9000000')
+    .get() as { max_id: number | null };
+  return Math.max(9000001, (row?.max_id ?? 9000000) + 1);
+}
+
+export function upsertAnimeRecord(input: {
+  seasonKey: string;
+  animeId: number;
+  titleRomaji?: string | null;
+  titleEnglish?: string | null;
+  titleNative?: string | null;
+  arabicTitle?: string | null;
+  arabicSynopsis?: string | null;
+  description?: string | null;
+  coverImage?: string | null;
+  bannerImage?: string | null;
+  format?: string | null;
+  category?: AnimeCategory | null;
+  genres?: string[];
+  studios?: string[];
+  startDate?: { year: number | null; month: number | null; day: number | null };
+  datePrecision?: DatePrecision;
+  weekday?: WeekdayKey;
+  episodes?: number | null;
+  episodesEstimated?: boolean;
+  sourceMaterial?: string | null;
+  productionStatus?: string | null;
+  popularity?: number;
+  score?: number | null;
+  officialSiteUrl?: string | null;
+  externalLinks?: ExternalLinkItem[];
+  broadcastOverride?: string | null;
+  hidden?: boolean;
+  pinned?: boolean;
+  reviewStatus?: ContentReviewStatus;
+  dataSource?: 'anilist' | 'manual' | 'imported';
+  lastVerifiedAt?: string | null;
+  isCustom?: boolean;
+  isDeleted?: boolean;
+}): StoredAnimeRecordRow {
+  const existing = getAnimeRecordsForSeason(input.seasonKey).get(input.animeId);
+  const now = new Date().toISOString();
+
+  const row: StoredAnimeRecordRow = {
+    season_key: input.seasonKey,
+    anime_id: input.animeId,
+    title_romaji:
+      input.titleRomaji !== undefined ? input.titleRomaji : (existing?.title_romaji ?? null),
+    title_english:
+      input.titleEnglish !== undefined ? input.titleEnglish : (existing?.title_english ?? null),
+    title_native:
+      input.titleNative !== undefined ? input.titleNative : (existing?.title_native ?? null),
+    arabic_title:
+      input.arabicTitle !== undefined ? input.arabicTitle : (existing?.arabic_title ?? null),
+    arabic_synopsis:
+      input.arabicSynopsis !== undefined
+        ? input.arabicSynopsis
+        : (existing?.arabic_synopsis ?? null),
+    description:
+      input.description !== undefined ? input.description : (existing?.description ?? null),
+    cover_image:
+      input.coverImage !== undefined ? input.coverImage : (existing?.cover_image ?? null),
+    banner_image:
+      input.bannerImage !== undefined ? input.bannerImage : (existing?.banner_image ?? null),
+    format: input.format !== undefined ? input.format : (existing?.format ?? null),
+    category: input.category !== undefined ? input.category : (existing?.category ?? null),
+    genres_json:
+      input.genres !== undefined ? JSON.stringify(input.genres) : (existing?.genres_json ?? null),
+    studios_json:
+      input.studios !== undefined
+        ? JSON.stringify(input.studios)
+        : (existing?.studios_json ?? null),
+    start_year:
+      input.startDate !== undefined ? input.startDate.year : (existing?.start_year ?? null),
+    start_month:
+      input.startDate !== undefined ? input.startDate.month : (existing?.start_month ?? null),
+    start_day:
+      input.startDate !== undefined ? input.startDate.day : (existing?.start_day ?? null),
+    date_precision:
+      input.datePrecision !== undefined ? input.datePrecision : (existing?.date_precision ?? null),
+    weekday: input.weekday !== undefined ? input.weekday : (existing?.weekday ?? null),
+    episodes: input.episodes !== undefined ? input.episodes : (existing?.episodes ?? null),
+    episodes_estimated:
+      input.episodesEstimated !== undefined
+        ? input.episodesEstimated
+          ? 1
+          : 0
+        : (existing?.episodes_estimated ?? null),
+    source_material:
+      input.sourceMaterial !== undefined
+        ? input.sourceMaterial
+        : (existing?.source_material ?? null),
+    production_status:
+      input.productionStatus !== undefined
+        ? input.productionStatus
+        : (existing?.production_status ?? null),
+    popularity:
+      input.popularity !== undefined ? input.popularity : (existing?.popularity ?? null),
+    score: input.score !== undefined ? input.score : (existing?.score ?? null),
+    official_site_url:
+      input.officialSiteUrl !== undefined
+        ? input.officialSiteUrl
+        : (existing?.official_site_url ?? null),
+    external_links_json:
+      input.externalLinks !== undefined
+        ? JSON.stringify(input.externalLinks)
+        : (existing?.external_links_json ?? null),
+    broadcast_override:
+      input.broadcastOverride !== undefined
+        ? input.broadcastOverride
+        : (existing?.broadcast_override ?? null),
+    hidden: input.hidden !== undefined ? (input.hidden ? 1 : 0) : (existing?.hidden ?? 0),
+    pinned: input.pinned !== undefined ? (input.pinned ? 1 : 0) : (existing?.pinned ?? 0),
+    review_status:
+      input.reviewStatus !== undefined
+        ? input.reviewStatus
+        : (existing?.review_status ?? 'published'),
+    data_source:
+      input.dataSource !== undefined ? input.dataSource : (existing?.data_source ?? 'anilist'),
+    last_verified_at:
+      input.lastVerifiedAt !== undefined
+        ? input.lastVerifiedAt
+        : (existing?.last_verified_at ?? now),
+    is_custom:
+      input.isCustom !== undefined ? (input.isCustom ? 1 : 0) : (existing?.is_custom ?? 0),
+    is_deleted:
+      input.isDeleted !== undefined ? (input.isDeleted ? 1 : 0) : (existing?.is_deleted ?? 0),
+    updated_at: now,
+  };
+
+  db.prepare(
+    `INSERT INTO anime_records (
+      season_key, anime_id, title_romaji, title_english, title_native,
+      arabic_title, arabic_synopsis, description, cover_image, banner_image,
+      format, category, genres_json, studios_json,
+      start_year, start_month, start_day, date_precision, weekday,
+      episodes, episodes_estimated, source_material, production_status,
+      popularity, score, official_site_url, external_links_json, broadcast_override,
+      hidden, pinned, review_status, data_source, last_verified_at,
+      is_custom, is_deleted, updated_at
+    ) VALUES (
+      ?, ?, ?, ?, ?, ?, ?, ?, ?, ?,
+      ?, ?, ?, ?, ?, ?, ?, ?, ?, ?,
+      ?, ?, ?, ?, ?, ?, ?, ?, ?, ?,
+      ?, ?, ?, ?, ?, ?
+    )
+    ON CONFLICT(season_key, anime_id) DO UPDATE SET
+      title_romaji = excluded.title_romaji,
+      title_english = excluded.title_english,
+      title_native = excluded.title_native,
+      arabic_title = excluded.arabic_title,
+      arabic_synopsis = excluded.arabic_synopsis,
+      description = excluded.description,
+      cover_image = excluded.cover_image,
+      banner_image = excluded.banner_image,
+      format = excluded.format,
+      category = excluded.category,
+      genres_json = excluded.genres_json,
+      studios_json = excluded.studios_json,
+      start_year = excluded.start_year,
+      start_month = excluded.start_month,
+      start_day = excluded.start_day,
+      date_precision = excluded.date_precision,
+      weekday = excluded.weekday,
+      episodes = excluded.episodes,
+      episodes_estimated = excluded.episodes_estimated,
+      source_material = excluded.source_material,
+      production_status = excluded.production_status,
+      popularity = excluded.popularity,
+      score = excluded.score,
+      official_site_url = excluded.official_site_url,
+      external_links_json = excluded.external_links_json,
+      broadcast_override = excluded.broadcast_override,
+      hidden = excluded.hidden,
+      pinned = excluded.pinned,
+      review_status = excluded.review_status,
+      data_source = excluded.data_source,
+      last_verified_at = excluded.last_verified_at,
+      is_custom = excluded.is_custom,
+      is_deleted = excluded.is_deleted,
+      updated_at = excluded.updated_at`
+  ).run(
+    row.season_key,
+    row.anime_id,
+    row.title_romaji,
+    row.title_english,
+    row.title_native,
+    row.arabic_title,
+    row.arabic_synopsis,
+    row.description,
+    row.cover_image,
+    row.banner_image,
+    row.format,
+    row.category,
+    row.genres_json,
+    row.studios_json,
+    row.start_year,
+    row.start_month,
+    row.start_day,
+    row.date_precision,
+    row.weekday,
+    row.episodes,
+    row.episodes_estimated,
+    row.source_material,
+    row.production_status,
+    row.popularity,
+    row.score,
+    row.official_site_url,
+    row.external_links_json,
+    row.broadcast_override,
+    row.hidden,
+    row.pinned,
+    row.review_status,
+    row.data_source,
+    row.last_verified_at,
+    row.is_custom,
+    row.is_deleted,
+    row.updated_at
+  );
+
+  // Sync core flags to legacy anime_overrides for compatibility
+  upsertAnimeOverride({
+    seasonKey: input.seasonKey,
+    animeId: input.animeId,
+    hidden: Boolean(row.hidden),
+    pinned: Boolean(row.pinned),
+    arabicTitle: row.arabic_title,
+    arabicSynopsis: row.arabic_synopsis,
+    broadcastOverride: row.broadcast_override,
+  });
+
+  return row;
+}
+
+export function markAnimeDeleted(seasonKey: string, animeId: number): void {
+  upsertAnimeRecord({
+    seasonKey,
+    animeId,
+    hidden: true,
+    isDeleted: true,
+    reviewStatus: 'archived',
+  });
+}
+
+// =========================================================================
+// Seasons Meta Management
+// =========================================================================
+
+export function listSeasonsMeta(): SeasonMetaRecord[] {
+  const rows = db
+    .prepare(
+      `SELECT season_key, season_name, year, label_ar, label_en, status, voting_open, voting_start_at, voting_end_at, is_archived, updated_at
+       FROM seasons_meta
+       ORDER BY year ASC, CASE season_name WHEN 'WINTER' THEN 1 WHEN 'SPRING' THEN 2 WHEN 'SUMMER' THEN 3 WHEN 'FALL' THEN 4 ELSE 5 END ASC`
+    )
+    .all() as Array<{
+    season_key: string;
+    season_name: SeasonName;
+    year: number;
+    label_ar: string;
+    label_en: string;
+    status: SeasonLifecycleStatus;
+    voting_open: number;
+    voting_start_at: string | null;
+    voting_end_at: string | null;
+    is_archived: number;
+    updated_at: string;
+  }>;
+
+  return rows.map((r) => ({
+    seasonKey: r.season_key,
+    seasonName: r.season_name,
+    year: r.year,
+    labelAr: r.label_ar,
+    labelEn: r.label_en,
+    status: r.status,
+    votingOpen: Boolean(r.voting_open),
+    votingStartAt: r.voting_start_at,
+    votingEndAt: r.voting_end_at,
+    isArchived: Boolean(r.is_archived),
+    updatedAt: r.updated_at,
+  }));
+}
+
+export function getSeasonMeta(seasonKey: string): SeasonMetaRecord | null {
+  const parsed = parseSeasonKey(seasonKey);
+  const normalized = `${parsed.season}_${parsed.year}`;
+  const row = db
+    .prepare(
+      `SELECT season_key, season_name, year, label_ar, label_en, status, voting_open, voting_start_at, voting_end_at, is_archived, updated_at
+       FROM seasons_meta WHERE season_key = ?`
+    )
+    .get(normalized) as
+    | {
+        season_key: string;
+        season_name: SeasonName;
+        year: number;
+        label_ar: string;
+        label_en: string;
+        status: SeasonLifecycleStatus;
+        voting_open: number;
+        voting_start_at: string | null;
+        voting_end_at: string | null;
+        is_archived: number;
+        updated_at: string;
+      }
+    | undefined;
+
+  if (!row) return null;
+  return {
+    seasonKey: row.season_key,
+    seasonName: row.season_name,
+    year: row.year,
+    labelAr: row.label_ar,
+    labelEn: row.label_en,
+    status: row.status,
+    votingOpen: Boolean(row.voting_open),
+    votingStartAt: row.voting_start_at,
+    votingEndAt: row.voting_end_at,
+    isArchived: Boolean(row.is_archived),
+    updatedAt: row.updated_at,
+  };
+}
+
+export function upsertSeasonMeta(input: {
+  seasonKey: string;
+  seasonName?: SeasonName;
+  year?: number;
+  labelAr?: string;
+  labelEn?: string;
+  status?: SeasonLifecycleStatus;
+  votingOpen?: boolean;
+  votingStartAt?: string | null;
+  votingEndAt?: string | null;
+  isArchived?: boolean;
+}): SeasonMetaRecord {
+  const parsed = parseSeasonKey(input.seasonKey);
+  const normalizedKey = `${parsed.season}_${parsed.year}`;
+  const existing = getSeasonMeta(normalizedKey);
+  const formatted = formatSeasonOption(
+    input.seasonName ?? parsed.season,
+    input.year ?? parsed.year
+  );
+  const now = new Date().toISOString();
+
+  const status: SeasonLifecycleStatus =
+    input.status ?? existing?.status ?? 'upcoming';
+  const isArchived =
+    input.isArchived !== undefined
+      ? input.isArchived
+      : status === 'archived'
+        ? true
+        : (existing?.isArchived ?? false);
+  const votingOpen =
+    input.votingOpen !== undefined ? input.votingOpen : (existing?.votingOpen ?? true);
+  const votingStartAt =
+    input.votingStartAt !== undefined
+      ? input.votingStartAt
+      : (existing?.votingStartAt ?? null);
+  const votingEndAt =
+    input.votingEndAt !== undefined
+      ? input.votingEndAt
+      : (existing?.votingEndAt ?? null);
+
+  db.prepare(
+    `INSERT INTO seasons_meta
+     (season_key, season_name, year, label_ar, label_en, status, voting_open, voting_start_at, voting_end_at, is_archived, updated_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+     ON CONFLICT(season_key) DO UPDATE SET
+       season_name = excluded.season_name,
+       year = excluded.year,
+       label_ar = excluded.label_ar,
+       label_en = excluded.label_en,
+       status = excluded.status,
+       voting_open = excluded.voting_open,
+       voting_start_at = excluded.voting_start_at,
+       voting_end_at = excluded.voting_end_at,
+       is_archived = excluded.is_archived,
+       updated_at = excluded.updated_at`
+  ).run(
+    normalizedKey,
+    formatted.season,
+    formatted.year,
+    input.labelAr?.trim() || existing?.labelAr || formatted.labelAr,
+    input.labelEn?.trim() || existing?.labelEn || formatted.labelEn,
+    status,
+    votingOpen ? 1 : 0,
+    votingStartAt,
+    votingEndAt,
+    isArchived ? 1 : 0,
+    now
+  );
+
+  return getSeasonMeta(normalizedKey)!;
+}
+
+export function isSeasonVotingOpenNow(seasonKey: string): {
+  open: boolean;
+  reason?: string;
+} {
+  const meta = getSeasonMeta(seasonKey);
+  if (!meta) return { open: true };
+  if (meta.isArchived || !meta.votingOpen) {
+    return { open: false, reason: 'تم إغلاق التصويت لهذا الموسم من قبل الإدارة.' };
+  }
+  const nowMs = Date.now();
+  if (meta.votingStartAt) {
+    const startMs = new Date(meta.votingStartAt).getTime();
+    if (!Number.isNaN(startMs) && nowMs < startMs) {
+      return { open: false, reason: 'لم تبدأ فترة التصويت لهذا الموسم بعد.' };
+    }
+  }
+  if (meta.votingEndAt) {
+    const endMs = new Date(meta.votingEndAt).getTime();
+    if (!Number.isNaN(endMs) && nowMs > endMs) {
+      return { open: false, reason: 'انتهت فترة التصويت المحددة لهذا الموسم.' };
+    }
+  }
+  return { open: true };
+}
+
+// =========================================================================
+// Site Content & Config Store
+// =========================================================================
+
+export function getSiteContent(): SiteContentData {
+  const row = db
+    .prepare("SELECT value_json FROM site_cms_store WHERE key = 'content'")
+    .get() as { value_json: string } | undefined;
+  if (!row) return DEFAULT_SITE_CONTENT;
+  try {
+    return { ...DEFAULT_SITE_CONTENT, ...(JSON.parse(row.value_json) as Partial<SiteContentData>) };
+  } catch {
+    return DEFAULT_SITE_CONTENT;
+  }
+}
+
+export function saveSiteContent(patch: Partial<SiteContentData>): SiteContentData {
+  const merged: SiteContentData = {
+    ...getSiteContent(),
+    ...patch,
+    updatedAt: new Date().toISOString(),
+  };
+  db.prepare(
+    `INSERT INTO site_cms_store (key, value_json, updated_at)
+     VALUES ('content', ?, ?)
+     ON CONFLICT(key) DO UPDATE SET value_json = excluded.value_json, updated_at = excluded.updated_at`
+  ).run(JSON.stringify(merged), merged.updatedAt);
+  return merged;
+}
+
+export function getSiteConfig(): SiteConfigSettings {
+  const row = db
+    .prepare("SELECT value_json FROM site_cms_store WHERE key = 'config'")
+    .get() as { value_json: string } | undefined;
+  if (!row) return DEFAULT_SITE_CONFIG;
+  try {
+    return {
+      ...DEFAULT_SITE_CONFIG,
+      ...(JSON.parse(row.value_json) as Partial<SiteConfigSettings>),
+    };
+  } catch {
+    return DEFAULT_SITE_CONFIG;
+  }
+}
+
+export function saveSiteConfig(patch: Partial<SiteConfigSettings>): SiteConfigSettings {
+  const merged: SiteConfigSettings = {
+    ...getSiteConfig(),
+    ...patch,
+    updatedAt: new Date().toISOString(),
+  };
+  db.prepare(
+    `INSERT INTO site_cms_store (key, value_json, updated_at)
+     VALUES ('config', ?, ?)
+     ON CONFLICT(key) DO UPDATE SET value_json = excluded.value_json, updated_at = excluded.updated_at`
+  ).run(JSON.stringify(merged), merged.updatedAt);
+  return merged;
+}
+
+// =========================================================================
+// Admin Users & Roles (RBAC)
+// =========================================================================
+
+export interface StoredAdminUserRow {
+  id: number;
+  username: string;
+  display_name: string;
+  role: AdminRole;
+  passcode_hash: string;
+  is_active: number;
+  created_at: string;
+  last_login_at: string | null;
+}
+
+export function countAdminUsers(): number {
+  const row = db.prepare('SELECT COUNT(*) AS cnt FROM admin_users').get() as { cnt: number };
+  return row.cnt || 0;
+}
+
+export function listAdminUsers(): AdminUserProfile[] {
+  const rows = db
+    .prepare(
+      'SELECT id, username, display_name, role, is_active, created_at, last_login_at FROM admin_users ORDER BY id ASC'
+    )
+    .all() as Array<Omit<StoredAdminUserRow, 'passcode_hash'>>;
+
+  return rows.map((r) => ({
+    id: r.id,
+    username: r.username,
+    displayName: r.display_name,
+    role: r.role,
+    isActive: Boolean(r.is_active),
+    createdAt: r.created_at,
+    lastLoginAt: r.last_login_at,
+  }));
+}
+
+export function getAdminUserByUsername(username: string): StoredAdminUserRow | null {
+  const row = db
+    .prepare('SELECT * FROM admin_users WHERE LOWER(username) = LOWER(?)')
+    .get(username.trim()) as StoredAdminUserRow | undefined;
+  return row ?? null;
+}
+
+export function getAdminUserById(id: number): StoredAdminUserRow | null {
+  const row = db.prepare('SELECT * FROM admin_users WHERE id = ?').get(id) as
+    | StoredAdminUserRow
+    | undefined;
+  return row ?? null;
+}
+
+export function createAdminUser(input: {
+  username: string;
+  displayName: string;
+  role: AdminRole;
+  passcodeHash: string;
+}): AdminUserProfile {
+  const now = new Date().toISOString();
+  const res = db
+    .prepare(
+      `INSERT INTO admin_users (username, display_name, role, passcode_hash, is_active, created_at)
+       VALUES (?, ?, ?, ?, 1, ?)`
+    )
+    .run(input.username.trim().toLowerCase(), input.displayName.trim(), input.role, input.passcodeHash, now);
+
+  const created = getAdminUserById(Number(res.lastInsertRowid))!;
+  return {
+    id: created.id,
+    username: created.username,
+    displayName: created.display_name,
+    role: created.role,
+    isActive: Boolean(created.is_active),
+    createdAt: created.created_at,
+    lastLoginAt: created.last_login_at,
+  };
+}
+
+export function updateAdminUserRecord(
+  id: number,
+  patch: {
+    displayName?: string;
+    role?: AdminRole;
+    isActive?: boolean;
+    passcodeHash?: string;
+    lastLoginAt?: string;
+  }
+): AdminUserProfile | null {
+  const existing = getAdminUserById(id);
+  if (!existing) return null;
+
+  db.prepare(
+    `UPDATE admin_users
+     SET display_name = ?, role = ?, is_active = ?, passcode_hash = ?, last_login_at = ?
+     WHERE id = ?`
+  ).run(
+    patch.displayName ?? existing.display_name,
+    patch.role ?? existing.role,
+    patch.isActive !== undefined ? (patch.isActive ? 1 : 0) : existing.is_active,
+    patch.passcodeHash ?? existing.passcode_hash,
+    patch.lastLoginAt ?? existing.last_login_at,
+    id
+  );
+
+  const updated = getAdminUserById(id)!;
+  return {
+    id: updated.id,
+    username: updated.username,
+    displayName: updated.display_name,
+    role: updated.role,
+    isActive: Boolean(updated.is_active),
+    createdAt: updated.created_at,
+    lastLoginAt: updated.last_login_at,
+  };
+}
+
+export function deleteAdminUserById(id: number): void {
+  db.prepare('DELETE FROM admin_users WHERE id = ?').run(id);
+}
+
+// =========================================================================
+// Activity Logs & Notification States
+// =========================================================================
+
+export function recordActivityLog(entry: {
+  actorUsername: string;
+  actorRole: string;
+  actionType: string;
+  entityType: string;
+  entityId?: string | null;
+  summary: string;
+  details?: unknown;
+}): void {
+  const now = new Date().toISOString();
+  db.prepare(
+    `INSERT INTO activity_logs
+     (actor_username, actor_role, action_type, entity_type, entity_id, summary, details_json, created_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?)`
+  ).run(
+    entry.actorUsername,
+    entry.actorRole,
+    entry.actionType,
+    entry.entityType,
+    entry.entityId ?? null,
+    entry.summary,
+    entry.details !== undefined ? JSON.stringify(entry.details) : null,
+    now
+  );
+}
+
+export function queryActivityLogs(options?: {
+  actionType?: string;
+  search?: string;
+  limit?: number;
+  offset?: number;
+}): { items: ActivityLogEntry[]; total: number } {
+  const conditions: string[] = [];
+  const params: Array<string | number> = [];
+
+  if (options?.actionType && options.actionType !== 'all') {
+    conditions.push('action_type = ?');
+    params.push(options.actionType);
+  }
+  if (options?.search && options.search.trim().length > 0) {
+    conditions.push('(summary LIKE ? OR actor_username LIKE ? OR entity_id LIKE ?)');
+    const q = `%${options.search.trim()}%`;
+    params.push(q, q, q);
+  }
+
+  const whereClause = conditions.length > 0 ? `WHERE ${conditions.join(' AND ')}` : '';
+  const limit = Math.min(200, Math.max(1, options?.limit ?? 50));
+  const offset = Math.max(0, options?.offset ?? 0);
+
+  const countRow = db
+    .prepare(`SELECT COUNT(*) AS total FROM activity_logs ${whereClause}`)
+    .get(...params) as { total: number };
+
+  const rows = db
+    .prepare(
+      `SELECT id, actor_username, actor_role, action_type, entity_type, entity_id, summary, details_json, created_at
+       FROM activity_logs ${whereClause}
+       ORDER BY id DESC
+       LIMIT ? OFFSET ?`
+    )
+    .all(...params, limit, offset) as Array<{
+    id: number;
+    actor_username: string;
+    actor_role: string;
+    action_type: string;
+    entity_type: string;
+    entity_id: string | null;
+    summary: string;
+    details_json: string | null;
+    created_at: string;
+  }>;
+
+  return {
+    total: countRow.total || 0,
+    items: rows.map((r) => ({
+      id: r.id,
+      actorUsername: r.actor_username,
+      actorRole: r.actor_role,
+      actionType: r.action_type,
+      entityType: r.entity_type,
+      entityId: r.entity_id,
+      summary: r.summary,
+      detailsJson: r.details_json,
+      createdAt: r.created_at,
+    })),
+  };
+}
+
+export function getNotificationStates(): Map<string, 'read' | 'archived'> {
+  const rows = db
+    .prepare('SELECT notification_key, state FROM notification_states')
+    .all() as Array<{ notification_key: string; state: 'read' | 'archived' }>;
+  const map = new Map<string, 'read' | 'archived'>();
+  for (const r of rows) {
+    map.set(r.notification_key, r.state);
+  }
+  return map;
+}
+
+export function setNotificationState(
+  keys: string[],
+  state: 'read' | 'archived'
+): void {
+  const now = new Date().toISOString();
+  const stmt = db.prepare(
+    `INSERT INTO notification_states (notification_key, state, updated_at)
+     VALUES (?, ?, ?)
+     ON CONFLICT(notification_key) DO UPDATE SET state = excluded.state, updated_at = excluded.updated_at`
+  );
+  for (const k of keys) {
+    if (k.trim()) stmt.run(k.trim(), state, now);
+  }
+}
+
+// =========================================================================
+// Community Voting (Strictly Anonymous Aggregated Stats)
+// =========================================================================
 
 export function syncParticipantPicks(
   participantId: string,
@@ -287,6 +1354,29 @@ export function syncParticipantPicks(
   }
 }
 
+export function resetCommunityVotingForSeason(seasonKey: string): {
+  deletedPicks: number;
+  deletedParticipants: number;
+} {
+  db.exec('BEGIN IMMEDIATE');
+  try {
+    const picksRes = db
+      .prepare('DELETE FROM community_picks WHERE season_key = ?')
+      .run(seasonKey);
+    const participantsRes = db
+      .prepare('DELETE FROM community_participants WHERE season_key = ?')
+      .run(seasonKey);
+    db.exec('COMMIT');
+    return {
+      deletedPicks: Number(picksRes.changes || 0),
+      deletedParticipants: Number(participantsRes.changes || 0),
+    };
+  } catch (err) {
+    db.exec('ROLLBACK');
+    throw err;
+  }
+}
+
 export function queryCommunityAggregates(seasonKey: string): {
   totalParticipants: number;
   totalSelections: number;
@@ -325,4 +1415,184 @@ export function queryCommunityAggregates(seasonKey: string): {
     lastUpdatedAt: selectionsRow.last_pick ?? participantsRow.last_synced ?? null,
     counts: countsRows.map((r) => ({ animeId: r.anime_id, count: r.pick_count })),
   };
+}
+
+export function queryVotingTimeline(days = 30): Array<{ date: string; votes: number }> {
+  const cutoff = new Date(Date.now() - days * 24 * 60 * 60 * 1000).toISOString();
+  const rows = db
+    .prepare(
+      `SELECT SUBSTR(created_at, 1, 10) AS day, COUNT(*) AS votes
+       FROM community_picks
+       WHERE created_at >= ?
+       GROUP BY SUBSTR(created_at, 1, 10)
+       ORDER BY day ASC`
+    )
+    .all(cutoff) as Array<{ day: string; votes: number }>;
+  return rows.map((r) => ({ date: r.day, votes: r.votes }));
+}
+
+export function getDatabaseStats(): {
+  dbFileSizeBytes: number;
+  tables: Array<{ name: string; rows: number }>;
+} {
+  let dbFileSizeBytes = 0;
+  try {
+    dbFileSizeBytes = fs.statSync(DB_PATH).size;
+  } catch {
+    dbFileSizeBytes = 0;
+  }
+
+  const tableNames = [
+    'anime_records',
+    'anime_overrides',
+    'seasons_meta',
+    'seasons_cache',
+    'community_participants',
+    'community_picks',
+    'admin_users',
+    'activity_logs',
+    'site_cms_store',
+  ];
+
+  const tables = tableNames.map((name) => {
+    const row = db.prepare(`SELECT COUNT(*) AS cnt FROM ${name}`).get() as { cnt: number };
+    return { name, rows: row.cnt || 0 };
+  });
+
+  return { dbFileSizeBytes, tables };
+}
+
+export function exportFullDatabaseSnapshot(): Record<string, unknown> {
+  return {
+    exportedAt: new Date().toISOString(),
+    version: 2,
+    adminSettings: getAdminSettings(),
+    seasonsMeta: listSeasonsMeta(),
+    siteContent: getSiteContent(),
+    siteConfig: getSiteConfig(),
+    animeRecords: db.prepare('SELECT * FROM anime_records').all(),
+    animeOverrides: db.prepare('SELECT * FROM anime_overrides').all(),
+    seasonsCache: db.prepare('SELECT season_key, data_json, fetched_at FROM seasons_cache').all(),
+    communityStatsBySeason: listSeasonsMeta().map((s) => ({
+      seasonKey: s.seasonKey,
+      ...queryCommunityAggregates(s.seasonKey),
+    })),
+    activityLogs: queryActivityLogs({ limit: 200 }).items,
+  };
+}
+
+export function restoreDatabaseSnapshot(snapshot: {
+  adminSettings?: Partial<AdminSettings>;
+  seasonsMeta?: SeasonMetaRecord[];
+  siteContent?: Partial<SiteContentData>;
+  siteConfig?: Partial<SiteConfigSettings>;
+  animeRecords?: StoredAnimeRecordRow[];
+}): { restoredRecords: number; restoredSeasons: number } {
+  let restoredRecords = 0;
+  let restoredSeasons = 0;
+
+  db.exec('BEGIN IMMEDIATE');
+  try {
+    if (snapshot.adminSettings) {
+      updateAdminSettings({
+        activeSeason: snapshot.adminSettings.activeSeason,
+        nextSeason: snapshot.adminSettings.nextSeason,
+        customLogoUrl: snapshot.adminSettings.customLogoUrl,
+      });
+    }
+    if (snapshot.siteContent) {
+      saveSiteContent(snapshot.siteContent);
+    }
+    if (snapshot.siteConfig) {
+      saveSiteConfig(snapshot.siteConfig);
+    }
+    if (Array.isArray(snapshot.seasonsMeta)) {
+      for (const sm of snapshot.seasonsMeta) {
+        if (!sm?.seasonKey) continue;
+        upsertSeasonMeta({
+          seasonKey: sm.seasonKey,
+          seasonName: sm.seasonName,
+          year: sm.year,
+          labelAr: sm.labelAr,
+          labelEn: sm.labelEn,
+          status: sm.status,
+          votingOpen: sm.votingOpen,
+          votingStartAt: sm.votingStartAt,
+          votingEndAt: sm.votingEndAt,
+          isArchived: sm.isArchived,
+        });
+        restoredSeasons++;
+      }
+    }
+    if (Array.isArray(snapshot.animeRecords)) {
+      for (const rec of snapshot.animeRecords) {
+        if (!rec?.season_key || !rec?.anime_id) continue;
+        let genres: string[] = [];
+        let studios: string[] = [];
+        let links: ExternalLinkItem[] = [];
+        try {
+          genres = rec.genres_json ? JSON.parse(rec.genres_json) : [];
+        } catch {
+          genres = [];
+        }
+        try {
+          studios = rec.studios_json ? JSON.parse(rec.studios_json) : [];
+        } catch {
+          studios = [];
+        }
+        try {
+          links = rec.external_links_json ? JSON.parse(rec.external_links_json) : [];
+        } catch {
+          links = [];
+        }
+
+        upsertAnimeRecord({
+          seasonKey: rec.season_key,
+          animeId: Number(rec.anime_id),
+          titleRomaji: rec.title_romaji,
+          titleEnglish: rec.title_english,
+          titleNative: rec.title_native,
+          arabicTitle: rec.arabic_title,
+          arabicSynopsis: rec.arabic_synopsis,
+          description: rec.description,
+          coverImage: rec.cover_image,
+          bannerImage: rec.banner_image,
+          format: rec.format,
+          category: (rec.category as AnimeCategory) || undefined,
+          genres,
+          studios,
+          startDate: {
+            year: rec.start_year,
+            month: rec.start_month,
+            day: rec.start_day,
+          },
+          datePrecision: (rec.date_precision as DatePrecision) || undefined,
+          weekday: (rec.weekday as WeekdayKey) || undefined,
+          episodes: rec.episodes,
+          episodesEstimated: Boolean(rec.episodes_estimated),
+          sourceMaterial: rec.source_material,
+          productionStatus: rec.production_status,
+          popularity: rec.popularity ?? undefined,
+          score: rec.score,
+          officialSiteUrl: rec.official_site_url,
+          externalLinks: links,
+          broadcastOverride: rec.broadcast_override,
+          hidden: Boolean(rec.hidden),
+          pinned: Boolean(rec.pinned),
+          reviewStatus: (rec.review_status as ContentReviewStatus) || 'published',
+          dataSource: (rec.data_source as 'anilist' | 'manual' | 'imported') || 'imported',
+          lastVerifiedAt: rec.last_verified_at,
+          isCustom: Boolean(rec.is_custom),
+          isDeleted: Boolean(rec.is_deleted),
+        });
+        restoredRecords++;
+      }
+    }
+    db.exec('COMMIT');
+  } catch (err) {
+    db.exec('ROLLBACK');
+    throw err;
+  }
+
+  return { restoredRecords, restoredSeasons };
 }

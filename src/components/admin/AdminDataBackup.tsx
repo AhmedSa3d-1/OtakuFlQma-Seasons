@@ -1,0 +1,503 @@
+import {
+  AlertTriangle,
+  CheckCircle2,
+  Database,
+  Download,
+  FileJson,
+  HardDrive,
+  RefreshCw,
+  Upload,
+} from 'lucide-react';
+import { useCallback, useEffect, useState } from 'react';
+import type { AdminRole } from '../../types/anime';
+import {
+  applyImportDatabaseApi,
+  exportFullDatabaseApi,
+  fetchDatabaseStats,
+  previewImportDatabaseApi,
+  restoreDatabaseBackupApi,
+} from '../../utils/api';
+import type { SeasonOption } from '../../utils/season';
+import { canEditContent, canManageAdmin, canRestoreBackup, downloadTextFile } from './adminTypes';
+
+interface AdminDataBackupProps {
+  token: string;
+  role: AdminRole;
+  seasons: SeasonOption[];
+  activeSeasonKey: string;
+  onDataRestored: () => void;
+  onToast: (type: 'success' | 'error', text: string) => void;
+}
+
+const TABLE_LABELS_AR: Record<string, string> = {
+  anime_records: 'سجلات الأنمي المخصصة والمعدلة',
+  seasons_meta: 'بيانات المواسم وحالات التصويت',
+  community_picks: 'اختيارات المجتمع المجهولة',
+  admin_users: 'حسابات الفريق والصلاحيات',
+  activity_logs: 'سجل النشاطات الإدارية',
+  season_cache: 'ذاكرة تخزين المواسم',
+};
+
+export function AdminDataBackup({
+  token,
+  role,
+  seasons,
+  activeSeasonKey,
+  onDataRestored,
+  onToast,
+}: AdminDataBackupProps) {
+  const [stats, setStats] = useState<{
+    dbFileSizeBytes: number;
+    tables: Array<{ name: string; rows: number }>;
+  } | null>(null);
+  const [loadingStats, setLoadingStats] = useState(true);
+
+  // Smart JSON Import
+  const [importSeasonKey, setImportSeasonKey] = useState(activeSeasonKey);
+  const [importText, setImportText] = useState('');
+  const [skipDuplicates, setSkipDuplicates] = useState(true);
+  const [previewResult, setPreviewResult] = useState<{
+    seasonKey: string;
+    totalRows: number;
+    validCount: number;
+    duplicateCount: number;
+    invalidCount: number;
+    previewRows: Array<{
+      index: number;
+      title: string;
+      status: 'new' | 'duplicate' | 'invalid';
+      reason?: string;
+    }>;
+  } | null>(null);
+  const [parsedImportItems, setParsedImportItems] = useState<unknown[]>([]);
+  const [previewing, setPreviewing] = useState(false);
+  const [applyingImport, setApplyingImport] = useState(false);
+
+  // Full Backup / Restore
+  const [exportingFull, setExportingFull] = useState(false);
+  const [restoreSnapshot, setRestoreSnapshot] = useState<Record<string, unknown> | null>(null);
+  const [confirmRestore, setConfirmRestore] = useState(false);
+  const [restoring, setRestoring] = useState(false);
+
+  const canEdit = canEditContent(role);
+  const canManage = canManageAdmin(role);
+  const canRestore = canRestoreBackup(role);
+
+  const loadStats = useCallback(async () => {
+    setLoadingStats(true);
+    try {
+      const res = await fetchDatabaseStats(token);
+      setStats(res);
+    } catch (err) {
+      onToast('error', (err as Error).message || 'تعذر تحميل إحصائيات قاعدة البيانات.');
+    } finally {
+      setLoadingStats(false);
+    }
+  }, [token, onToast]);
+
+  useEffect(() => {
+    loadStats();
+  }, [loadStats]);
+
+  const handleImportFileUpload = (file: File | undefined) => {
+    if (!file) return;
+    const reader = new FileReader();
+    reader.onload = () => {
+      if (typeof reader.result === 'string') {
+        setImportText(reader.result);
+        setPreviewResult(null);
+      }
+    };
+    reader.readAsText(file);
+  };
+
+  const handleRunPreview = async () => {
+    if (!canEdit) return;
+    try {
+      const parsed = JSON.parse(importText);
+      const arr = Array.isArray(parsed)
+        ? parsed
+        : Array.isArray(parsed?.items)
+          ? parsed.items
+          : null;
+      if (!arr) {
+        onToast('error', 'يجب أن يحتوي ملف JSON على مصفوفة أنميات أو كائن يضم items.');
+        return;
+      }
+      setParsedImportItems(arr);
+      setPreviewing(true);
+      const res = await previewImportDatabaseApi(token, importSeasonKey, arr);
+      setPreviewResult(res);
+    } catch (err) {
+      onToast('error', (err as Error).message || 'صيغة JSON غير صالحة.');
+    } finally {
+      setPreviewing(false);
+    }
+  };
+
+  const handleApplyImport = async () => {
+    if (!canEdit || parsedImportItems.length === 0) return;
+    setApplyingImport(true);
+    try {
+      const res = await applyImportDatabaseApi(
+        token,
+        importSeasonKey,
+        parsedImportItems,
+        skipDuplicates
+      );
+      onToast(
+        'success',
+        `تم استيراد ${res.importedCount} عمل بنجاح (تخطي ${res.skippedCount} عنصر).`
+      );
+      setImportText('');
+      setPreviewResult(null);
+      setParsedImportItems([]);
+      await loadStats();
+      onDataRestored();
+    } catch (err) {
+      onToast('error', (err as Error).message || 'تعذر تنفيذ الاستيراد.');
+    } finally {
+      setApplyingImport(false);
+    }
+  };
+
+  const handleDownloadFullBackup = async () => {
+    if (!canManage) return;
+    setExportingFull(true);
+    try {
+      const snapshot = await exportFullDatabaseApi(token);
+      const dateStr = new Date().toISOString().slice(0, 10);
+      downloadTextFile(
+        `otakuflqma-full-backup-${dateStr}.json`,
+        JSON.stringify(snapshot, null, 2),
+        'application/json'
+      );
+      onToast('success', 'تم تنزيل النسخة الاحتياطية الكاملة لقاعدة البيانات.');
+    } catch (err) {
+      onToast('error', (err as Error).message || 'تعذر إنشاء النسخة الاحتياطية.');
+    } finally {
+      setExportingFull(false);
+    }
+  };
+
+  const handleBackupFileSelected = (file: File | undefined) => {
+    if (!file) return;
+    const reader = new FileReader();
+    reader.onload = () => {
+      try {
+        const parsed = JSON.parse(String(reader.result || '{}'));
+        if (!parsed || typeof parsed !== 'object' || !Array.isArray(parsed.animeRecords)) {
+          onToast('error', 'ملف النسخة الاحتياطية غير صالح أو تالف.');
+          return;
+        }
+        setRestoreSnapshot(parsed as Record<string, unknown>);
+        setConfirmRestore(true);
+      } catch {
+        onToast('error', 'تعذر قراءة ملف JSON للنسخة الاحتياطية.');
+      }
+    };
+    reader.readAsText(file);
+  };
+
+  const handleConfirmRestore = async () => {
+    if (!restoreSnapshot || !canRestore) return;
+    setRestoring(true);
+    try {
+      const res = await restoreDatabaseBackupApi(token, restoreSnapshot);
+      onToast(
+        'success',
+        `تمت استعادة النسخة الاحتياطية (${res.restoredRecords} سجل أنمي و ${res.restoredSeasons} موسم).`
+      );
+      setConfirmRestore(false);
+      setRestoreSnapshot(null);
+      await loadStats();
+      onDataRestored();
+    } catch (err) {
+      onToast('error', (err as Error).message || 'فشلت عملية الاستعادة.');
+    } finally {
+      setRestoring(false);
+    }
+  };
+
+  const formatBytes = (bytes: number) => {
+    if (bytes < 1024) return `${bytes} B`;
+    if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+    return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
+  };
+
+  return (
+    <div className="space-y-6">
+      <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+        <div>
+          <h2 className="font-display text-xl font-bold text-[#101318] dark:text-[#F5F5F5]">
+            البيانات والنسخ الاحتياطي والاستيراد الذكي
+          </h2>
+          <p className="text-xs text-[#4B5563] dark:text-[#BEBBB5]">
+            مراقبة حجم قاعدة بيانات SQLite، واستيراد ملفات JSON مع فحص التكرار قبل الحفظ، والنسخ الاحتياطي الكامل.
+          </p>
+        </div>
+
+        <button
+          type="button"
+          onClick={loadStats}
+          className="inline-flex items-center gap-1.5 rounded-lg border border-[#101318]/15 bg-white dark:border-white/15 dark:bg-[#181B22] px-3.5 py-2 text-xs font-semibold text-[#101318] dark:text-[#F5F5F5]"
+        >
+          <RefreshCw className="h-3.5 w-3.5" />
+          تحديث الإحصائيات
+        </button>
+      </div>
+
+      {/* Database Stats */}
+      <div className="rounded-xl border border-[#101318]/10 bg-white dark:border-white/[0.08] dark:bg-[#181B22] p-5 space-y-4">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div className="flex items-center gap-2">
+            <Database className="h-4 w-4 text-[#E60066]" />
+            <h3 className="font-display text-sm font-bold text-[#101318] dark:text-[#F5F5F5]">
+              حالة قاعدة البيانات (SQLite)
+            </h3>
+          </div>
+          {stats && (
+            <span className="inline-flex items-center gap-1.5 rounded-lg bg-[#F6F7F9] dark:bg-[#101318] px-3 py-1 font-mono-nums text-xs font-bold text-[#9A721E] dark:text-[#D4AF65]">
+              <HardDrive className="h-3.5 w-3.5" />
+              الحجم الفعلي: {formatBytes(stats.dbFileSizeBytes)}
+            </span>
+          )}
+        </div>
+
+        {loadingStats ? (
+          <div className="h-24 animate-pulse rounded-lg bg-[#F6F7F9] dark:bg-[#101318]" />
+        ) : stats ? (
+          <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-6">
+            {stats.tables.map((t) => (
+              <div
+                key={t.name}
+                className="rounded-lg border border-[#101318]/8 bg-[#F6F7F9] dark:border-white/[0.06] dark:bg-[#101318] p-3"
+              >
+                <p className="text-[11px] text-[#4B5563] dark:text-[#BEBBB5] line-clamp-1">
+                  {TABLE_LABELS_AR[t.name] || t.name}
+                </p>
+                <p className="font-mono-nums text-lg font-bold text-[#101318] dark:text-[#F5F5F5] mt-1">
+                  {t.rows.toLocaleString('en-US')}
+                </p>
+              </div>
+            ))}
+          </div>
+        ) : null}
+      </div>
+
+      {/* Smart JSON Import */}
+      <div className="rounded-xl border border-[#101318]/10 bg-white dark:border-white/[0.08] dark:bg-[#181B22] p-5 space-y-4">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex items-center gap-2">
+            <FileJson className="h-4 w-4 text-[#E60066]" />
+            <h3 className="font-display text-sm font-bold text-[#101318] dark:text-[#F5F5F5]">
+              استيراد ذكي للأنميات (مع معاينة الأخطاء والتكرار قبل الحفظ)
+            </h3>
+          </div>
+
+          <select
+            value={importSeasonKey}
+            onChange={(e) => {
+              setImportSeasonKey(e.target.value);
+              setPreviewResult(null);
+            }}
+            className="rounded-lg border border-[#101318]/15 bg-[#F6F7F9] dark:border-white/15 dark:bg-[#101318] px-3 py-1.5 text-xs text-[#101318] dark:text-[#F5F5F5]"
+          >
+            {seasons.map((s) => (
+              <option key={s.key} value={s.key}>
+                الموسم المستهدف: {s.labelAr}
+              </option>
+            ))}
+          </select>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-3">
+          <label className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-[#101318]/15 bg-[#F6F7F9] dark:border-white/15 dark:bg-[#101318] px-3.5 py-2 text-xs font-semibold text-[#101318] dark:text-[#F5F5F5]">
+            <Upload className="h-3.5 w-3.5" />
+            رفع ملف JSON
+            <input
+              type="file"
+              accept=".json,application/json"
+              className="hidden"
+              disabled={!canEdit}
+              onChange={(e) => handleImportFileUpload(e.target.files?.[0])}
+            />
+          </label>
+          <span className="text-[11px] text-[#4B5563] dark:text-[#BEBBB5]">
+            أو الصق مصفوفة JSON مباشرة (الحقول المدعومة: title / arabicTitle / titleEnglish / episodes / genres / studios / coverImage...)
+          </span>
+        </div>
+
+        <textarea
+          rows={5}
+          dir="ltr"
+          disabled={!canEdit}
+          value={importText}
+          onChange={(e) => {
+            setImportText(e.target.value);
+            setPreviewResult(null);
+          }}
+          placeholder='[{"arabicTitle": "أنمي تجريبي", "titleEnglish": "Sample Anime", "category": "new", "episodes": 12}]'
+          className="w-full rounded-lg border border-[#101318]/15 bg-[#F6F7F9] dark:border-white/15 dark:bg-[#101318] p-3 font-mono text-xs text-[#101318] dark:text-[#F5F5F5]"
+        />
+
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <label className="inline-flex items-center gap-2 text-xs font-semibold text-[#101318] dark:text-[#F5F5F5]">
+            <input
+              type="checkbox"
+              checked={skipDuplicates}
+              onChange={(e) => setSkipDuplicates(e.target.checked)}
+              className="accent-[#E60066]"
+            />
+            تخطي السجلات المكررة تلقائيًا عند الاستيراد
+          </label>
+
+          {canEdit && (
+            <button
+              type="button"
+              disabled={!importText.trim() || previewing}
+              onClick={handleRunPreview}
+              className="rounded-lg bg-[#E60066] px-4 py-2 text-xs font-bold text-white hover:bg-[#FF1A75] disabled:opacity-50"
+            >
+              {previewing ? 'جارٍ الفحص...' : 'فحص ومعاينة البيانات قبل الحفظ'}
+            </button>
+          )}
+        </div>
+
+        {previewResult && (
+          <div className="space-y-3 rounded-xl border border-[#101318]/12 bg-[#F6F7F9] dark:border-white/10 dark:bg-[#101318] p-4">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex flex-wrap gap-3 text-xs font-semibold">
+                <span className="text-emerald-600 dark:text-emerald-400">
+                  جديد وصالح: {previewResult.validCount}
+                </span>
+                <span className="text-amber-600 dark:text-amber-400">
+                  مكرر: {previewResult.duplicateCount}
+                </span>
+                <span className="text-rose-600 dark:text-rose-400">
+                  غير صالح: {previewResult.invalidCount}
+                </span>
+              </div>
+
+              {previewResult.validCount > 0 || (!skipDuplicates && previewResult.duplicateCount > 0) ? (
+                <button
+                  type="button"
+                  disabled={applyingImport}
+                  onClick={handleApplyImport}
+                  className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-600 px-4 py-1.5 text-xs font-bold text-white hover:bg-emerald-700 disabled:opacity-60"
+                >
+                  <CheckCircle2 className="h-3.5 w-3.5" />
+                  {applyingImport ? 'جارٍ الحفظ...' : 'اعتماد وحفظ الاستيراد في القاعدة'}
+                </button>
+              ) : null}
+            </div>
+
+            <div className="max-h-48 overflow-y-auto divide-y divide-[#101318]/8 dark:divide-white/[0.06] text-xs">
+              {previewResult.previewRows.map((row) => (
+                <div key={row.index} className="flex items-center justify-between py-2 gap-3">
+                  <span className="font-semibold text-[#101318] dark:text-[#F5F5F5] truncate">
+                    #{row.index + 1} · {row.title}
+                  </span>
+                  <span
+                    className={`shrink-0 rounded px-2 py-0.5 text-[10px] font-bold ${
+                      row.status === 'new'
+                        ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300'
+                        : row.status === 'duplicate'
+                          ? 'bg-amber-500/15 text-amber-800 dark:text-amber-300'
+                          : 'bg-rose-500/15 text-rose-700 dark:text-rose-300'
+                    }`}
+                  >
+                    {row.status === 'new' ? 'جديد' : row.status === 'duplicate' ? 'مكرر' : 'خطأ'}
+                    {row.reason ? ` - ${row.reason}` : ''}
+                  </span>
+                </div>
+              ))}
+            </div>
+          </div>
+        )}
+      </div>
+
+      {/* Full Backup & Restore */}
+      <div className="rounded-xl border border-[#101318]/10 bg-white dark:border-white/[0.08] dark:bg-[#181B22] p-5 space-y-4">
+        <h3 className="font-display text-sm font-bold text-[#101318] dark:text-[#F5F5F5]">
+          النسخ الاحتياطي الكامل والاستعادة الآمنة
+        </h3>
+        <div className="flex flex-wrap items-center gap-3">
+          {canManage && (
+            <button
+              type="button"
+              onClick={handleDownloadFullBackup}
+              disabled={exportingFull}
+              className="inline-flex items-center gap-2 rounded-lg bg-[#E60066] px-4 py-2 text-xs font-bold text-white hover:bg-[#FF1A75] disabled:opacity-60"
+            >
+              <Download className="h-4 w-4" />
+              {exportingFull ? 'جارٍ التجهيز...' : 'تحميل نسخة احتياطية كاملة (JSON)'}
+            </button>
+          )}
+
+          {canRestore && (
+            <label className="inline-flex cursor-pointer items-center gap-2 rounded-lg border border-amber-500/40 bg-amber-500/10 px-4 py-2 text-xs font-bold text-amber-800 dark:text-amber-300 hover:bg-amber-500/20">
+              <Upload className="h-4 w-4" />
+              استعادة نسخة احتياطية (Super Admin)
+              <input
+                type="file"
+                accept=".json,application/json"
+                className="hidden"
+                onChange={(e) => handleBackupFileSelected(e.target.files?.[0])}
+              />
+            </label>
+          )}
+        </div>
+      </div>
+
+      {/* Confirm Restore Dialog */}
+      {confirmRestore && restoreSnapshot && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          onClick={() => setConfirmRestore(false)}
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4 backdrop-blur-sm"
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="w-full max-w-md rounded-2xl border border-rose-500/40 bg-white dark:bg-[#181B22] p-6 space-y-4"
+          >
+            <div className="flex items-center gap-3">
+              <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-rose-500/15 text-rose-600">
+                <AlertTriangle className="h-5 w-5" />
+              </div>
+              <div>
+                <h3 className="font-display text-base font-bold text-[#101318] dark:text-[#F5F5F5]">
+                  تأكيد استعادة النسخة الاحتياطية
+                </h3>
+                <p className="text-xs text-[#4B5563] dark:text-[#BEBBB5]">
+                  تحتوي النسخة على {(restoreSnapshot.animeRecords as unknown[])?.length ?? 0} سجل أنمي.
+                </p>
+              </div>
+            </div>
+            <p className="text-xs text-[#4B5563] dark:text-[#BEBBB5] leading-relaxed">
+              سيتم تحديث السجلات والمواسم والمحتوى في قاعدة البيانات وفق ملف النسخة المختار. تأكد من موثوقية الملف قبل المتابعة.
+            </p>
+            <div className="flex justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => setConfirmRestore(false)}
+                className="rounded-lg border border-[#101318]/15 px-4 py-2 text-xs font-semibold text-[#4B5563] dark:border-white/15 dark:text-[#BEBBB5]"
+              >
+                إلغاء
+              </button>
+              <button
+                type="button"
+                onClick={handleConfirmRestore}
+                disabled={restoring}
+                className="rounded-lg bg-rose-600 px-4 py-2 text-xs font-bold text-white hover:bg-rose-700 disabled:opacity-60"
+              >
+                {restoring ? 'جارٍ الاستعادة...' : 'تأكيد الاستعادة'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}

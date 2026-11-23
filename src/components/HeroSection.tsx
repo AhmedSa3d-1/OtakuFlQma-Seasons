@@ -1,5 +1,5 @@
 import { ArrowLeft, Check, Plus } from 'lucide-react';
-import type { AnimeItem, CommunityStats } from '../types/anime';
+import type { AnimeItem, CommunityStats, SiteContentData } from '../types/anime';
 import { getDisplayTitle } from '../utils/animeFilter';
 
 interface HeroSectionProps {
@@ -10,6 +10,7 @@ interface HeroSectionProps {
   communityStats: CommunityStats;
   featuredAnime: AnimeItem[];
   wishlistIds: number[];
+  siteContent?: SiteContentData;
   onStartSelecting: () => void;
   onViewRankings: () => void;
   onToggleWishlist: (animeId: number) => void;
@@ -23,11 +24,19 @@ export function HeroSection({
   communityStats,
   featuredAnime,
   wishlistIds,
+  siteContent,
   onStartSelecting,
   onViewRankings,
   onToggleWishlist,
 }: HeroSectionProps) {
   const topCommunityPick = communityStats.topPicks[0];
+  const heroTag = siteContent?.heroTag || 'الموسم القادم';
+  const heroTitle = siteContent?.heroTitle || 'إيه الأنميات اللي مستنيها الموسم الجاي؟';
+  const heroSubtitle =
+    siteContent?.heroSubtitle ||
+    'اكتشف أنميات الموسم الجديد، اختار الأعمال اللي ناوي تتابعها، وشارك قائمتك مع أصحابك!';
+  const heroPrimaryCta = siteContent?.heroPrimaryCta || 'ابدأ اختيار أنمياتك';
+  const heroSecondaryCta = siteContent?.heroSecondaryCta || 'شاهد ترتيب الجمهور';
 
   return (
     <section className="relative overflow-hidden border-b border-[#101318]/10 dark:border-white/[0.08] editorial-hero-glow transition-colors duration-200">
@@ -39,16 +48,16 @@ export function HeroSection({
               <div className="flex items-center gap-3 text-sm font-semibold text-[#9A721E] dark:text-[#D4AF65]">
                 <span aria-hidden="true" className="h-[1px] w-7 bg-[#9A721E]/75 dark:bg-[#D4AF65]/80" />
                 <p>
-                  الموسم القادم: <span dir="ltr">{seasonFullLabel}</span>
+                  {heroTag}: <span dir="ltr">{seasonFullLabel}</span>
                 </p>
               </div>
               <h1 className="font-display text-4xl font-extrabold leading-[1.15] text-[#101318] dark:text-[#F5F5F5] sm:text-5xl lg:text-[3.25rem] text-balance">
-                إيه الأنميات اللي مستنيها الموسم الجاي؟
+                {heroTitle}
               </h1>
             </div>
 
             <p className="max-w-xl text-base leading-relaxed text-[#4B5563] dark:text-[#BEBBB5] sm:text-lg">
-              اكتشف أنميات الموسم الجديد، اختار الأعمال اللي ناوي تتابعها، وشارك قائمتك مع أصحابك!
+              {heroSubtitle}
             </p>
 
             <div className="flex flex-wrap items-center gap-4 pt-2">
@@ -57,7 +66,7 @@ export function HeroSection({
                 onClick={onStartSelecting}
                 className="inline-flex items-center gap-2.5 rounded-lg bg-[#E60066] px-6 py-3.5 text-base font-bold text-white shadow-[inset_0_1px_0_0_rgba(255,255,255,0.22),0_12px_28px_-10px_rgba(230,0,102,0.55)] transition-all duration-150 hover:bg-[#FF1A75] hover:-translate-y-0.5 active:scale-[0.98] min-h-[46px] whitespace-nowrap focus-visible:outline-2 focus-visible:outline-[#D4AF65]"
               >
-                <span>ابدأ اختيار أنمياتك</span>
+                <span>{heroPrimaryCta}</span>
                 <ArrowLeft className="h-4 w-4" />
               </button>
 
@@ -66,12 +75,12 @@ export function HeroSection({
                 onClick={onViewRankings}
                 className="inline-flex items-center gap-2 rounded-lg border border-[#101318]/15 bg-white/95 px-5 py-3.5 text-sm font-semibold text-[#101318] transition-all duration-150 hover:border-[#9A721E]/70 hover:text-[#9A721E] dark:border-white/15 dark:bg-[#181B22]/90 dark:text-[#F5F5F5] dark:hover:border-[#D4AF65]/60 dark:hover:text-[#D4AF65] active:scale-[0.98] min-h-[46px] whitespace-nowrap"
               >
-                <span>شاهد ترتيب الجمهور</span>
+                <span>{heroSecondaryCta}</span>
               </button>
             </div>
           </div>
 
-          {/* Visual Showcase Panel (dark scrim keeps artwork overlays crisp in both themes) */}
+          {/* Visual Showcase Panel */}
           <div className="relative min-h-[300px] lg:min-h-[400px] overflow-hidden rounded-2xl border border-[#101318]/15 dark:border-white/[0.12] bg-[#181B22] surface-elevated lg:col-span-6">
             <img
               src="./src/assets/images/hero_anime_showcase_1795393451746.jpg"

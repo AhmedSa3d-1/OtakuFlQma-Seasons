@@ -1,13 +1,26 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import type { AnimeItem, SeasonName } from '../types/anime';
+import type {
+  AnimeCategory,
+  AnimeItem,
+  ContentReviewStatus,
+  DatePrecision,
+  SeasonName,
+  WeekdayKey,
+} from '../types/anime';
 import {
   classifyAnimeCategory,
   deriveWeekday,
   getDatePrecision,
   parseSeasonKey,
 } from '../utils/season';
-import { getOverridesForSeason, getSeasonCache, saveSeasonCache } from './db';
+import {
+  getAnimeRecordsForSeason,
+  getOverridesForSeason,
+  getSeasonCache,
+  saveSeasonCache,
+  storedRowToAnimeItem,
+} from './db';
 
 const ANILIST_ENDPOINT = 'https://graphql.anilist.co';
 const CACHE_TTL_MS = 6 * 60 * 60 * 1000; // 6 hours
@@ -31,6 +44,9 @@ interface AniListMediaRaw {
   season: SeasonName;
   seasonYear: number;
   status: string | null;
+  source?: string | null;
+  averageScore?: number | null;
+  siteUrl?: string | null;
   isAdult: boolean;
   popularity: number | null;
   studios: {
@@ -55,7 +71,7 @@ interface AniListMediaRaw {
 
 const SEASON_QUERY = `
 query ($page: Int!, $perPage: Int!, $season: MediaSeason!, $seasonYear: Int!) {
-  Page(page: $page, perPage: $perPage) {
+  Page(page: page, perPage: $perPage) {
     pageInfo {
       hasNextPage
       currentPage
@@ -85,6 +101,9 @@ query ($page: Int!, $perPage: Int!, $season: MediaSeason!, $seasonYear: Int!) {
       season
       seasonYear
       status
+      source
+      averageScore
+      siteUrl
       isAdult
       popularity
       studios(isMain: true) {
@@ -113,7 +132,7 @@ query ($page: Int!, $perPage: Int!, $season: MediaSeason!, $seasonYear: Int!) {
     }
   }
 }
-`;
+`.replace('page: page', 'page: $page');
 
 function cleanDescription(desc: string | null): string | null {
   if (!desc) return null;
@@ -172,6 +191,15 @@ function normalizeMedia(raw: AniListMediaRaw, season: SeasonName, year: number):
     hidden: false,
     pinned: false,
     broadcastOverride: null,
+    sourceMaterial: raw.source ?? null,
+    productionStatus: raw.status ?? null,
+    officialSiteUrl: raw.siteUrl ?? null,
+    externalLinks: [],
+    score: raw.averageScore ?? null,
+    reviewStatus: 'published',
+    dataSource: 'anilist',
+    lastVerifiedAt: null,
+    isCustom: false,
   };
 }
 
@@ -265,6 +293,7 @@ function readSeedSeasonDataFile(
 }
 
 export function applyOverrides(items: AnimeItem[], seasonKey: string, includeHidden: boolean): AnimeItem[] {
+  const { season, year } = parseSeasonKey(seasonKey);
   const seedSnapshot = readSeedSeasonDataFile(seasonKey);
   const seedMap = new Map<number, AnimeItem>();
   if (seedSnapshot) {
@@ -274,34 +303,125 @@ export function applyOverrides(items: AnimeItem[], seasonKey: string, includeHid
   }
 
   const overrides = getOverridesForSeason(seasonKey);
-  const merged = items.map((item) => {
+  const records = getAnimeRecordsForSeason(seasonKey);
+  const seenIds = new Set<number>();
+  const merged: AnimeItem[] = [];
+
+  for (const item of items) {
+    seenIds.add(item.id);
     const seed = seedMap.get(item.id);
     const baseArabicTitle = item.arabicTitle ?? seed?.arabicTitle ?? null;
     const baseArabicSynopsis = item.arabicSynopsis ?? seed?.arabicSynopsis ?? null;
     const ov = overrides.get(item.id);
+    const rec = records.get(item.id);
 
-    if (!ov) {
-      if (baseArabicTitle === item.arabicTitle && baseArabicSynopsis === item.arabicSynopsis) {
-        return item;
-      }
-      return {
-        ...item,
-        arabicTitle: baseArabicTitle,
-        arabicSynopsis: baseArabicSynopsis,
+    if (rec?.is_deleted) {
+      continue;
+    }
+
+    let nextItem: AnimeItem = {
+      ...item,
+      arabicTitle: ov?.arabicTitle ?? baseArabicTitle,
+      arabicSynopsis: ov?.arabicSynopsis ?? baseArabicSynopsis,
+      hidden: ov?.hidden ?? item.hidden,
+      pinned: ov?.pinned ?? item.pinned,
+      broadcastOverride: ov?.broadcastOverride ?? item.broadcastOverride,
+      reviewStatus: item.reviewStatus ?? 'published',
+      dataSource: item.dataSource ?? 'anilist',
+      productionStatus: item.productionStatus ?? item.status ?? null,
+    };
+
+    if (rec) {
+      const converted = storedRowToAnimeItem(rec, season, year);
+      const startDate =
+        rec.start_year !== null || rec.start_month !== null || rec.start_day !== null
+          ? converted.startDate
+          : nextItem.startDate;
+      const datePrecision: DatePrecision =
+        (rec.date_precision as DatePrecision) || getDatePrecision(startDate);
+      const weekday: WeekdayKey =
+        (rec.weekday as WeekdayKey) || nextItem.weekday;
+
+      nextItem = {
+        ...nextItem,
+        title: {
+          romaji: rec.title_romaji ?? nextItem.title.romaji,
+          english: rec.title_english !== null ? rec.title_english : nextItem.title.english,
+          native: rec.title_native !== null ? rec.title_native : nextItem.title.native,
+        },
+        arabicTitle: rec.arabic_title !== null ? rec.arabic_title : nextItem.arabicTitle,
+        arabicSynopsis: rec.arabic_synopsis !== null ? rec.arabic_synopsis : nextItem.arabicSynopsis,
+        description: rec.description !== null ? rec.description : nextItem.description,
+        coverImage: rec.cover_image !== null ? rec.cover_image : nextItem.coverImage,
+        bannerImage: rec.banner_image !== null ? rec.banner_image : nextItem.bannerImage,
+        format: rec.format ?? nextItem.format,
+        category: (rec.category as AnimeCategory) || nextItem.category,
+        genres: rec.genres_json ? converted.genres : nextItem.genres,
+        studios: rec.studios_json ? converted.studios : nextItem.studios,
+        startDate,
+        datePrecision,
+        weekday,
+        episodes: rec.episodes !== null ? rec.episodes : nextItem.episodes,
+        episodesEstimated:
+          rec.episodes_estimated !== null
+            ? Boolean(rec.episodes_estimated)
+            : nextItem.episodesEstimated,
+        sourceMaterial: rec.source_material ?? nextItem.sourceMaterial,
+        productionStatus: rec.production_status ?? nextItem.productionStatus,
+        status: rec.production_status ?? nextItem.status,
+        popularity: rec.popularity ?? nextItem.popularity,
+        score: rec.score !== null ? rec.score : nextItem.score,
+        officialSiteUrl: rec.official_site_url ?? nextItem.officialSiteUrl,
+        externalLinks: rec.external_links_json ? converted.externalLinks : nextItem.externalLinks,
+        broadcastOverride:
+          rec.broadcast_override !== null ? rec.broadcast_override : nextItem.broadcastOverride,
+        hidden: Boolean(rec.hidden),
+        pinned: Boolean(rec.pinned),
+        reviewStatus: (rec.review_status as ContentReviewStatus) || 'published',
+        dataSource: (rec.data_source as 'anilist' | 'manual' | 'imported') || nextItem.dataSource,
+        lastVerifiedAt: rec.last_verified_at ?? nextItem.lastVerifiedAt,
+        isCustom: Boolean(rec.is_custom),
+        updatedAt: rec.updated_at,
       };
     }
 
-    return {
-      ...item,
-      hidden: ov.hidden,
-      pinned: ov.pinned,
-      arabicTitle: ov.arabicTitle ?? baseArabicTitle,
-      arabicSynopsis: ov.arabicSynopsis ?? baseArabicSynopsis,
-      broadcastOverride: ov.broadcastOverride ?? item.broadcastOverride,
-    };
-  });
+    merged.push(nextItem);
+  }
 
-  return includeHidden ? merged : merged.filter((item) => !item.hidden);
+  // Append custom/moved/imported records belonging to this season not present in base snapshot
+  for (const [animeId, rec] of records.entries()) {
+    if (seenIds.has(animeId) || rec.is_deleted) continue;
+    merged.push(storedRowToAnimeItem(rec, season, year));
+  }
+
+  if (includeHidden) {
+    return merged;
+  }
+
+  return merged.filter(
+    (item) => !item.hidden && item.reviewStatus !== 'draft' && item.reviewStatus !== 'archived'
+  );
+}
+
+export function getLocalSeasonSnapshot(
+  seasonKey: string,
+  includeHidden = true
+): { items: AnimeItem[]; fetchedAt: string | null } {
+  const { season, year } = parseSeasonKey(seasonKey);
+  const normalizedKey = `${season}_${year}`;
+  const cached = getSeasonCache(normalizedKey);
+  const seedSnapshot = readSeedSeasonDataFile(normalizedKey);
+
+  const baseItems = cached
+    ? (JSON.parse(cached.dataJson) as AnimeItem[])
+    : seedSnapshot && seedSnapshot.items.length > 0
+      ? seedSnapshot.items
+      : [];
+
+  return {
+    items: applyOverrides(baseItems, normalizedKey, includeHidden),
+    fetchedAt: cached?.fetchedAt ?? seedSnapshot?.fetchedAt ?? null,
+  };
 }
 
 export async function getSeasonAnime(
@@ -388,22 +508,27 @@ export async function getSeasonAnime(
         totalBeforeOverrides: seedSnapshot.items.length,
       };
     }
+    // If custom records exist for a newly created season that isn't on AniList yet, return those cleanly!
+    const customOnly = applyOverrides([], normalizedKey, Boolean(options.includeHidden));
+    if (customOnly.length > 0) {
+      return {
+        seasonKey: normalizedKey,
+        season,
+        year,
+        items: customOnly,
+        fetchedAt: new Date().toISOString(),
+        isLive: false,
+        totalBeforeOverrides: customOnly.length,
+      };
+    }
     throw err;
   }
 }
 
 export function getCachedAnimeLookup(seasonKey: string): Map<number, AnimeItem> {
   const map = new Map<number, AnimeItem>();
-  const seedSnapshot = readSeedSeasonDataFile(seasonKey);
-  const cached = getSeasonCache(seasonKey);
-  const baseItems = cached
-    ? (JSON.parse(cached.dataJson) as AnimeItem[])
-    : seedSnapshot && seedSnapshot.items.length > 0
-      ? seedSnapshot.items
-      : null;
-  if (!baseItems) return map;
-  const merged = applyOverrides(baseItems, seasonKey, false);
-  for (const item of merged) {
+  const { items } = getLocalSeasonSnapshot(seasonKey, false);
+  for (const item of items) {
     map.set(item.id, item);
   }
   return map;

@@ -2,30 +2,74 @@ import 'dotenv/config';
 import express from 'express';
 import path from 'node:path';
 import { createServer as createViteServer } from 'vite';
-import type { CommunityPickRank, CommunityStats } from './src/types/anime';
-import { buildAvailableSeasons, parseSeasonKey } from './src/utils/season';
+import type {
+  AdminRole,
+  AnimeCategory,
+  AnimeItem,
+  CommunityPickRank,
+  CommunityStats,
+  ContentReviewStatus,
+  ExternalLinkItem,
+  SeasonLifecycleStatus,
+  SeasonName,
+  WeekdayKey,
+} from './src/types/anime';
 import { getDisplayTitle } from './src/utils/animeFilter';
+import { deriveWeekday, formatSeasonOption, parseSeasonKey } from './src/utils/season';
+import { getCachedAnimeLookup, getLocalSeasonSnapshot, getSeasonAnime } from './src/server/anilist';
 import {
-  deleteAnimeOverride,
-  getAdminSettings,
-  queryCommunityAggregates,
-  syncParticipantPicks,
-  updateAdminSettings,
-  upsertAnimeOverride,
-} from './src/server/db';
-import {
-  getCachedAnimeLookup,
-  getSeasonAnime,
-} from './src/server/anilist';
-import {
+  authenticateAdminLogin,
+  type AuthenticatedRequest,
   claimFirstRunAdminPasscode,
   extractBearerToken,
+  hashPasscode,
   issueAdminToken,
   needsAdminSetup,
   requireAdminAuth,
-  verifyAdminPasscode,
-  verifyAdminToken,
+  requireRole,
+  verifyAdminTokenSession,
 } from './src/server/auth';
+import {
+  buildAdminNotifications,
+  buildAdminOverview,
+  normalizeStartDateAndPrecision,
+  runGlobalAdminSearch,
+  sanitizeHttpUrl,
+  sanitizeLinkUrl,
+  scanDataQualityIssues,
+} from './src/server/cmsAnalytics';
+import {
+  allocateNextCustomAnimeId,
+  createAdminUser,
+  deleteAdminUserById,
+  deleteAnimeOverride,
+  exportFullDatabaseSnapshot,
+  getAdminSettings,
+  getAdminUserById,
+  getAdminUserByUsername,
+  getDatabaseStats,
+  getSeasonMeta,
+  getSiteConfig,
+  getSiteContent,
+  isSeasonVotingOpenNow,
+  listAdminUsers,
+  listSeasonsMeta,
+  markAnimeDeleted,
+  queryActivityLogs,
+  queryCommunityAggregates,
+  recordActivityLog,
+  resetCommunityVotingForSeason,
+  restoreDatabaseSnapshot,
+  saveSiteConfig,
+  saveSiteContent,
+  setNotificationState,
+  syncParticipantPicks,
+  updateAdminSettings,
+  updateAdminUserRecord,
+  upsertAnimeOverride,
+  upsertAnimeRecord,
+  upsertSeasonMeta,
+} from './src/server/db';
 
 const ALLOWED_IMAGE_HOSTS = new Set([
   's4.anilist.co',
@@ -34,10 +78,22 @@ const ALLOWED_IMAGE_HOSTS = new Set([
   'media.kitsu.io',
 ]);
 
+const VALID_ROLES: AdminRole[] = ['super_admin', 'admin', 'editor', 'viewer'];
+const VALID_CATEGORIES: AnimeCategory[] = ['new', 'new_season', 'sequel', 'movie'];
+const VALID_REVIEW_STATUSES: ContentReviewStatus[] = [
+  'draft',
+  'in_review',
+  'published',
+  'needs_update',
+  'archived',
+];
+
 async function buildCommunityStats(seasonKey: string): Promise<CommunityStats> {
   const { season, year } = parseSeasonKey(seasonKey);
   const normalizedKey = `${season}_${year}`;
   const agg = queryCommunityAggregates(normalizedKey);
+  const seasonMeta = getSeasonMeta(normalizedKey);
+  const votingStatus = isSeasonVotingOpenNow(normalizedKey);
 
   let lookup = getCachedAnimeLookup(normalizedKey);
   if (lookup.size === 0 && agg.counts.length > 0) {
@@ -79,18 +135,57 @@ async function buildCommunityStats(seasonKey: string): Promise<CommunityStats> {
     totalParticipants: agg.totalParticipants,
     totalSelections: agg.totalSelections,
     lastUpdatedAt: agg.lastUpdatedAt,
+    votingOpen: votingStatus.open,
+    votingStartAt: seasonMeta?.votingStartAt ?? null,
+    votingEndAt: seasonMeta?.votingEndAt ?? null,
     topPicks: allRankings.slice(0, 10),
     allRankings,
   };
 }
 
+function cleanOptionalText(val: unknown, maxLen: number): string | null | undefined {
+  if (val === undefined) return undefined;
+  if (val === null) return null;
+  if (typeof val !== 'string') return undefined;
+  const trimmed = val.trim().slice(0, maxLen);
+  return trimmed.length > 0 ? trimmed : null;
+}
+
+function cleanStringArray(val: unknown, maxItems = 15, maxLen = 60): string[] | undefined {
+  if (val === undefined) return undefined;
+  if (!Array.isArray(val)) return [];
+  return val
+    .map((v) => (typeof v === 'string' ? v.trim().slice(0, maxLen) : ''))
+    .filter(Boolean)
+    .slice(0, maxItems);
+}
+
+function cleanExternalLinks(val: unknown): ExternalLinkItem[] | undefined {
+  if (val === undefined) return undefined;
+  if (!Array.isArray(val)) return [];
+  const cleaned: ExternalLinkItem[] = [];
+  for (const item of val.slice(0, 10)) {
+    if (!item || typeof item !== 'object') continue;
+    const raw = item as { label?: unknown; url?: unknown };
+    const url = sanitizeLinkUrl(raw.url);
+    const label = typeof raw.label === 'string' ? raw.label.trim().slice(0, 50) : '';
+    if (url && label) {
+      cleaned.push({ label, url });
+    }
+  }
+  return cleaned;
+}
+
 async function startServer() {
   const app = express();
-  app.use(express.json({ limit: '2mb' }));
+  app.use(express.json({ limit: '10mb' }));
+
+  // =========================================================================
+  // Public Endpoints
+  // =========================================================================
 
   app.get('/api/bootstrap', async (_req, res) => {
     try {
-      const availableSeasons = buildAvailableSeasons(2027, 3);
       const stored = getAdminSettings();
       const settings = {
         activeSeason: stored.activeSeason,
@@ -99,8 +194,29 @@ async function startServer() {
         updatedAt: stored.updatedAt,
       };
 
+      const seasonsMeta = listSeasonsMeta().filter((s) => !s.isArchived);
+      const availableSeasons = seasonsMeta.map((s) => ({
+        key: s.seasonKey,
+        season: s.seasonName,
+        year: s.year,
+        labelAr: s.labelAr,
+        labelEn: s.labelEn,
+        fullLabel: `${s.labelEn} – ${s.labelAr}`,
+        status: s.status,
+        votingOpen: s.votingOpen,
+      }));
+
       const communitySummary = await buildCommunityStats(settings.activeSeason);
-      res.json({ settings, availableSeasons, communitySummary });
+      const siteContent = getSiteContent();
+      const siteConfig = getSiteConfig();
+
+      res.json({
+        settings,
+        availableSeasons,
+        communitySummary,
+        siteContent,
+        siteConfig,
+      });
     } catch (err) {
       res.status(500).json({ error: (err as Error).message });
     }
@@ -108,9 +224,9 @@ async function startServer() {
 
   app.get('/api/season/:seasonKey', async (req, res) => {
     try {
-      const includeHidden =
-        req.query.includeHidden === '1' &&
-        Boolean(extractBearerToken(req) && verifyAdminToken(extractBearerToken(req)!));
+      const token = extractBearerToken(req);
+      const session = token ? verifyAdminTokenSession(token) : null;
+      const includeHidden = req.query.includeHidden === '1' && Boolean(session);
 
       const data = await getSeasonAnime(req.params.seasonKey, {
         forceRefresh: false,
@@ -127,14 +243,26 @@ async function startServer() {
 
   app.post('/api/season/:seasonKey/refresh', async (req, res) => {
     try {
-      const includeHidden =
-        req.query.includeHidden === '1' &&
-        Boolean(extractBearerToken(req) && verifyAdminToken(extractBearerToken(req)!));
+      const token = extractBearerToken(req);
+      const session = token ? verifyAdminTokenSession(token) : null;
+      const includeHidden = req.query.includeHidden === '1' && Boolean(session);
 
       const data = await getSeasonAnime(req.params.seasonKey, {
         forceRefresh: true,
         includeHidden,
       });
+
+      if (session) {
+        recordActivityLog({
+          actorUsername: session.username,
+          actorRole: session.role,
+          actionType: 'import_data',
+          entityType: 'season',
+          entityId: data.seasonKey,
+          summary: `تحديث بيانات موسم ${data.seasonKey} من AniList (${data.items.length} عمل)`,
+        });
+      }
+
       res.json(data);
     } catch (err) {
       res.status(502).json({
@@ -181,6 +309,15 @@ async function startServer() {
 
       const { season, year } = parseSeasonKey(body.seasonKey);
       const normalizedKey = `${season}_${year}`;
+
+      const votingCheck = isSeasonVotingOpenNow(normalizedKey);
+      if (!votingCheck.open) {
+        res.status(403).json({
+          error: votingCheck.reason || 'التصويت مغلق حاليًا لهذا الموسم.',
+        });
+        return;
+      }
+
       const cleanIds = body.animeIds
         .map((n) => Number(n))
         .filter((n) => Number.isInteger(n) && n > 0);
@@ -236,27 +373,45 @@ async function startServer() {
     }
   });
 
-  // Admin Auth & Management Endpoints
+  // =========================================================================
+  // Admin Auth Endpoints
+  // =========================================================================
+
   app.get('/api/admin/auth-status', (req, res) => {
     const token = extractBearerToken(req);
-    const authenticated = Boolean(token && verifyAdminToken(token));
+    const session = token ? verifyAdminTokenSession(token) : null;
     res.json({
       needsSetup: needsAdminSetup(),
-      authenticated,
+      authenticated: Boolean(session),
+      user: session,
     });
   });
 
   app.post('/api/admin/claim', (req, res) => {
     if (!needsAdminSetup()) {
-      res.status(409).json({ error: 'تم إعداد رمز الإدارة مسبقًا.' });
+      res.status(409).json({ error: 'تم إعداد حساب الإدارة الرئيسي مسبقًا.' });
       return;
     }
     const passcode = typeof req.body?.passcode === 'string' ? req.body.passcode : '';
-    if (!claimFirstRunAdminPasscode(passcode)) {
+    const username = typeof req.body?.username === 'string' ? req.body.username : 'admin';
+    const displayName =
+      typeof req.body?.displayName === 'string' ? req.body.displayName : 'المدير الرئيسي';
+
+    const user = claimFirstRunAdminPasscode({ passcode, username, displayName });
+    if (!user) {
       res.status(400).json({ error: 'يجب أن يتكون رمز الإدارة من 4 أحرف على الأقل.' });
       return;
     }
-    res.json({ token: issueAdminToken() });
+
+    recordActivityLog({
+      actorUsername: user.username,
+      actorRole: user.role,
+      actionType: 'auth_login',
+      entityType: 'auth',
+      summary: `إعداد حساب المدير الرئيسي (${user.username}) وتسجيل الدخول لأول مرة`,
+    });
+
+    res.json({ token: issueAdminToken(user), user });
   });
 
   app.post('/api/admin/login', (req, res) => {
@@ -265,101 +420,1420 @@ async function startServer() {
       return;
     }
     const passcode = typeof req.body?.passcode === 'string' ? req.body.passcode : '';
-    if (!verifyAdminPasscode(passcode)) {
-      res.status(401).json({ error: 'رمز الإدارة غير صحيح.' });
+    const username = typeof req.body?.username === 'string' ? req.body.username : undefined;
+
+    const user = authenticateAdminLogin({ username, passcode });
+    if (!user) {
+      res.status(401).json({ error: 'بيانات الدخول أو رمز الإدارة غير صحيحة.' });
       return;
     }
-    res.json({ token: issueAdminToken() });
+
+    recordActivityLog({
+      actorUsername: user.username,
+      actorRole: user.role,
+      actionType: 'auth_login',
+      entityType: 'auth',
+      summary: `تسجيل دخول إلى لوحة الإدارة (${user.displayName})`,
+    });
+
+    res.json({ token: issueAdminToken(user), user });
   });
 
-  app.put('/api/admin/settings', requireAdminAuth, (req, res) => {
-    const body = req.body as {
-      activeSeason?: unknown;
-      nextSeason?: unknown;
-      customLogoUrl?: unknown;
-    };
+  // =========================================================================
+  // Admin Overview, Global Search & Quality / Notifications
+  // =========================================================================
 
-    const activeParsed =
-      typeof body.activeSeason === 'string' ? parseSeasonKey(body.activeSeason) : null;
-    const nextParsed =
-      typeof body.nextSeason === 'string' ? parseSeasonKey(body.nextSeason) : null;
+  app.get(
+    '/api/admin/overview',
+    requireAdminAuth,
+    (req: AuthenticatedRequest, res) => {
+      const tf = req.query.timeframe;
+      const timeframe =
+        tf === '7d' || tf === '30d' || tf === '90d' || tf === 'all' ? tf : '30d';
+      res.json(buildAdminOverview(timeframe));
+    }
+  );
 
-    let logoUrl: string | null | undefined = undefined;
-    if (body.customLogoUrl === null) {
-      logoUrl = null;
-    } else if (typeof body.customLogoUrl === 'string') {
-      const trimmed = body.customLogoUrl.trim();
-      if (
-        trimmed === '' ||
-        trimmed.startsWith('data:image/png;base64,') ||
-        trimmed.startsWith('data:image/jpeg;base64,') ||
-        trimmed.startsWith('data:image/webp;base64,') ||
-        trimmed.startsWith('https://')
-      ) {
-        logoUrl = trimmed === '' ? null : trimmed;
-      } else {
-        res.status(400).json({ error: 'صيغة الشعار غير مدعومة.' });
+  app.get(
+    '/api/admin/search',
+    requireAdminAuth,
+    (req: AuthenticatedRequest, res) => {
+      const q = typeof req.query.q === 'string' ? req.query.q : '';
+      res.json(runGlobalAdminSearch(q));
+    }
+  );
+
+  app.get('/api/admin/quality-issues', requireAdminAuth, (_req, res) => {
+    const issues = scanDataQualityIssues();
+    res.json({ issues, total: issues.length });
+  });
+
+  app.get('/api/admin/notifications', requireAdminAuth, (_req, res) => {
+    const items = buildAdminNotifications();
+    res.json({
+      items,
+      unreadCount: items.filter((n) => n.state === 'unread').length,
+    });
+  });
+
+  app.post(
+    '/api/admin/notifications/state',
+    requireRole(['super_admin', 'admin', 'editor']),
+    (req: AuthenticatedRequest, res) => {
+      const keys = Array.isArray(req.body?.keys)
+        ? req.body.keys.filter((k: unknown): k is string => typeof k === 'string')
+        : [];
+      const state = req.body?.state === 'archived' ? 'archived' : 'read';
+      setNotificationState(keys, state);
+      const items = buildAdminNotifications();
+      res.json({
+        items,
+        unreadCount: items.filter((n) => n.state === 'unread').length,
+      });
+    }
+  );
+
+  // =========================================================================
+  // Anime Full CRUD & Bulk Actions
+  // =========================================================================
+
+  app.post(
+    '/api/admin/anime/:seasonKey',
+    requireRole(['super_admin', 'admin', 'editor']),
+    (req: AuthenticatedRequest, res) => {
+      const { season, year } = parseSeasonKey(req.params.seasonKey);
+      const normalizedKey = `${season}_${year}`;
+      const body = req.body as Record<string, unknown>;
+
+      const titleRomaji =
+        cleanOptionalText(body.titleRomaji, 250) ||
+        cleanOptionalText(body.titleEnglish, 250) ||
+        cleanOptionalText(body.arabicTitle, 250);
+      if (!titleRomaji) {
+        res.status(400).json({ error: 'يجب إدخال اسم الأنمي بالإنجليزية أو العربية.' });
         return;
       }
-    }
 
-    const updated = updateAdminSettings({
-      activeSeason: activeParsed ? `${activeParsed.season}_${activeParsed.year}` : undefined,
-      nextSeason: nextParsed ? `${nextParsed.season}_${nextParsed.year}` : undefined,
-      customLogoUrl: logoUrl,
+      const animeId = allocateNextCustomAnimeId();
+      const { startDate, datePrecision } = normalizeStartDateAndPrecision({
+        year: body.startYear ? Number(body.startYear) : year,
+        month: body.startMonth ? Number(body.startMonth) : null,
+        day: body.startDay ? Number(body.startDay) : null,
+      });
+      const weekday =
+        typeof body.weekday === 'string'
+          ? (body.weekday as WeekdayKey)
+          : deriveWeekday(startDate, null);
+
+      const category: AnimeCategory = VALID_CATEGORIES.includes(body.category as AnimeCategory)
+        ? (body.category as AnimeCategory)
+        : 'new';
+      const reviewStatus: ContentReviewStatus = VALID_REVIEW_STATUSES.includes(
+        body.reviewStatus as ContentReviewStatus
+      )
+        ? (body.reviewStatus as ContentReviewStatus)
+        : 'published';
+
+      upsertAnimeRecord({
+        seasonKey: normalizedKey,
+        animeId,
+        titleRomaji,
+        titleEnglish: cleanOptionalText(body.titleEnglish, 250) ?? titleRomaji,
+        titleNative: cleanOptionalText(body.titleNative, 250) ?? null,
+        arabicTitle: cleanOptionalText(body.arabicTitle, 250) ?? null,
+        arabicSynopsis: cleanOptionalText(body.arabicSynopsis, 2500) ?? null,
+        description: cleanOptionalText(body.description, 2500) ?? null,
+        coverImage: sanitizeHttpUrl(body.coverImage),
+        bannerImage: sanitizeHttpUrl(body.bannerImage),
+        format: cleanOptionalText(body.format, 40) ?? 'TV',
+        category,
+        genres: cleanStringArray(body.genres) ?? [],
+        studios: cleanStringArray(body.studios) ?? [],
+        startDate,
+        datePrecision,
+        weekday,
+        episodes:
+          body.episodes !== undefined && body.episodes !== null && body.episodes !== ''
+            ? Math.max(1, Number(body.episodes) || 1)
+            : null,
+        episodesEstimated: Boolean(body.episodesEstimated ?? body.episodes == null),
+        sourceMaterial: cleanOptionalText(body.sourceMaterial, 40) ?? 'MANGA',
+        productionStatus: cleanOptionalText(body.productionStatus, 40) ?? 'NOT_YET_RELEASED',
+        popularity: Number(body.popularity) || 5000,
+        score:
+          body.score !== undefined && body.score !== null && body.score !== ''
+            ? Math.min(100, Math.max(0, Number(body.score)))
+            : null,
+        officialSiteUrl: sanitizeLinkUrl(body.officialSiteUrl),
+        externalLinks: cleanExternalLinks(body.externalLinks) ?? [],
+        broadcastOverride: cleanOptionalText(body.broadcastOverride, 120) ?? null,
+        hidden: Boolean(body.hidden),
+        pinned: Boolean(body.pinned),
+        reviewStatus,
+        dataSource: body.clonedFromId ? 'manual' : 'manual',
+        lastVerifiedAt: new Date().toISOString(),
+        isCustom: true,
+        isDeleted: false,
+      });
+
+      const snap = getLocalSeasonSnapshot(normalizedKey, true);
+      const created = snap.items.find((i) => i.id === animeId);
+
+      recordActivityLog({
+        actorUsername: req.adminUser!.username,
+        actorRole: req.adminUser!.role,
+        actionType: body.clonedFromId ? 'anime_clone' : 'anime_create',
+        entityType: 'anime',
+        entityId: String(animeId),
+        summary: `${body.clonedFromId ? 'استنساخ' : 'إضافة'} أنمي "${created?.arabicTitle || titleRomaji}" إلى ${normalizedKey}`,
+      });
+
+      res.status(201).json({ anime: created });
+    }
+  );
+
+  app.put(
+    '/api/admin/anime/:seasonKey/:animeId',
+    requireRole(['super_admin', 'admin', 'editor']),
+    (req: AuthenticatedRequest, res) => {
+      const { season, year } = parseSeasonKey(req.params.seasonKey);
+      const normalizedKey = `${season}_${year}`;
+      const animeId = Number(req.params.animeId);
+      if (!Number.isInteger(animeId) || animeId <= 0) {
+        res.status(400).json({ error: 'معرف الأنمي غير صالح.' });
+        return;
+      }
+
+      const body = req.body as Record<string, unknown>;
+      const currentSnap = getLocalSeasonSnapshot(normalizedKey, true);
+      const existingItem = currentSnap.items.find((i) => i.id === animeId);
+
+      // Handle moving anime to a different season
+      const targetSeasonRaw =
+        typeof body.targetSeasonKey === 'string' ? parseSeasonKey(body.targetSeasonKey) : null;
+      const targetSeasonKey = targetSeasonRaw
+        ? `${targetSeasonRaw.season}_${targetSeasonRaw.year}`
+        : normalizedKey;
+
+      const startDatePayload =
+        body.startYear !== undefined ||
+        body.startMonth !== undefined ||
+        body.startDay !== undefined
+          ? normalizeStartDateAndPrecision({
+              year:
+                body.startYear !== undefined
+                  ? body.startYear
+                    ? Number(body.startYear)
+                    : null
+                  : (existingItem?.startDate.year ?? null),
+              month:
+                body.startMonth !== undefined
+                  ? body.startMonth
+                    ? Number(body.startMonth)
+                    : null
+                  : (existingItem?.startDate.month ?? null),
+              day:
+                body.startDay !== undefined
+                  ? body.startDay
+                    ? Number(body.startDay)
+                    : null
+                  : (existingItem?.startDate.day ?? null),
+            })
+          : undefined;
+
+      const nextTitleRomaji =
+        cleanOptionalText(body.titleRomaji, 250) ??
+        existingItem?.title.romaji ??
+        cleanOptionalText(body.titleEnglish, 250) ??
+        'Untitled Anime';
+
+      upsertAnimeRecord({
+        seasonKey: targetSeasonKey,
+        animeId,
+        titleRomaji:
+          body.titleRomaji !== undefined
+            ? nextTitleRomaji
+            : targetSeasonKey !== normalizedKey
+              ? existingItem?.title.romaji
+              : undefined,
+        titleEnglish:
+          body.titleEnglish !== undefined
+            ? cleanOptionalText(body.titleEnglish, 250)
+            : targetSeasonKey !== normalizedKey
+              ? existingItem?.title.english
+              : undefined,
+        titleNative:
+          body.titleNative !== undefined
+            ? cleanOptionalText(body.titleNative, 250)
+            : targetSeasonKey !== normalizedKey
+              ? existingItem?.title.native
+              : undefined,
+        arabicTitle:
+          body.arabicTitle !== undefined
+            ? cleanOptionalText(body.arabicTitle, 250)
+            : targetSeasonKey !== normalizedKey
+              ? existingItem?.arabicTitle
+              : undefined,
+        arabicSynopsis:
+          body.arabicSynopsis !== undefined
+            ? cleanOptionalText(body.arabicSynopsis, 2500)
+            : targetSeasonKey !== normalizedKey
+              ? existingItem?.arabicSynopsis
+              : undefined,
+        description:
+          body.description !== undefined
+            ? cleanOptionalText(body.description, 2500)
+            : targetSeasonKey !== normalizedKey
+              ? existingItem?.description
+              : undefined,
+        coverImage:
+          body.coverImage !== undefined
+            ? sanitizeHttpUrl(body.coverImage)
+            : targetSeasonKey !== normalizedKey
+              ? existingItem?.coverImage
+              : undefined,
+        bannerImage:
+          body.bannerImage !== undefined
+            ? sanitizeHttpUrl(body.bannerImage)
+            : targetSeasonKey !== normalizedKey
+              ? existingItem?.bannerImage
+              : undefined,
+        format:
+          body.format !== undefined
+            ? cleanOptionalText(body.format, 40)
+            : targetSeasonKey !== normalizedKey
+              ? existingItem?.format
+              : undefined,
+        category:
+          body.category !== undefined && VALID_CATEGORIES.includes(body.category as AnimeCategory)
+            ? (body.category as AnimeCategory)
+            : targetSeasonKey !== normalizedKey
+              ? existingItem?.category
+              : undefined,
+        genres:
+          body.genres !== undefined
+            ? cleanStringArray(body.genres)
+            : targetSeasonKey !== normalizedKey
+              ? existingItem?.genres
+              : undefined,
+        studios:
+          body.studios !== undefined
+            ? cleanStringArray(body.studios)
+            : targetSeasonKey !== normalizedKey
+              ? existingItem?.studios
+              : undefined,
+        startDate: startDatePayload?.startDate,
+        datePrecision: startDatePayload?.datePrecision,
+        weekday:
+          typeof body.weekday === 'string'
+            ? (body.weekday as WeekdayKey)
+            : startDatePayload
+              ? deriveWeekday(startDatePayload.startDate, existingItem?.nextAiringAt ?? null)
+              : undefined,
+        episodes:
+          body.episodes !== undefined
+            ? body.episodes !== null && body.episodes !== ''
+              ? Math.max(1, Number(body.episodes) || 1)
+              : null
+            : undefined,
+        episodesEstimated:
+          body.episodesEstimated !== undefined ? Boolean(body.episodesEstimated) : undefined,
+        sourceMaterial:
+          body.sourceMaterial !== undefined
+            ? cleanOptionalText(body.sourceMaterial, 40)
+            : undefined,
+        productionStatus:
+          body.productionStatus !== undefined
+            ? cleanOptionalText(body.productionStatus, 40)
+            : undefined,
+        score:
+          body.score !== undefined
+            ? body.score !== null && body.score !== ''
+              ? Math.min(100, Math.max(0, Number(body.score)))
+              : null
+            : undefined,
+        officialSiteUrl:
+          body.officialSiteUrl !== undefined ? sanitizeLinkUrl(body.officialSiteUrl) : undefined,
+        externalLinks:
+          body.externalLinks !== undefined ? cleanExternalLinks(body.externalLinks) : undefined,
+        broadcastOverride:
+          body.broadcastOverride !== undefined
+            ? cleanOptionalText(body.broadcastOverride, 120)
+            : undefined,
+        hidden: typeof body.hidden === 'boolean' ? body.hidden : undefined,
+        pinned: typeof body.pinned === 'boolean' ? body.pinned : undefined,
+        reviewStatus:
+          body.reviewStatus !== undefined &&
+          VALID_REVIEW_STATUSES.includes(body.reviewStatus as ContentReviewStatus)
+            ? (body.reviewStatus as ContentReviewStatus)
+            : undefined,
+        lastVerifiedAt: new Date().toISOString(),
+        isCustom: targetSeasonKey !== normalizedKey ? true : existingItem?.isCustom,
+        isDeleted: false,
+      });
+
+      if (targetSeasonKey !== normalizedKey) {
+        markAnimeDeleted(normalizedKey, animeId);
+      }
+
+      const updatedSnap = getLocalSeasonSnapshot(targetSeasonKey, true);
+      const updatedItem = updatedSnap.items.find((i) => i.id === animeId);
+
+      recordActivityLog({
+        actorUsername: req.adminUser!.username,
+        actorRole: req.adminUser!.role,
+        actionType: 'anime_update',
+        entityType: 'anime',
+        entityId: String(animeId),
+        summary:
+          targetSeasonKey !== normalizedKey
+            ? `نقل أنمي #${animeId} من ${normalizedKey} إلى ${targetSeasonKey}`
+            : `تعديل بيانات أنمي "${updatedItem?.arabicTitle || updatedItem?.title.english || animeId}"`,
+      });
+
+      res.json({ anime: updatedItem, seasonKey: targetSeasonKey });
+    }
+  );
+
+  app.delete(
+    '/api/admin/anime/:seasonKey/:animeId',
+    requireRole(['super_admin', 'admin']),
+    (req: AuthenticatedRequest, res) => {
+      const { season, year } = parseSeasonKey(req.params.seasonKey);
+      const normalizedKey = `${season}_${year}`;
+      const animeId = Number(req.params.animeId);
+      if (!Number.isInteger(animeId) || animeId <= 0) {
+        res.status(400).json({ error: 'معرف الأنمي غير صالح.' });
+        return;
+      }
+      markAnimeDeleted(normalizedKey, animeId);
+      recordActivityLog({
+        actorUsername: req.adminUser!.username,
+        actorRole: req.adminUser!.role,
+        actionType: 'anime_delete',
+        entityType: 'anime',
+        entityId: String(animeId),
+        summary: `حذف أنمي #${animeId} من موسم ${normalizedKey}`,
+      });
+      res.json({ ok: true });
+    }
+  );
+
+  app.post(
+    '/api/admin/anime/:seasonKey/bulk',
+    requireRole(['super_admin', 'admin', 'editor']),
+    (req: AuthenticatedRequest, res) => {
+      const { season, year } = parseSeasonKey(req.params.seasonKey);
+      const normalizedKey = `${season}_${year}`;
+      const animeIds = Array.isArray(req.body?.animeIds)
+        ? req.body.animeIds.map((n: unknown) => Number(n)).filter((n: number) => Number.isInteger(n) && n > 0)
+        : [];
+      const action = typeof req.body?.action === 'string' ? req.body.action : '';
+
+      if (animeIds.length === 0) {
+        res.status(400).json({ error: 'لم يتم تحديد أي أنميات.' });
+        return;
+      }
+
+      if (
+        (action === 'delete' || action === 'move') &&
+        req.adminUser!.role !== 'super_admin' &&
+        req.adminUser!.role !== 'admin'
+      ) {
+        res.status(403).json({ error: 'صلاحياتك لا تسمح بالحذف أو النقل الجماعي.' });
+        return;
+      }
+
+      const snap = getLocalSeasonSnapshot(normalizedKey, true);
+      const lookup = new Map(snap.items.map((i) => [i.id, i]));
+
+      for (const id of animeIds) {
+        const existing = lookup.get(id);
+        switch (action) {
+          case 'publish':
+            upsertAnimeRecord({
+              seasonKey: normalizedKey,
+              animeId: id,
+              reviewStatus: 'published',
+              hidden: false,
+              lastVerifiedAt: new Date().toISOString(),
+            });
+            break;
+          case 'in_review':
+            upsertAnimeRecord({ seasonKey: normalizedKey, animeId: id, reviewStatus: 'in_review' });
+            break;
+          case 'needs_update':
+            upsertAnimeRecord({ seasonKey: normalizedKey, animeId: id, reviewStatus: 'needs_update' });
+            break;
+          case 'archive':
+            upsertAnimeRecord({
+              seasonKey: normalizedKey,
+              animeId: id,
+              reviewStatus: 'archived',
+              hidden: true,
+            });
+            break;
+          case 'pin':
+            upsertAnimeRecord({ seasonKey: normalizedKey, animeId: id, pinned: true });
+            break;
+          case 'unpin':
+            upsertAnimeRecord({ seasonKey: normalizedKey, animeId: id, pinned: false });
+            break;
+          case 'hide':
+            upsertAnimeRecord({ seasonKey: normalizedKey, animeId: id, hidden: true });
+            break;
+          case 'show':
+            upsertAnimeRecord({ seasonKey: normalizedKey, animeId: id, hidden: false });
+            break;
+          case 'delete':
+            markAnimeDeleted(normalizedKey, id);
+            break;
+          case 'move': {
+            const targetRaw =
+              typeof req.body?.targetSeasonKey === 'string'
+                ? parseSeasonKey(req.body.targetSeasonKey)
+                : null;
+            if (!targetRaw) break;
+            const targetKey = `${targetRaw.season}_${targetRaw.year}`;
+            if (targetKey === normalizedKey || !existing) break;
+            upsertAnimeRecord({
+              seasonKey: targetKey,
+              animeId: id,
+              titleRomaji: existing.title.romaji,
+              titleEnglish: existing.title.english,
+              titleNative: existing.title.native,
+              arabicTitle: existing.arabicTitle,
+              arabicSynopsis: existing.arabicSynopsis,
+              description: existing.description,
+              coverImage: existing.coverImage,
+              bannerImage: existing.bannerImage,
+              format: existing.format,
+              category: existing.category,
+              genres: existing.genres,
+              studios: existing.studios,
+              startDate: existing.startDate,
+              datePrecision: existing.datePrecision,
+              weekday: existing.weekday,
+              episodes: existing.episodes,
+              episodesEstimated: existing.episodesEstimated,
+              sourceMaterial: existing.sourceMaterial ?? null,
+              productionStatus: existing.productionStatus ?? existing.status ?? null,
+              popularity: existing.popularity,
+              score: existing.score ?? null,
+              officialSiteUrl: existing.officialSiteUrl ?? null,
+              externalLinks: existing.externalLinks ?? [],
+              broadcastOverride: existing.broadcastOverride,
+              hidden: existing.hidden,
+              pinned: existing.pinned,
+              reviewStatus: existing.reviewStatus ?? 'published',
+              isCustom: true,
+              isDeleted: false,
+            });
+            markAnimeDeleted(normalizedKey, id);
+            break;
+          }
+          default:
+            res.status(400).json({ error: 'عملية جماعية غير معروفة.' });
+            return;
+        }
+      }
+
+      recordActivityLog({
+        actorUsername: req.adminUser!.username,
+        actorRole: req.adminUser!.role,
+        actionType: 'anime_bulk',
+        entityType: 'anime',
+        entityId: normalizedKey,
+        summary: `عملية جماعية (${action}) على ${animeIds.length} أنمي في موسم ${normalizedKey}`,
+      });
+
+      res.json({ ok: true, count: animeIds.length });
+    }
+  );
+
+  // Legacy-compatible Override Routes
+  app.put(
+    '/api/admin/override/:seasonKey/:animeId',
+    requireRole(['super_admin', 'admin', 'editor']),
+    (req: AuthenticatedRequest, res) => {
+      const { season, year } = parseSeasonKey(req.params.seasonKey);
+      const normalizedKey = `${season}_${year}`;
+      const animeId = Number(req.params.animeId);
+      if (!Number.isInteger(animeId) || animeId <= 0) {
+        res.status(400).json({ error: 'معرف الأنمي غير صالح.' });
+        return;
+      }
+
+      const body = req.body as {
+        hidden?: boolean;
+        pinned?: boolean;
+        arabicTitle?: string | null;
+        arabicSynopsis?: string | null;
+        broadcastOverride?: string | null;
+      };
+
+      const saved = upsertAnimeOverride({
+        seasonKey: normalizedKey,
+        animeId,
+        hidden: typeof body.hidden === 'boolean' ? body.hidden : undefined,
+        pinned: typeof body.pinned === 'boolean' ? body.pinned : undefined,
+        arabicTitle: cleanOptionalText(body.arabicTitle, 200),
+        arabicSynopsis: cleanOptionalText(body.arabicSynopsis, 1200),
+        broadcastOverride: cleanOptionalText(body.broadcastOverride, 120),
+      });
+
+      upsertAnimeRecord({
+        seasonKey: normalizedKey,
+        animeId,
+        hidden: typeof body.hidden === 'boolean' ? body.hidden : undefined,
+        pinned: typeof body.pinned === 'boolean' ? body.pinned : undefined,
+        arabicTitle: cleanOptionalText(body.arabicTitle, 200),
+        arabicSynopsis: cleanOptionalText(body.arabicSynopsis, 1200),
+        broadcastOverride: cleanOptionalText(body.broadcastOverride, 120),
+      });
+
+      recordActivityLog({
+        actorUsername: req.adminUser!.username,
+        actorRole: req.adminUser!.role,
+        actionType: 'anime_update',
+        entityType: 'anime',
+        entityId: String(animeId),
+        summary: `تعديل سريع لأنمي #${animeId} في موسم ${normalizedKey}`,
+      });
+
+      res.json({ override: saved });
+    }
+  );
+
+  app.delete(
+    '/api/admin/override/:seasonKey/:animeId',
+    requireRole(['super_admin', 'admin']),
+    (req: AuthenticatedRequest, res) => {
+      const { season, year } = parseSeasonKey(req.params.seasonKey);
+      const normalizedKey = `${season}_${year}`;
+      const animeId = Number(req.params.animeId);
+      if (!Number.isInteger(animeId) || animeId <= 0) {
+        res.status(400).json({ error: 'معرف الأنمي غير صالح.' });
+        return;
+      }
+      deleteAnimeOverride(normalizedKey, animeId);
+      recordActivityLog({
+        actorUsername: req.adminUser!.username,
+        actorRole: req.adminUser!.role,
+        actionType: 'anime_update',
+        entityType: 'anime',
+        entityId: String(animeId),
+        summary: `استعادة البيانات الأصلية لأنمي #${animeId} في موسم ${normalizedKey}`,
+      });
+      res.json({ ok: true });
+    }
+  );
+
+  // =========================================================================
+  // Seasons Management
+  // =========================================================================
+
+  app.get('/api/admin/seasons', requireAdminAuth, (_req, res) => {
+    const metas = listSeasonsMeta();
+    const enriched = metas.map((m) => {
+      const snap = getLocalSeasonSnapshot(m.seasonKey, true);
+      const agg = queryCommunityAggregates(m.seasonKey);
+      return {
+        ...m,
+        animeCount: snap.items.length,
+        participantsCount: agg.totalParticipants,
+        votesCount: agg.totalSelections,
+      };
     });
-    res.json({ settings: updated });
+    res.json({ seasons: enriched });
   });
 
-  app.put('/api/admin/override/:seasonKey/:animeId', requireAdminAuth, (req, res) => {
-    const { season, year } = parseSeasonKey(req.params.seasonKey);
-    const normalizedKey = `${season}_${year}`;
-    const animeId = Number(req.params.animeId);
-    if (!Number.isInteger(animeId) || animeId <= 0) {
-      res.status(400).json({ error: 'معرف الأنمي غير صالح.' });
-      return;
+  app.post(
+    '/api/admin/seasons',
+    requireRole(['super_admin', 'admin']),
+    (req: AuthenticatedRequest, res) => {
+      const seasonNameRaw = String(req.body?.seasonName || 'WINTER').toUpperCase();
+      const validSeasons: SeasonName[] = ['WINTER', 'SPRING', 'SUMMER', 'FALL'];
+      const seasonName: SeasonName = validSeasons.includes(seasonNameRaw as SeasonName)
+        ? (seasonNameRaw as SeasonName)
+        : 'WINTER';
+      const year = Math.min(2040, Math.max(2000, Number(req.body?.year) || 2027));
+      const key = `${seasonName}_${year}`;
+      const formatted = formatSeasonOption(seasonName, year);
+
+      const created = upsertSeasonMeta({
+        seasonKey: key,
+        seasonName,
+        year,
+        labelAr: cleanOptionalText(req.body?.labelAr, 60) || formatted.labelAr,
+        labelEn: cleanOptionalText(req.body?.labelEn, 60) || formatted.labelEn,
+        status: (req.body?.status as SeasonLifecycleStatus) || 'upcoming',
+        votingOpen: req.body?.votingOpen !== undefined ? Boolean(req.body.votingOpen) : true,
+        votingStartAt: cleanOptionalText(req.body?.votingStartAt, 40) ?? null,
+        votingEndAt: cleanOptionalText(req.body?.votingEndAt, 40) ?? null,
+      });
+
+      if (req.body?.setAsActive) {
+        updateAdminSettings({ activeSeason: created.seasonKey });
+      }
+
+      recordActivityLog({
+        actorUsername: req.adminUser!.username,
+        actorRole: req.adminUser!.role,
+        actionType: 'season_create',
+        entityType: 'season',
+        entityId: created.seasonKey,
+        summary: `إنشاء أو تحديث موسم ${created.labelAr} (${created.seasonKey})`,
+      });
+
+      res.status(201).json({ season: created });
     }
+  );
 
-    const body = req.body as {
-      hidden?: boolean;
-      pinned?: boolean;
-      arabicTitle?: string | null;
-      arabicSynopsis?: string | null;
-      broadcastOverride?: string | null;
-    };
+  app.put(
+    '/api/admin/seasons/:seasonKey',
+    requireRole(['super_admin', 'admin']),
+    (req: AuthenticatedRequest, res) => {
+      const { season, year } = parseSeasonKey(req.params.seasonKey);
+      const normalizedKey = `${season}_${year}`;
+      const body = req.body as Record<string, unknown>;
 
-    const cleanText = (val: unknown, maxLen: number): string | null | undefined => {
-      if (val === undefined) return undefined;
-      if (val === null) return null;
-      if (typeof val !== 'string') return undefined;
-      const trimmed = val.trim().slice(0, maxLen);
-      return trimmed.length > 0 ? trimmed : null;
-    };
+      const validStatuses: SeasonLifecycleStatus[] = ['upcoming', 'active', 'finished', 'archived'];
+      const status = validStatuses.includes(body.status as SeasonLifecycleStatus)
+        ? (body.status as SeasonLifecycleStatus)
+        : undefined;
 
-    const saved = upsertAnimeOverride({
-      seasonKey: normalizedKey,
-      animeId,
-      hidden: typeof body.hidden === 'boolean' ? body.hidden : undefined,
-      pinned: typeof body.pinned === 'boolean' ? body.pinned : undefined,
-      arabicTitle: cleanText(body.arabicTitle, 200),
-      arabicSynopsis: cleanText(body.arabicSynopsis, 1200),
-      broadcastOverride: cleanText(body.broadcastOverride, 120),
+      const updated = upsertSeasonMeta({
+        seasonKey: normalizedKey,
+        labelAr: cleanOptionalText(body.labelAr, 60) ?? undefined,
+        labelEn: cleanOptionalText(body.labelEn, 60) ?? undefined,
+        status,
+        votingOpen: typeof body.votingOpen === 'boolean' ? body.votingOpen : undefined,
+        votingStartAt:
+          body.votingStartAt !== undefined
+            ? cleanOptionalText(body.votingStartAt, 40) ?? null
+            : undefined,
+        votingEndAt:
+          body.votingEndAt !== undefined
+            ? cleanOptionalText(body.votingEndAt, 40) ?? null
+            : undefined,
+        isArchived: typeof body.isArchived === 'boolean' ? body.isArchived : undefined,
+      });
+
+      if (body.setAsActive === true) {
+        for (const s of listSeasonsMeta()) {
+          if (s.seasonKey !== normalizedKey && s.status === 'active') {
+            upsertSeasonMeta({ seasonKey: s.seasonKey, status: 'upcoming' });
+          }
+        }
+        upsertSeasonMeta({ seasonKey: normalizedKey, status: 'active', isArchived: false });
+        updateAdminSettings({ activeSeason: normalizedKey });
+      }
+
+      recordActivityLog({
+        actorUsername: req.adminUser!.username,
+        actorRole: req.adminUser!.role,
+        actionType:
+          typeof body.votingOpen === 'boolean' ? 'voting_toggle' : 'season_update',
+        entityType: 'season',
+        entityId: normalizedKey,
+        summary: `تحديث إعدادات موسم ${updated.labelAr} (${updated.status})`,
+      });
+
+      res.json({ season: getSeasonMeta(normalizedKey) });
+    }
+  );
+
+  // =========================================================================
+  // Community Management (Strictly Anonymous Aggregated Stats)
+  // =========================================================================
+
+  app.get('/api/admin/community/summary', requireAdminAuth, async (req, res) => {
+    const requestedSeason =
+      typeof req.query.seasonKey === 'string'
+        ? req.query.seasonKey
+        : getAdminSettings().activeSeason;
+    const stats = await buildCommunityStats(requestedSeason);
+    const seasons = listSeasonsMeta().map((m) => {
+      const agg = queryCommunityAggregates(m.seasonKey);
+      return {
+        seasonKey: m.seasonKey,
+        labelAr: m.labelAr,
+        votingOpen: m.votingOpen,
+        votingStartAt: m.votingStartAt,
+        votingEndAt: m.votingEndAt,
+        participantsCount: agg.totalParticipants,
+        votesCount: agg.totalSelections,
+      };
     });
-
-    res.json({ override: saved });
+    res.json({ stats, seasons });
   });
 
-  app.delete('/api/admin/override/:seasonKey/:animeId', requireAdminAuth, (req, res) => {
-    const { season, year } = parseSeasonKey(req.params.seasonKey);
-    const normalizedKey = `${season}_${year}`;
-    const animeId = Number(req.params.animeId);
-    if (!Number.isInteger(animeId) || animeId <= 0) {
-      res.status(400).json({ error: 'معرف الأنمي غير صالح.' });
-      return;
+  app.post(
+    '/api/admin/community/:seasonKey/reset',
+    requireRole(['super_admin', 'admin']),
+    (req: AuthenticatedRequest, res) => {
+      const { season, year } = parseSeasonKey(req.params.seasonKey);
+      const normalizedKey = `${season}_${year}`;
+      const result = resetCommunityVotingForSeason(normalizedKey);
+
+      recordActivityLog({
+        actorUsername: req.adminUser!.username,
+        actorRole: req.adminUser!.role,
+        actionType: 'voting_reset',
+        entityType: 'community',
+        entityId: normalizedKey,
+        summary: `إعادة ضبط تصويت الجمهور لموسم ${normalizedKey} (${result.deletedPicks} تصويت)`,
+      });
+
+      res.json({ ok: true, ...result });
     }
-    deleteAnimeOverride(normalizedKey, animeId);
-    res.json({ ok: true });
+  );
+
+  // =========================================================================
+  // Content Pages & Site Settings
+  // =========================================================================
+
+  app.get('/api/admin/content', requireAdminAuth, (_req, res) => {
+    res.json({ content: getSiteContent() });
   });
+
+  app.put(
+    '/api/admin/content',
+    requireRole(['super_admin', 'admin', 'editor']),
+    (req: AuthenticatedRequest, res) => {
+      const body = req.body as Record<string, unknown>;
+      const socialLinks = Array.isArray(body.socialLinks)
+        ? body.socialLinks
+            .map((item: unknown) => {
+              const obj = item as { platform?: unknown; label?: unknown; url?: unknown };
+              const url = sanitizeLinkUrl(obj?.url) || '';
+              return {
+                platform: typeof obj?.platform === 'string' ? obj.platform.trim().slice(0, 40) : '',
+                label: typeof obj?.label === 'string' ? obj.label.trim().slice(0, 40) : '',
+                url,
+              };
+            })
+            .filter((x) => x.platform || x.label)
+        : undefined;
+
+      const updated = saveSiteContent({
+        ...(typeof body.heroTag === 'string' ? { heroTag: body.heroTag.trim().slice(0, 100) } : {}),
+        ...(typeof body.heroTitle === 'string'
+          ? { heroTitle: body.heroTitle.trim().slice(0, 180) }
+          : {}),
+        ...(typeof body.heroSubtitle === 'string'
+          ? { heroSubtitle: body.heroSubtitle.trim().slice(0, 400) }
+          : {}),
+        ...(typeof body.heroPrimaryCta === 'string'
+          ? { heroPrimaryCta: body.heroPrimaryCta.trim().slice(0, 80) }
+          : {}),
+        ...(typeof body.heroSecondaryCta === 'string'
+          ? { heroSecondaryCta: body.heroSecondaryCta.trim().slice(0, 80) }
+          : {}),
+        ...(typeof body.aboutBadge === 'string'
+          ? { aboutBadge: body.aboutBadge.trim().slice(0, 80) }
+          : {}),
+        ...(typeof body.aboutTitle === 'string'
+          ? { aboutTitle: body.aboutTitle.trim().slice(0, 180) }
+          : {}),
+        ...(typeof body.aboutDescription === 'string'
+          ? { aboutDescription: body.aboutDescription.trim().slice(0, 800) }
+          : {}),
+        ...(Array.isArray(body.aboutPillars) ? { aboutPillars: body.aboutPillars } : {}),
+        ...(typeof body.privacyTitle === 'string'
+          ? { privacyTitle: body.privacyTitle.trim().slice(0, 160) }
+          : {}),
+        ...(typeof body.privacyBody === 'string'
+          ? { privacyBody: body.privacyBody.trim().slice(0, 5000) }
+          : {}),
+        ...(typeof body.termsTitle === 'string'
+          ? { termsTitle: body.termsTitle.trim().slice(0, 160) }
+          : {}),
+        ...(typeof body.termsBody === 'string'
+          ? { termsBody: body.termsBody.trim().slice(0, 5000) }
+          : {}),
+        ...(typeof body.faqTitle === 'string'
+          ? { faqTitle: body.faqTitle.trim().slice(0, 160) }
+          : {}),
+        ...(Array.isArray(body.faqItems) ? { faqItems: body.faqItems } : {}),
+        ...(typeof body.announcementEnabled === 'boolean'
+          ? { announcementEnabled: body.announcementEnabled }
+          : {}),
+        ...(typeof body.announcementText === 'string'
+          ? { announcementText: body.announcementText.trim().slice(0, 300) }
+          : {}),
+        ...(body.announcementType === 'info' ||
+        body.announcementType === 'warning' ||
+        body.announcementType === 'promo'
+          ? { announcementType: body.announcementType }
+          : {}),
+        ...(typeof body.announcementLink === 'string'
+          ? { announcementLink: sanitizeLinkUrl(body.announcementLink) ?? '' }
+          : {}),
+        ...(typeof body.footerBrandTitle === 'string'
+          ? { footerBrandTitle: body.footerBrandTitle.trim().slice(0, 120) }
+          : {}),
+        ...(typeof body.footerTagline === 'string'
+          ? { footerTagline: body.footerTagline.trim().slice(0, 220) }
+          : {}),
+        ...(typeof body.footerCopyright === 'string'
+          ? { footerCopyright: body.footerCopyright.trim().slice(0, 180) }
+          : {}),
+        ...(socialLinks ? { socialLinks } : {}),
+      });
+
+      recordActivityLog({
+        actorUsername: req.adminUser!.username,
+        actorRole: req.adminUser!.role,
+        actionType: 'content_update',
+        entityType: 'content',
+        summary: 'تحديث محتوى الصفحات والنصوص والإعلانات',
+      });
+
+      res.json({ content: updated });
+    }
+  );
+
+  app.get('/api/admin/settings', requireAdminAuth, (_req, res) => {
+    res.json({
+      settings: getAdminSettings(),
+      siteConfig: getSiteConfig(),
+    });
+  });
+
+  app.put(
+    '/api/admin/settings',
+    requireRole(['super_admin', 'admin']),
+    (req: AuthenticatedRequest, res) => {
+      const body = req.body as {
+        activeSeason?: unknown;
+        nextSeason?: unknown;
+        customLogoUrl?: unknown;
+        siteConfig?: Record<string, unknown>;
+      };
+
+      const activeParsed =
+        typeof body.activeSeason === 'string' ? parseSeasonKey(body.activeSeason) : null;
+      const nextParsed =
+        typeof body.nextSeason === 'string' ? parseSeasonKey(body.nextSeason) : null;
+
+      let logoUrl: string | null | undefined = undefined;
+      if (body.customLogoUrl === null) {
+        logoUrl = null;
+      } else if (typeof body.customLogoUrl === 'string') {
+        const trimmed = body.customLogoUrl.trim();
+        if (
+          trimmed === '' ||
+          trimmed.startsWith('data:image/png;base64,') ||
+          trimmed.startsWith('data:image/jpeg;base64,') ||
+          trimmed.startsWith('data:image/webp;base64,') ||
+          trimmed.startsWith('https://')
+        ) {
+          logoUrl = trimmed === '' ? null : trimmed;
+        } else {
+          res.status(400).json({ error: 'صيغة الشعار غير مدعومة.' });
+          return;
+        }
+      }
+
+      const updated = updateAdminSettings({
+        activeSeason: activeParsed ? `${activeParsed.season}_${activeParsed.year}` : undefined,
+        nextSeason: nextParsed ? `${nextParsed.season}_${nextParsed.year}` : undefined,
+        customLogoUrl: logoUrl,
+      });
+
+      let updatedConfig = getSiteConfig();
+      if (body.siteConfig && typeof body.siteConfig === 'object') {
+        const sc = body.siteConfig;
+        updatedConfig = saveSiteConfig({
+          ...(typeof sc.siteName === 'string'
+            ? { siteName: sc.siteName.trim().slice(0, 120) }
+            : {}),
+          ...(typeof sc.siteDescription === 'string'
+            ? { siteDescription: sc.siteDescription.trim().slice(0, 320) }
+            : {}),
+          ...(sc.faviconUrl !== undefined
+            ? { faviconUrl: sanitizeHttpUrl(sc.faviconUrl) }
+            : {}),
+          ...(sc.defaultTheme === 'dark' || sc.defaultTheme === 'light'
+            ? { defaultTheme: sc.defaultTheme }
+            : {}),
+          ...(sc.defaultLanguage === 'ar' || sc.defaultLanguage === 'en'
+            ? { defaultLanguage: sc.defaultLanguage }
+            : {}),
+          ...(typeof sc.showEstimatedDates === 'boolean'
+            ? { showEstimatedDates: sc.showEstimatedDates }
+            : {}),
+          ...(typeof sc.communityVotingDefaultOpen === 'boolean'
+            ? { communityVotingDefaultOpen: sc.communityVotingDefaultOpen }
+            : {}),
+          ...(typeof sc.privacyAnonymousNotice === 'string'
+            ? { privacyAnonymousNotice: sc.privacyAnonymousNotice.trim().slice(0, 320) }
+            : {}),
+          ...(typeof sc.seoTitle === 'string'
+            ? { seoTitle: sc.seoTitle.trim().slice(0, 140) }
+            : {}),
+          ...(typeof sc.seoDescription === 'string'
+            ? { seoDescription: sc.seoDescription.trim().slice(0, 320) }
+            : {}),
+          ...(typeof sc.notifyUpcomingDays === 'number'
+            ? { notifyUpcomingDays: Math.max(1, Math.min(365, Math.round(sc.notifyUpcomingDays))) }
+            : {}),
+          ...(typeof sc.notifyIncompleteArabic === 'boolean'
+            ? { notifyIncompleteArabic: sc.notifyIncompleteArabic }
+            : {}),
+        });
+      }
+
+      recordActivityLog({
+        actorUsername: req.adminUser!.username,
+        actorRole: req.adminUser!.role,
+        actionType: 'settings_update',
+        entityType: 'settings',
+        summary: 'تحديث إعدادات الموقع العامة والمظهر والـ SEO',
+      });
+
+      res.json({ settings: updated, siteConfig: updatedConfig });
+    }
+  );
+
+  // =========================================================================
+  // Admin Users & RBAC Management
+  // =========================================================================
+
+  app.get('/api/admin/users', requireAdminAuth, (_req, res) => {
+    res.json({ users: listAdminUsers() });
+  });
+
+  app.post(
+    '/api/admin/users',
+    requireRole(['super_admin', 'admin']),
+    (req: AuthenticatedRequest, res) => {
+      const username = typeof req.body?.username === 'string' ? req.body.username.trim().toLowerCase() : '';
+      const displayName = typeof req.body?.displayName === 'string' ? req.body.displayName.trim() : '';
+      const passcode = typeof req.body?.passcode === 'string' ? req.body.passcode.trim() : '';
+      const role = VALID_ROLES.includes(req.body?.role) ? (req.body.role as AdminRole) : 'editor';
+
+      if (!/^[a-z0-9_-]{3,32}$/.test(username)) {
+        res.status(400).json({ error: 'اسم المستخدم يجب أن يكون 3-32 حرفًا بالإنجليزية أو الأرقام.' });
+        return;
+      }
+      if (displayName.length < 2) {
+        res.status(400).json({ error: 'يرجى إدخال الاسم الظاهر.' });
+        return;
+      }
+      if (passcode.length < 4 || passcode.length > 128) {
+        res.status(400).json({ error: 'كلمة المرور يجب أن تكون 4 أحرف على الأقل.' });
+        return;
+      }
+      if (role === 'super_admin' && req.adminUser!.role !== 'super_admin') {
+        res.status(403).json({ error: 'فقط Super Admin يمكنه إنشاء حساب Super Admin.' });
+        return;
+      }
+      if (getAdminUserByUsername(username)) {
+        res.status(409).json({ error: 'اسم المستخدم مسجل مسبقًا.' });
+        return;
+      }
+
+      const created = createAdminUser({
+        username,
+        displayName,
+        role,
+        passcodeHash: hashPasscode(passcode),
+      });
+
+      recordActivityLog({
+        actorUsername: req.adminUser!.username,
+        actorRole: req.adminUser!.role,
+        actionType: 'user_manage',
+        entityType: 'user',
+        entityId: String(created.id),
+        summary: `إنشاء حساب إداري جديد "${created.username}" بصلاحية ${created.role}`,
+      });
+
+      res.status(201).json({ user: created });
+    }
+  );
+
+  app.put(
+    '/api/admin/users/:id',
+    requireRole(['super_admin', 'admin']),
+    (req: AuthenticatedRequest, res) => {
+      const targetId = Number(req.params.id);
+      const target = getAdminUserById(targetId);
+      if (!target) {
+        res.status(404).json({ error: 'المستخدم غير موجود.' });
+        return;
+      }
+      if (target.role === 'super_admin' && req.adminUser!.role !== 'super_admin') {
+        res.status(403).json({ error: 'لا يمكنك تعديل حساب Super Admin.' });
+        return;
+      }
+
+      const nextRole = VALID_ROLES.includes(req.body?.role)
+        ? (req.body.role as AdminRole)
+        : undefined;
+      if (nextRole === 'super_admin' && req.adminUser!.role !== 'super_admin') {
+        res.status(403).json({ error: 'فقط Super Admin يمكنه ترقية مستخدم إلى Super Admin.' });
+        return;
+      }
+
+      const newPass =
+        typeof req.body?.passcode === 'string' && req.body.passcode.trim().length >= 4
+          ? hashPasscode(req.body.passcode.trim())
+          : undefined;
+
+      const updated = updateAdminUserRecord(targetId, {
+        displayName:
+          typeof req.body?.displayName === 'string'
+            ? req.body.displayName.trim().slice(0, 60)
+            : undefined,
+        role: nextRole,
+        isActive:
+          typeof req.body?.isActive === 'boolean' && targetId !== req.adminUser!.userId
+            ? req.body.isActive
+            : undefined,
+        passcodeHash: newPass,
+      });
+
+      recordActivityLog({
+        actorUsername: req.adminUser!.username,
+        actorRole: req.adminUser!.role,
+        actionType: 'user_manage',
+        entityType: 'user',
+        entityId: String(targetId),
+        summary: `تعديل صلاحيات أو حالة الحساب "${target.username}"`,
+      });
+
+      res.json({ user: updated });
+    }
+  );
+
+  app.delete(
+    '/api/admin/users/:id',
+    requireRole(['super_admin', 'admin']),
+    (req: AuthenticatedRequest, res) => {
+      const targetId = Number(req.params.id);
+      const target = getAdminUserById(targetId);
+      if (!target) {
+        res.status(404).json({ error: 'المستخدم غير موجود.' });
+        return;
+      }
+      if (targetId === req.adminUser!.userId) {
+        res.status(400).json({ error: 'لا يمكنك حذف حسابك النشط حاليًا.' });
+        return;
+      }
+      if (target.role === 'super_admin' && req.adminUser!.role !== 'super_admin') {
+        res.status(403).json({ error: 'لا تملك صلاحية حذف حساب Super Admin.' });
+        return;
+      }
+
+      deleteAdminUserById(targetId);
+      recordActivityLog({
+        actorUsername: req.adminUser!.username,
+        actorRole: req.adminUser!.role,
+        actionType: 'user_manage',
+        entityType: 'user',
+        entityId: String(targetId),
+        summary: `حذف الحساب الإداري "${target.username}"`,
+      });
+
+      res.json({ ok: true });
+    }
+  );
+
+  // =========================================================================
+  // Activity Logs & Database Backup / Import / Export
+  // =========================================================================
+
+  app.get('/api/admin/logs', requireAdminAuth, (req, res) => {
+    const actionType = typeof req.query.actionType === 'string' ? req.query.actionType : 'all';
+    const search = typeof req.query.search === 'string' ? req.query.search : '';
+    const limit = Number(req.query.limit) || 50;
+    const offset = Number(req.query.offset) || 0;
+    res.json(queryActivityLogs({ actionType, search, limit, offset }));
+  });
+
+  app.get('/api/admin/database/stats', requireAdminAuth, (_req, res) => {
+    res.json(getDatabaseStats());
+  });
+
+  app.get(
+    '/api/admin/database/export',
+    requireRole(['super_admin', 'admin', 'editor']),
+    (req: AuthenticatedRequest, res) => {
+      const snapshot = exportFullDatabaseSnapshot();
+      recordActivityLog({
+        actorUsername: req.adminUser!.username,
+        actorRole: req.adminUser!.role,
+        actionType: 'export_data',
+        entityType: 'database',
+        summary: 'تصدير نسخة احتياطية كاملة بصيغة JSON',
+      });
+      res.json(snapshot);
+    }
+  );
+
+  app.post(
+    '/api/admin/database/import-preview',
+    requireRole(['super_admin', 'admin', 'editor']),
+    (req: AuthenticatedRequest, res) => {
+      const rawItems = Array.isArray(req.body?.items) ? req.body.items : null;
+      if (!rawItems) {
+        res.status(400).json({ error: 'يجب إرسال مصفوفة items صالحة للفحص.' });
+        return;
+      }
+
+      const seasonRaw =
+        typeof req.body?.seasonKey === 'string'
+          ? parseSeasonKey(req.body.seasonKey)
+          : parseSeasonKey(getAdminSettings().activeSeason);
+      const seasonKey = `${seasonRaw.season}_${seasonRaw.year}`;
+      const existing = getLocalSeasonSnapshot(seasonKey, true).items;
+      const existingById = new Map(existing.map((i) => [i.id, i]));
+      const existingByTitle = new Map(
+        existing.map((i) => [(i.title.english || i.title.romaji).trim().toLowerCase(), i])
+      );
+
+      let validCount = 0;
+      let duplicateCount = 0;
+      let invalidCount = 0;
+      const previewRows: Array<{
+        index: number;
+        title: string;
+        status: 'new' | 'duplicate' | 'invalid';
+        reason?: string;
+      }> = [];
+
+      rawItems.slice(0, 300).forEach((entry: unknown, idx: number) => {
+        const obj = (entry || {}) as Record<string, unknown>;
+        const titleObj = obj.title as { romaji?: unknown; english?: unknown } | undefined;
+        const romaji =
+          (typeof obj.titleRomaji === 'string' && obj.titleRomaji.trim()) ||
+          (typeof titleObj?.romaji === 'string' && titleObj.romaji.trim()) ||
+          (typeof obj.titleEnglish === 'string' && obj.titleEnglish.trim()) ||
+          (typeof titleObj?.english === 'string' && titleObj.english.trim()) ||
+          (typeof obj.arabicTitle === 'string' && obj.arabicTitle.trim()) ||
+          '';
+
+        if (!romaji) {
+          invalidCount++;
+          previewRows.push({
+            index: idx + 1,
+            title: `سجل #${idx + 1}`,
+            status: 'invalid',
+            reason: 'الاسم الإنجليزي أو العربي مفقود.',
+          });
+          return;
+        }
+
+        const candidateId = Number(obj.id);
+        const dup =
+          (Number.isInteger(candidateId) && existingById.has(candidateId)) ||
+          existingByTitle.has(romaji.toLowerCase());
+
+        if (dup) {
+          duplicateCount++;
+          previewRows.push({
+            index: idx + 1,
+            title: romaji,
+            status: 'duplicate',
+            reason: 'سجل مطابق موجود بالفعل في الموسم (سيُحدّث عند التأكيد).',
+          });
+        } else {
+          validCount++;
+          previewRows.push({
+            index: idx + 1,
+            title: romaji,
+            status: 'new',
+          });
+        }
+      });
+
+      res.json({
+        seasonKey,
+        totalRows: rawItems.length,
+        validCount,
+        duplicateCount,
+        invalidCount,
+        previewRows: previewRows.slice(0, 60),
+      });
+    }
+  );
+
+  app.post(
+    '/api/admin/database/import-apply',
+    requireRole(['super_admin', 'admin']),
+    (req: AuthenticatedRequest, res) => {
+      const rawItems = Array.isArray(req.body?.items) ? req.body.items : null;
+      if (!rawItems) {
+        res.status(400).json({ error: 'بيانات الاستيراد غير صالحة.' });
+        return;
+      }
+
+      const seasonRaw =
+        typeof req.body?.seasonKey === 'string'
+          ? parseSeasonKey(req.body.seasonKey)
+          : parseSeasonKey(getAdminSettings().activeSeason);
+      const seasonKey = `${seasonRaw.season}_${seasonRaw.year}`;
+      const skipDuplicates = Boolean(req.body?.skipDuplicates);
+
+      const existing = getLocalSeasonSnapshot(seasonKey, true).items;
+      const existingIds = new Set(existing.map((i) => i.id));
+
+      let importedCount = 0;
+      let skippedCount = 0;
+
+      for (const entry of rawItems.slice(0, 300)) {
+        const obj = (entry || {}) as Record<string, unknown>;
+        const titleObj = obj.title as
+          | { romaji?: unknown; english?: unknown; native?: unknown }
+          | undefined;
+        const romaji =
+          cleanOptionalText(obj.titleRomaji, 250) ||
+          cleanOptionalText(titleObj?.romaji, 250) ||
+          cleanOptionalText(obj.titleEnglish, 250) ||
+          cleanOptionalText(titleObj?.english, 250) ||
+          cleanOptionalText(obj.arabicTitle, 250);
+
+        if (!romaji) {
+          skippedCount++;
+          continue;
+        }
+
+        const suppliedId = Number(obj.id);
+        const isExisting = Number.isInteger(suppliedId) && existingIds.has(suppliedId);
+        if (isExisting && skipDuplicates) {
+          skippedCount++;
+          continue;
+        }
+
+        const animeId =
+          Number.isInteger(suppliedId) && suppliedId > 0
+            ? suppliedId
+            : allocateNextCustomAnimeId();
+
+        const startDateObj = (obj.startDate || {}) as {
+          year?: number | null;
+          month?: number | null;
+          day?: number | null;
+        };
+        const { startDate, datePrecision } = normalizeStartDateAndPrecision({
+          year: startDateObj.year ?? (obj.startYear ? Number(obj.startYear) : seasonRaw.year),
+          month: startDateObj.month ?? (obj.startMonth ? Number(obj.startMonth) : null),
+          day: startDateObj.day ?? (obj.startDay ? Number(obj.startDay) : null),
+        });
+
+        upsertAnimeRecord({
+          seasonKey,
+          animeId,
+          titleRomaji: romaji,
+          titleEnglish:
+            cleanOptionalText(obj.titleEnglish, 250) ??
+            cleanOptionalText(titleObj?.english, 250) ??
+            romaji,
+          titleNative:
+            cleanOptionalText(obj.titleNative, 250) ??
+            cleanOptionalText(titleObj?.native, 250) ??
+            null,
+          arabicTitle: cleanOptionalText(obj.arabicTitle, 250) ?? null,
+          arabicSynopsis: cleanOptionalText(obj.arabicSynopsis, 2500) ?? null,
+          description: cleanOptionalText(obj.description, 2500) ?? null,
+          coverImage: sanitizeHttpUrl(obj.coverImage),
+          bannerImage: sanitizeHttpUrl(obj.bannerImage),
+          format: cleanOptionalText(obj.format, 40) ?? 'TV',
+          category: VALID_CATEGORIES.includes(obj.category as AnimeCategory)
+            ? (obj.category as AnimeCategory)
+            : 'new',
+          genres: cleanStringArray(obj.genres) ?? [],
+          studios: cleanStringArray(obj.studios) ?? [],
+          startDate,
+          datePrecision,
+          weekday: deriveWeekday(startDate, null),
+          episodes: obj.episodes ? Math.max(1, Number(obj.episodes) || 1) : null,
+          episodesEstimated: obj.episodes == null,
+          sourceMaterial: cleanOptionalText(obj.sourceMaterial, 40) ?? 'OTHER',
+          productionStatus: cleanOptionalText(obj.productionStatus, 40) ?? 'NOT_YET_RELEASED',
+          officialSiteUrl: sanitizeLinkUrl(obj.officialSiteUrl),
+          reviewStatus: VALID_REVIEW_STATUSES.includes(obj.reviewStatus as ContentReviewStatus)
+            ? (obj.reviewStatus as ContentReviewStatus)
+            : 'in_review',
+          dataSource: 'imported',
+          lastVerifiedAt: new Date().toISOString(),
+          isCustom: true,
+          isDeleted: false,
+        });
+        importedCount++;
+      }
+
+      recordActivityLog({
+        actorUsername: req.adminUser!.username,
+        actorRole: req.adminUser!.role,
+        actionType: 'import_data',
+        entityType: 'database',
+        entityId: seasonKey,
+        summary: `استيراد ${importedCount} أنمي إلى موسم ${seasonKey} (تخطي ${skippedCount})`,
+      });
+
+      res.json({ ok: true, importedCount, skippedCount });
+    }
+  );
+
+  app.post(
+    '/api/admin/database/restore',
+    requireRole(['super_admin']),
+    (req: AuthenticatedRequest, res) => {
+      const snapshot = req.body as Record<string, unknown>;
+      if (!snapshot || typeof snapshot !== 'object') {
+        res.status(400).json({ error: 'ملف النسخة الاحتياطية غير صالح.' });
+        return;
+      }
+
+      try {
+        type SnapshotPayload = Parameters<typeof restoreDatabaseSnapshot>[0];
+        const result = restoreDatabaseSnapshot({
+          adminSettings:
+            snapshot.adminSettings && typeof snapshot.adminSettings === 'object'
+              ? (snapshot.adminSettings as SnapshotPayload['adminSettings'])
+              : undefined,
+          seasonsMeta: Array.isArray(snapshot.seasonsMeta)
+            ? (snapshot.seasonsMeta as SnapshotPayload['seasonsMeta'])
+            : undefined,
+          siteContent:
+            snapshot.siteContent && typeof snapshot.siteContent === 'object'
+              ? (snapshot.siteContent as SnapshotPayload['siteContent'])
+              : undefined,
+          siteConfig:
+            snapshot.siteConfig && typeof snapshot.siteConfig === 'object'
+              ? (snapshot.siteConfig as SnapshotPayload['siteConfig'])
+              : undefined,
+          animeRecords: Array.isArray(snapshot.animeRecords)
+            ? (snapshot.animeRecords as SnapshotPayload['animeRecords'])
+            : undefined,
+        });
+
+        recordActivityLog({
+          actorUsername: req.adminUser!.username,
+          actorRole: req.adminUser!.role,
+          actionType: 'backup_restore',
+          entityType: 'database',
+          summary: `استعادة نسخة احتياطية (${result.restoredRecords} سجل أنمي، ${result.restoredSeasons} موسم)`,
+        });
+
+        res.json({ ok: true, ...result });
+      } catch (err) {
+        recordActivityLog({
+          actorUsername: req.adminUser!.username,
+          actorRole: req.adminUser!.role,
+          actionType: 'import_error',
+          entityType: 'database',
+          summary: `فشل استعادة النسخة الاحتياطية: ${(err as Error).message}`,
+        });
+        res.status(400).json({ error: `فشل استعادة النسخة: ${(err as Error).message}` });
+      }
+    }
+  );
 
   const isProd = process.env.NODE_ENV === 'production';
   if (!isProd) {
