@@ -1,0 +1,94 @@
+{
+  "activeSeason": "WINTER_2027",
+  "nextSeason": "SPRING_2027",
+  "seasons": [
+    {
+      "key": "WINTER_2027",
+      "season": "WINTER",
+      "year": 2027,
+      "labelAr": "شتاء 2027",
+      "labelEn": "Winter 2027",
+      "fullLabel": "Winter 2027 – شتاء 2027",
+      "dataFile": "./data/seasons/WINTER_2027.json",
+      "overridesFile": "./data/overrides/WINTER_2027.json",
+      "enabled": true
+    },
+    {
+      "key": "SPRING_2027",
+      "season": "SPRING",
+      "year": 2027,
+      "labelAr": "ربيع 2027",
+      "labelEn": "Spring 2027",
+      "fullLabel": "Spring 2027 – ربيع 2027",
+      "dataFile": "./data/seasons/SPRING_2027.json",
+      "overridesFile": "./data/overrides/SPRING_2027.json",
+      "enabled": true
+    },
+    {
+      "key": "SUMMER_2027",
+      "season": "SUMMER",
+      "year": 2027,
+      "labelAr": "صيف 2027",
+      "labelEn": "Summer 2027",
+      "fullLabel": "Summer 2027 – صيف 2027",
+      "dataFile": "./data/seasons/SUMMER_2027.json",
+      "overridesFile": "./data/overrides/SUMMER_2027.json",
+      "enabled": true
+    },
+    {
+      "key": "FALL_2027",
+      "season": "FALL",
+      "year": 2027,
+      "labelAr": "خريف 2027",
+      "labelEn": "Fall 2027",
+      "fullLabel": "Fall 2027 – خريف 2027",
+      "dataFile": "./data/seasons/FALL_2027.json",
+      "overridesFile": "./data/overrides/FALL_2027.json",
+      "enabled": true
+    },
+    {
+      "key": "WINTER_2028",
+      "season": "WINTER",
+      "year": 2028,
+      "labelAr": "شتاء 2028",
+      "labelEn": "Winter 2028",
+      "fullLabel": "Winter 2028 – شتاء 2028",
+      "dataFile": "./data/seasons/WINTER_2028.json",
+      "overridesFile": "./data/overrides/WINTER_2028.json",
+      "enabled": true
+    },
+    {
+      "key": "SPRING_2028",
+      "season": "SPRING",
+      "year": 2028,
+      "labelAr": "ربيع 2028",
+      "labelEn": "Spring 2028",
+      "fullLabel": "Spring 2028 – ربيع 2028",
+      "dataFile": "./data/seasons/SPRING_2028.json",
+      "overridesFile": "./data/overrides/SPRING_2028.json",
+      "enabled": true
+    },
+    {
+      "key": "SUMMER_2028",
+      "season": "SUMMER",
+      "year": 2028,
+      "labelAr": "صيف 2028",
+      "labelEn": "Summer 2028",
+      "fullLabel": "Summer 2028 – صيف 2028",
+      "dataFile": "./data/seasons/SUMMER_2028.json",
+      "overridesFile": "./data/overrides/SUMMER_2028.json",
+      "enabled": true
+    },
+    {
+      "key": "FALL_2028",
+      "season": "FALL",
+      "year": 2028,
+      "labelAr": "خريف 2028",
+      "labelEn": "Fall 2028",
+      "fullLabel": "Fall 2028 – خريف 2028",
+      "dataFile": "./data/seasons/FALL_2028.json",
+      "overridesFile": "./data/overrides/FALL_2028.json",
+      "enabled": true
+    }
+  ]
+}

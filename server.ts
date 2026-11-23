@@ -4,6 +4,7 @@ import path from 'node:path';
 import { createServer as createViteServer } from 'vite';
 import type { CommunityPickRank, CommunityStats } from './src/types/anime';
 import { buildAvailableSeasons, parseSeasonKey } from './src/utils/season';
+import { resolveSeasonsFromRegistry } from './src/utils/githubConfig';
 import { getDisplayTitle } from './src/utils/animeFilter';
 import {
   deleteAnimeOverride,
@@ -13,7 +14,12 @@ import {
   updateAdminSettings,
   upsertAnimeOverride,
 } from './src/server/db';
-import { getCachedAnimeLookup, getSeasonAnime } from './src/server/anilist';
+import {
+  getCachedAnimeLookup,
+  getSeasonAnime,
+  readPublicSeasonsRegistry,
+  readPublicSiteConfig,
+} from './src/server/anilist';
 import {
   claimFirstRunAdminPasscode,
   extractBearerToken,
@@ -87,8 +93,26 @@ async function startServer() {
 
   app.get('/api/bootstrap', async (_req, res) => {
     try {
-      const settings = getAdminSettings();
-      const availableSeasons = buildAvailableSeasons(2027, 3);
+      const siteConfig = readPublicSiteConfig();
+      const registry = readPublicSeasonsRegistry();
+      const fromJson = resolveSeasonsFromRegistry(registry, siteConfig);
+      const availableSeasons = fromJson.length > 0 ? fromJson : buildAvailableSeasons(2027, 3);
+
+      const stored = getAdminSettings();
+      const settings = stored.customized
+        ? {
+            activeSeason: stored.activeSeason,
+            nextSeason: stored.nextSeason,
+            customLogoUrl: stored.customLogoUrl ?? siteConfig.logoUrl,
+            updatedAt: stored.updatedAt,
+          }
+        : {
+            activeSeason: registry?.activeSeason || siteConfig.activeSeason,
+            nextSeason: registry?.nextSeason || siteConfig.nextSeason,
+            customLogoUrl: siteConfig.logoUrl,
+            updatedAt: stored.updatedAt,
+          };
+
       const communitySummary = await buildCommunityStats(settings.activeSeason);
       res.json({ settings, availableSeasons, communitySummary });
     } catch (err) {

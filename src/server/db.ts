@@ -61,30 +61,37 @@ db.exec(`
     ON community_picks (season_key, anime_id);
 `);
 
+const settingsCols = db.prepare('PRAGMA table_info(admin_settings)').all() as Array<{ name: string }>;
+if (!settingsCols.some((c) => c.name === 'customized')) {
+  db.exec('ALTER TABLE admin_settings ADD COLUMN customized INTEGER NOT NULL DEFAULT 0');
+}
+
 const existingSettings = db.prepare('SELECT id FROM admin_settings WHERE id = 1').get();
 if (!existingSettings) {
   db.prepare(
-    `INSERT INTO admin_settings (id, active_season, next_season, custom_logo_url, admin_passcode_hash, updated_at)
-     VALUES (1, 'WINTER_2027', 'SPRING_2027', NULL, NULL, ?)`
+    `INSERT INTO admin_settings (id, active_season, next_season, custom_logo_url, admin_passcode_hash, updated_at, customized)
+     VALUES (1, 'WINTER_2027', 'SPRING_2027', NULL, NULL, ?, 0)`
   ).run(new Date().toISOString());
 }
 
-export function getAdminSettings(): AdminSettings {
+export function getAdminSettings(): AdminSettings & { customized?: boolean } {
   const row = db
     .prepare(
-      'SELECT active_season, next_season, custom_logo_url, updated_at FROM admin_settings WHERE id = 1'
+      'SELECT active_season, next_season, custom_logo_url, updated_at, customized FROM admin_settings WHERE id = 1'
     )
     .get() as {
     active_season: string;
     next_season: string;
     custom_logo_url: string | null;
     updated_at: string;
+    customized: number;
   };
   return {
     activeSeason: row.active_season,
     nextSeason: row.next_season,
     customLogoUrl: row.custom_logo_url,
     updatedAt: row.updated_at,
+    customized: Boolean(row.customized),
   };
 }
 
@@ -102,7 +109,7 @@ export function updateAdminSettings(params: {
 
   db.prepare(
     `UPDATE admin_settings
-     SET active_season = ?, next_season = ?, custom_logo_url = ?, updated_at = ?
+     SET active_season = ?, next_season = ?, custom_logo_url = ?, updated_at = ?, customized = 1
      WHERE id = 1`
   ).run(nextActive, nextNext, nextLogo, now);
 

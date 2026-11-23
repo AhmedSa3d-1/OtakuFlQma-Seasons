@@ -1,10 +1,11 @@
-import type { AnimeCategory, AnimeItem } from '../types/anime';
-import { parseSeasonKey } from './season';
+import type { AnimeCategory, AnimeItem, SeasonName } from '../types/anime';
+import { formatSeasonOption, parseSeasonKey, type SeasonOption } from './season';
 
 export interface SiteConfigJson {
   brandName: string;
   brandNameAr: string;
   logoUrl: string | null;
+  seasonsFile: string;
   activeSeason: string;
   nextSeason: string;
   availableSeasons: string[];
@@ -15,6 +16,24 @@ export interface SiteConfigJson {
   };
   communityApiBase: string;
   staticCommunityStatsUrl: string;
+}
+
+export interface SeasonRegistryEntry {
+  key: string;
+  season: SeasonName;
+  year: number;
+  labelAr: string;
+  labelEn: string;
+  fullLabel: string;
+  dataFile: string;
+  overridesFile: string;
+  enabled: boolean;
+}
+
+export interface SeasonsRegistryJson {
+  activeSeason: string;
+  nextSeason: string;
+  seasons: SeasonRegistryEntry[];
 }
 
 export interface CustomAnimeEntry {
@@ -52,6 +71,7 @@ export const DEFAULT_SITE_CONFIG: SiteConfigJson = {
   brandName: 'OtakuFlQma',
   brandNameAr: 'أوتاكو في القمة',
   logoUrl: './assets/aistudio/file_000000009c288246bfcd7daae0e8cb8e_372f86d9.png',
+  seasonsFile: './data/seasons.json',
   activeSeason: 'WINTER_2027',
   nextSeason: 'SPRING_2027',
   availableSeasons: [
@@ -101,6 +121,10 @@ export function parseSiteConfig(raw: unknown): SiteConfigJson {
         : obj.logoUrl === null
           ? null
           : DEFAULT_SITE_CONFIG.logoUrl,
+    seasonsFile:
+      typeof obj.seasonsFile === 'string' && obj.seasonsFile.trim()
+        ? obj.seasonsFile.trim()
+        : DEFAULT_SITE_CONFIG.seasonsFile,
     activeSeason: `${activeParsed.season}_${activeParsed.year}`,
     nextSeason: `${nextParsed.season}_${nextParsed.year}`,
     availableSeasons: Array.isArray(obj.availableSeasons)
@@ -136,6 +160,101 @@ export function parseSiteConfig(raw: unknown): SiteConfigJson {
     staticCommunityStatsUrl:
       typeof obj.staticCommunityStatsUrl === 'string' ? obj.staticCommunityStatsUrl.trim() : '',
   };
+}
+
+export function parseSeasonsRegistry(raw: unknown): SeasonsRegistryJson | null {
+  if (!raw || typeof raw !== 'object') return null;
+  const obj = raw as Record<string, unknown>;
+  if (!Array.isArray(obj.seasons)) return null;
+
+  const entries: SeasonRegistryEntry[] = [];
+  const seen = new Set<string>();
+
+  for (const item of obj.seasons) {
+    if (!item || typeof item !== 'object') continue;
+    const rec = item as Record<string, unknown>;
+    if (typeof rec.key !== 'string') continue;
+    const parsed = parseSeasonKey(rec.key);
+    const key = `${parsed.season}_${parsed.year}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+
+    const defaults = formatSeasonOption(parsed.season, parsed.year);
+    const labelAr =
+      typeof rec.labelAr === 'string' && rec.labelAr.trim() ? rec.labelAr.trim() : defaults.labelAr;
+    const labelEn =
+      typeof rec.labelEn === 'string' && rec.labelEn.trim() ? rec.labelEn.trim() : defaults.labelEn;
+    const fullLabel =
+      typeof rec.fullLabel === 'string' && rec.fullLabel.trim()
+        ? rec.fullLabel.trim()
+        : `${labelEn} – ${labelAr}`;
+
+    entries.push({
+      key,
+      season: parsed.season,
+      year: parsed.year,
+      labelAr,
+      labelEn,
+      fullLabel,
+      dataFile:
+        typeof rec.dataFile === 'string' && rec.dataFile.trim()
+          ? rec.dataFile.trim()
+          : `./data/seasons/${key}.json`,
+      overridesFile:
+        typeof rec.overridesFile === 'string' && rec.overridesFile.trim()
+          ? rec.overridesFile.trim()
+          : `./data/overrides/${key}.json`,
+      enabled: rec.enabled !== false,
+    });
+  }
+
+  if (entries.length === 0) return null;
+
+  const activeParsed =
+    typeof obj.activeSeason === 'string'
+      ? parseSeasonKey(obj.activeSeason)
+      : parseSeasonKey(entries[0].key);
+  const nextParsed =
+    typeof obj.nextSeason === 'string'
+      ? parseSeasonKey(obj.nextSeason)
+      : parseSeasonKey(entries[1]?.key ?? entries[0].key);
+
+  return {
+    activeSeason: `${activeParsed.season}_${activeParsed.year}`,
+    nextSeason: `${nextParsed.season}_${nextParsed.year}`,
+    seasons: entries,
+  };
+}
+
+export function resolveSeasonsFromRegistry(
+  registry: SeasonsRegistryJson | null,
+  config: SiteConfigJson
+): SeasonOption[] {
+  if (registry && registry.seasons.length > 0) {
+    const enabled = registry.seasons.filter((s) => s.enabled);
+    if (enabled.length > 0) {
+      return enabled.map((s) => ({
+        key: s.key,
+        season: s.season,
+        year: s.year,
+        labelAr: s.labelAr,
+        labelEn: s.labelEn,
+        fullLabel: s.fullLabel,
+      }));
+    }
+  }
+
+  const seen = new Set<string>();
+  const list: SeasonOption[] = [];
+  for (const rawKey of config.availableSeasons) {
+    const p = parseSeasonKey(rawKey);
+    const key = `${p.season}_${p.year}`;
+    if (!seen.has(key)) {
+      seen.add(key);
+      list.push(formatSeasonOption(p.season, p.year));
+    }
+  }
+  return list;
 }
 
 export function parseSeasonOverrides(raw: unknown, seasonKey: string): SeasonOverridesJson {

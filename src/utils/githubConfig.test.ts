@@ -4,7 +4,9 @@ import {
   buildOverridesJsonFromItems,
   mergeSeasonOverrides,
   parseSeasonOverrides,
+  parseSeasonsRegistry,
   parseSiteConfig,
+  resolveSeasonsFromRegistry,
 } from './githubConfig';
 import type { AnimeItem } from '../types/anime';
 
@@ -95,3 +97,37 @@ test('buildOverridesJsonFromItems round-trips admin changes cleanly', () => {
   assert.deepEqual(exported.hiddenIds, [2]);
   assert.equal(exported.items['1'].arabicTitle, 'أ');
 });
+
+test('parseSeasonsRegistry filters disabled entries and honors custom labels and file paths', () => {
+  const registry = parseSeasonsRegistry({
+    activeSeason: 'SPRING_2027',
+    nextSeason: 'SUMMER_2027',
+    seasons: [
+      {
+        key: 'WINTER_2027',
+        labelAr: 'شتاء 2027',
+        labelEn: 'Winter 2027',
+        dataFile: './data/seasons/WINTER_2027.json',
+        enabled: false,
+      },
+      {
+        key: 'SPRING_2027',
+        labelAr: 'موسم الربيع 2027',
+        labelEn: 'Spring 2027',
+        dataFile: './data/seasons/custom-spring.json',
+        overridesFile: './data/overrides/custom-spring.json',
+        enabled: true,
+      },
+    ],
+  });
+
+  assert.ok(registry);
+  assert.equal(registry.activeSeason, 'SPRING_2027');
+  assert.equal(registry.seasons[1].dataFile, './data/seasons/custom-spring.json');
+
+  const resolved = resolveSeasonsFromRegistry(registry, parseSiteConfig({}));
+  assert.equal(resolved.length, 1);
+  assert.equal(resolved[0].key, 'SPRING_2027');
+  assert.equal(resolved[0].labelAr, 'موسم الربيع 2027');
+});
+

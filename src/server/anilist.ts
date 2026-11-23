@@ -1,7 +1,14 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import type { AnimeItem, SeasonName } from '../types/anime';
-import { mergeSeasonOverrides, parseSeasonOverrides } from '../utils/githubConfig';
+import {
+  mergeSeasonOverrides,
+  parseSeasonOverrides,
+  parseSeasonsRegistry,
+  parseSiteConfig,
+  type SeasonsRegistryJson,
+  type SiteConfigJson,
+} from '../utils/githubConfig';
 import {
   classifyAnimeCategory,
   deriveWeekday,
@@ -239,10 +246,75 @@ async function fetchAllSeasonMedia(seasonKey: string): Promise<AnimeItem[]> {
   return items;
 }
 
+const PUBLIC_DIR = path.resolve(process.cwd(), 'public');
+
+function resolvePublicFilePath(relativePath: string): string | null {
+  const cleaned = relativePath.replace(/^\.?\//, '');
+  const resolved = path.resolve(PUBLIC_DIR, cleaned);
+  if (!resolved.startsWith(PUBLIC_DIR + path.sep)) return null;
+  return resolved;
+}
+
+export function readPublicSiteConfig(): SiteConfigJson {
+  try {
+    const filePath = path.join(PUBLIC_DIR, 'data', 'config.json');
+    if (!fs.existsSync(filePath)) return parseSiteConfig(null);
+    return parseSiteConfig(JSON.parse(fs.readFileSync(filePath, 'utf8')));
+  } catch {
+    return parseSiteConfig(null);
+  }
+}
+
+export function readPublicSeasonsRegistry(): SeasonsRegistryJson | null {
+  try {
+    const siteConfig = readPublicSiteConfig();
+    const seasonsPath =
+      resolvePublicFilePath(siteConfig.seasonsFile) ?? path.join(PUBLIC_DIR, 'data', 'seasons.json');
+    if (!fs.existsSync(seasonsPath)) return null;
+    return parseSeasonsRegistry(JSON.parse(fs.readFileSync(seasonsPath, 'utf8')));
+  } catch {
+    return null;
+  }
+}
+
+function getSeasonPublicPaths(seasonKey: string): { dataFile: string; overridesFile: string } {
+  const registry = readPublicSeasonsRegistry();
+  const entry = registry?.seasons.find((s) => s.key === seasonKey);
+  return {
+    dataFile: entry?.dataFile || `./data/seasons/${seasonKey}.json`,
+    overridesFile: entry?.overridesFile || `./data/overrides/${seasonKey}.json`,
+  };
+}
+
+function readPublicSeasonDataFile(
+  seasonKey: string
+): { items: AnimeItem[]; fetchedAt: string } | null {
+  try {
+    const { dataFile } = getSeasonPublicPaths(seasonKey);
+    const filePath = resolvePublicFilePath(dataFile);
+    if (!filePath || !fs.existsSync(filePath)) return null;
+    const raw = JSON.parse(fs.readFileSync(filePath, 'utf8')) as {
+      items?: unknown;
+      fetchedAt?: unknown;
+    };
+    if (!Array.isArray(raw?.items)) return null;
+    return {
+      items: raw.items as AnimeItem[],
+      fetchedAt:
+        typeof raw.fetchedAt === 'string' && raw.fetchedAt.trim()
+          ? raw.fetchedAt
+          : new Date().toISOString(),
+    };
+  } catch {
+    return null;
+  }
+}
+
 function readPublicOverridesJson(seasonKey: string) {
   try {
-    const filePath = path.resolve(process.cwd(), 'public', 'data', 'overrides', `${seasonKey}.json`);
-    if (!fs.existsSync(filePath)) return null;
+    const { overridesFile } = getSeasonPublicPaths(seasonKey);
+    const filePath = resolvePublicFilePath(overridesFile);
+    if (!filePath || !fs.existsSync(filePath)) return null;
     const raw = JSON.parse(fs.readFileSync(filePath, 'utf8'));
     return parseSeasonOverrides(raw, seasonKey);
   } catch {
@@ -287,6 +359,20 @@ export async function getSeasonAnime(
 }> {
   const { season, year } = parseSeasonKey(seasonKey);
   const normalizedKey = `${season}_${year}`;
+  const publicSnapshot = readPublicSeasonDataFile(normalizedKey);
+
+  if (!options.forceRefresh && publicSnapshot && publicSnapshot.items.length > 0) {
+    return {
+      seasonKey: normalizedKey,
+      season,
+      year,
+      items: applyOverrides(publicSnapshot.items, normalizedKey, Boolean(options.includeHidden)),
+      fetchedAt: publicSnapshot.fetchedAt,
+      isLive: false,
+      totalBeforeOverrides: publicSnapshot.items.length,
+    };
+  }
+
   const cached = getSeasonCache(normalizedKey);
   const now = Date.now();
   const isCacheFresh =
@@ -331,16 +417,33 @@ export async function getSeasonAnime(
         totalBeforeOverrides: parsed.length,
       };
     }
+    if (publicSnapshot && publicSnapshot.items.length > 0) {
+      return {
+        seasonKey: normalizedKey,
+        season,
+        year,
+        items: applyOverrides(publicSnapshot.items, normalizedKey, Boolean(options.includeHidden)),
+        fetchedAt: publicSnapshot.fetchedAt,
+        isLive: false,
+        totalBeforeOverrides: publicSnapshot.items.length,
+      };
+    }
     throw err;
   }
 }
 
 export function getCachedAnimeLookup(seasonKey: string): Map<number, AnimeItem> {
-  const cached = getSeasonCache(seasonKey);
   const map = new Map<number, AnimeItem>();
-  if (!cached) return map;
-  const parsed = JSON.parse(cached.dataJson) as AnimeItem[];
-  const merged = applyOverrides(parsed, seasonKey, false);
+  const publicSnapshot = readPublicSeasonDataFile(seasonKey);
+  const cached = getSeasonCache(seasonKey);
+  const baseItems =
+    publicSnapshot && publicSnapshot.items.length > 0
+      ? publicSnapshot.items
+      : cached
+        ? (JSON.parse(cached.dataJson) as AnimeItem[])
+        : null;
+  if (!baseItems) return map;
+  const merged = applyOverrides(baseItems, seasonKey, false);
   for (const item of merged) {
     map.set(item.id, item);
   }

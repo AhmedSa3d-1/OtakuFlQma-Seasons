@@ -19,6 +19,7 @@ import {
   fetchAdminAuthStatus,
   fetchSeasonData,
   fetchSeasonOverridesJson,
+  getLoadedSeasonsRegistry,
   getLoadedSiteConfig,
   getRuntimeMode,
   loginAdminPasscode,
@@ -28,7 +29,11 @@ import {
   saveDraftOverrides,
 } from '../utils/api';
 import { getDisplayTitle } from '../utils/animeFilter';
-import { buildOverridesJsonFromItems, type CustomAnimeEntry } from '../utils/githubConfig';
+import {
+  buildOverridesJsonFromItems,
+  type CustomAnimeEntry,
+  type SeasonsRegistryJson,
+} from '../utils/githubConfig';
 import type { SeasonOption } from '../utils/season';
 
 interface AdminDashboardViewProps {
@@ -293,17 +298,49 @@ export function AdminDashboardView({
     const base = getLoadedSiteConfig();
     return {
       ...base,
+      seasonsFile: base.seasonsFile || './data/seasons.json',
       logoUrl: customLogoUrl.trim() === '' ? base.logoUrl : customLogoUrl.trim(),
       activeSeason,
       nextSeason,
     };
   };
 
+  const buildCurrentSeasonsJson = (): SeasonsRegistryJson => {
+    const loaded = getLoadedSeasonsRegistry();
+    const existingByKey = new Map((loaded?.seasons ?? []).map((s) => [s.key, s]));
+    const seasonEntries = seasons.map((s) => {
+      const existing = existingByKey.get(s.key);
+      return (
+        existing ?? {
+          key: s.key,
+          season: s.season,
+          year: s.year,
+          labelAr: s.labelAr,
+          labelEn: s.labelEn,
+          fullLabel: s.fullLabel,
+          dataFile: `./data/seasons/${s.key}.json`,
+          overridesFile: `./data/overrides/${s.key}.json`,
+          enabled: true,
+        }
+      );
+    });
+    return {
+      activeSeason,
+      nextSeason,
+      seasons: seasonEntries,
+    };
+  };
+
   const buildCurrentOverridesJson = () =>
     buildOverridesJsonFromItems(manageSeasonKey, animeList, customAnimeList);
 
-  const handleCopyJson = async (kind: 'config' | 'overrides') => {
-    const payload = kind === 'config' ? buildCurrentConfigJson() : buildCurrentOverridesJson();
+  const handleCopyJson = async (kind: 'config' | 'seasons' | 'overrides') => {
+    const payload =
+      kind === 'config'
+        ? buildCurrentConfigJson()
+        : kind === 'seasons'
+          ? buildCurrentSeasonsJson()
+          : buildCurrentOverridesJson();
     await navigator.clipboard.writeText(JSON.stringify(payload, null, 2));
     setCopiedJsonKey(kind);
     setTimeout(() => setCopiedJsonKey(null), 2000);
@@ -442,12 +479,12 @@ export function AdminDashboardView({
             </h3>
           </div>
           <span className="font-mono-nums text-xs text-[#BEBBB5]" dir="ltr">
-            public/data/config.json · public/data/overrides/{manageSeasonKey}.json
+            public/data/seasons.json · seasons/{manageSeasonKey}.json · overrides/{manageSeasonKey}.json · config.json
           </span>
         </div>
 
         <p className="text-xs leading-relaxed text-[#BEBBB5]">
-          يمكنك إدارة الموقع بالكامل من مستودع GitHub دون خادم خلفي عبر تعديل هذه الملفات داخل مجلد{' '}
+          يمكنك إدارة المواسم وبيانات الأنمي بالكامل من مستودع GitHub دون تعديل الكود المصدري عبر تعديل ملفات JSON داخل مجلد{' '}
           <code className="text-[#D4AF65]" dir="ltr">
             public/data/
           </code>{' '}
@@ -457,11 +494,26 @@ export function AdminDashboardView({
         <div className="flex flex-wrap items-center gap-2.5">
           <button
             type="button"
-            onClick={() => downloadJsonFile('config.json', buildCurrentConfigJson())}
+            onClick={() => downloadJsonFile('seasons.json', buildCurrentSeasonsJson())}
             className="inline-flex items-center gap-2 rounded-lg bg-[#E60066] px-4 py-2 text-xs font-bold text-white hover:bg-[#FF1A75] min-h-[40px]"
           >
             <Download className="h-4 w-4" />
-            <span>تحميل config.json</span>
+            <span>تحميل seasons.json</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() =>
+              downloadJsonFile(`${manageSeasonKey}.json`, {
+                seasonKey: manageSeasonKey,
+                fetchedAt: new Date().toISOString(),
+                items: animeList,
+              })
+            }
+            className="inline-flex items-center gap-2 rounded-lg border border-[#D4AF65]/60 bg-[#101318] px-4 py-2 text-xs font-bold text-[#D4AF65] hover:bg-[#D4AF65]/10 min-h-[40px]"
+          >
+            <Download className="h-4 w-4" />
+            <span>تحميل seasons/{manageSeasonKey}.json</span>
           </button>
 
           <button
@@ -469,7 +521,7 @@ export function AdminDashboardView({
             onClick={() =>
               downloadJsonFile(`${manageSeasonKey}.json`, buildCurrentOverridesJson())
             }
-            className="inline-flex items-center gap-2 rounded-lg border border-[#D4AF65]/60 bg-[#101318] px-4 py-2 text-xs font-bold text-[#D4AF65] hover:bg-[#D4AF65]/10 min-h-[40px]"
+            className="inline-flex items-center gap-2 rounded-lg border border-white/15 bg-[#101318] px-4 py-2 text-xs font-semibold text-[#F5F5F5] hover:border-white/35 min-h-[40px]"
           >
             <Download className="h-4 w-4" />
             <span>تحميل overrides/{manageSeasonKey}.json</span>
@@ -477,17 +529,26 @@ export function AdminDashboardView({
 
           <button
             type="button"
-            onClick={() =>
-              downloadJsonFile(`${manageSeasonKey}-snapshot.json`, {
-                seasonKey: manageSeasonKey,
-                fetchedAt: new Date().toISOString(),
-                items: animeList,
-              })
-            }
+            onClick={() => downloadJsonFile('config.json', buildCurrentConfigJson())}
             className="inline-flex items-center gap-2 rounded-lg border border-white/15 bg-[#101318] px-4 py-2 text-xs font-semibold text-[#F5F5F5] hover:border-white/35 min-h-[40px]"
           >
             <Download className="h-4 w-4" />
-            <span>تحميل بيانات الموسم (Snapshot)</span>
+            <span>تحميل config.json</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => handleCopyJson('seasons')}
+            className="inline-flex items-center gap-2 rounded-lg border border-white/15 bg-[#101318] px-4 py-2 text-xs font-semibold text-[#F5F5F5] hover:border-white/35 min-h-[40px]"
+          >
+            {copiedJsonKey === 'seasons' ? (
+              <Check className="h-4 w-4 text-[#D4AF65]" />
+            ) : (
+              <Copy className="h-4 w-4" />
+            )}
+            <span>
+              {copiedJsonKey === 'seasons' ? 'تم نسخ Seasons JSON' : 'نسخ Seasons JSON'}
+            </span>
           </button>
 
           <button

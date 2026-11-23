@@ -11,17 +11,21 @@ import {
   DEFAULT_SITE_CONFIG,
   mergeSeasonOverrides,
   parseSeasonOverrides,
+  parseSeasonsRegistry,
   parseSiteConfig,
+  resolveSeasonsFromRegistry,
   type SeasonOverridesJson,
+  type SeasonsRegistryJson,
   type SiteConfigJson,
 } from './githubConfig';
-import { buildAvailableSeasons, formatSeasonOption, parseSeasonKey } from './season';
+import { parseSeasonKey } from './season';
 
 const SEASON_CLIENT_CACHE_PREFIX = 'otakuflqma_season_cache_v1_';
 const CLIENT_DRAFT_OVERRIDES_PREFIX = 'otakuflqma_draft_overrides_v1_';
 
 let cachedBackendMode: 'unknown' | 'server' | 'static' = 'unknown';
 let cachedSiteConfig: SiteConfigJson = DEFAULT_SITE_CONFIG;
+let cachedSeasonsRegistry: SeasonsRegistryJson | null = null;
 
 export function getRuntimeMode(): 'unknown' | 'server' | 'static' {
   return cachedBackendMode;
@@ -29,6 +33,10 @@ export function getRuntimeMode(): 'unknown' | 'server' | 'static' {
 
 export function getLoadedSiteConfig(): SiteConfigJson {
   return cachedSiteConfig;
+}
+
+export function getLoadedSeasonsRegistry(): SeasonsRegistryJson | null {
+  return cachedSeasonsRegistry;
 }
 
 async function requestJson<T>(url: string, init?: RequestInit): Promise<T> {
@@ -62,11 +70,36 @@ export async function fetchSiteConfigJson(): Promise<SiteConfigJson> {
   return cachedSiteConfig;
 }
 
+export async function fetchSeasonsRegistryJson(
+  seasonsFile = cachedSiteConfig.seasonsFile || './data/seasons.json'
+): Promise<SeasonsRegistryJson | null> {
+  try {
+    const res = await fetch(seasonsFile, { cache: 'no-store' });
+    if (res.ok && (res.headers.get('content-type') || '').includes('json')) {
+      const parsed = parseSeasonsRegistry(await res.json());
+      cachedSeasonsRegistry = parsed;
+      return parsed;
+    }
+  } catch {
+    // Fallback to config.availableSeasons
+  }
+  return cachedSeasonsRegistry;
+}
+
+function getSeasonPaths(seasonKey: string): { dataFile: string; overridesFile: string } {
+  const entry = cachedSeasonsRegistry?.seasons.find((s) => s.key === seasonKey);
+  return {
+    dataFile: entry?.dataFile || `./data/seasons/${encodeURIComponent(seasonKey)}.json`,
+    overridesFile: entry?.overridesFile || `./data/overrides/${encodeURIComponent(seasonKey)}.json`,
+  };
+}
+
 export async function fetchSeasonOverridesJson(seasonKey: string): Promise<SeasonOverridesJson> {
   const normalized = parseSeasonKey(seasonKey);
   const key = `${normalized.season}_${normalized.year}`;
+  const { overridesFile } = getSeasonPaths(key);
   try {
-    const res = await fetch(`./data/overrides/${encodeURIComponent(key)}.json`, {
+    const res = await fetch(overridesFile, {
       cache: 'no-store',
     });
     if (res.ok && (res.headers.get('content-type') || '').includes('json')) {
@@ -107,8 +140,9 @@ export function clearDraftOverrides(seasonKey: string): void {
 async function fetchStaticSeasonSnapshot(
   seasonKey: string
 ): Promise<{ items: AnimeItem[]; fetchedAt: string } | null> {
+  const { dataFile } = getSeasonPaths(seasonKey);
   try {
-    const res = await fetch(`./data/seasons/${encodeURIComponent(seasonKey)}.json`, {
+    const res = await fetch(dataFile, {
       cache: 'no-store',
     });
     if (res.ok && (res.headers.get('content-type') || '').includes('json')) {
@@ -153,21 +187,9 @@ function saveClientSeasonCache(seasonKey: string, items: AnimeItem[], fetchedAt:
   }
 }
 
-function buildSeasonsFromConfig(config: SiteConfigJson) {
-  const defaultList = buildAvailableSeasons(2027, 3);
-  const keyMap = new Map(defaultList.map((s) => [s.key, s]));
-  for (const key of config.availableSeasons) {
-    const parsed = parseSeasonKey(key);
-    const norm = `${parsed.season}_${parsed.year}`;
-    if (!keyMap.has(norm)) {
-      keyMap.set(norm, formatSeasonOption(parsed.season, parsed.year));
-    }
-  }
-  return Array.from(keyMap.values());
-}
-
 export async function fetchBootstrap(): Promise<BootstrapResponse> {
   const config = await fetchSiteConfigJson();
+  const registry = await fetchSeasonsRegistryJson(config.seasonsFile);
 
   try {
     const serverData = await requestJson<BootstrapResponse>('/api/bootstrap');
@@ -175,12 +197,14 @@ export async function fetchBootstrap(): Promise<BootstrapResponse> {
     return serverData;
   } catch {
     cachedBackendMode = 'static';
-    const availableSeasons = buildSeasonsFromConfig(config);
-    const communitySummary = await fetchCommunityStats(config.activeSeason);
+    const availableSeasons = resolveSeasonsFromRegistry(registry, config);
+    const activeSeason = registry?.activeSeason || config.activeSeason;
+    const nextSeason = registry?.nextSeason || config.nextSeason;
+    const communitySummary = await fetchCommunityStats(activeSeason);
     return {
       settings: {
-        activeSeason: config.activeSeason,
-        nextSeason: config.nextSeason,
+        activeSeason,
+        nextSeason,
         customLogoUrl: config.logoUrl,
         updatedAt: new Date().toISOString(),
       },
@@ -213,7 +237,7 @@ export async function fetchSeasonData(
     }
   }
 
-  // Static GitHub Pages Mode: load JSON overrides + static snapshot or live AniList GraphQL
+  // Static GitHub Pages Mode: prioritize external JSON in public/data/seasons/ first so GitHub edits take effect immediately
   const [githubOverrides, snapshot] = await Promise.all([
     fetchSeasonOverridesJson(normalizedKey),
     fetchStaticSeasonSnapshot(normalizedKey),
@@ -226,12 +250,12 @@ export async function fetchSeasonData(
   let fetchedAt = new Date().toISOString();
   let isLive = false;
 
-  if (localCache && Date.now() - new Date(localCache.fetchedAt).getTime() < 6 * 60 * 60 * 1000) {
-    baseItems = localCache.items;
-    fetchedAt = localCache.fetchedAt;
-  } else if (snapshot && snapshot.items.length > 0) {
+  if (snapshot && snapshot.items.length > 0) {
     baseItems = snapshot.items;
     fetchedAt = snapshot.fetchedAt;
+  } else if (localCache && Date.now() - new Date(localCache.fetchedAt).getTime() < 6 * 60 * 60 * 1000) {
+    baseItems = localCache.items;
+    fetchedAt = localCache.fetchedAt;
   } else {
     const live = await fetchSeasonFromAniListClient(normalizedKey);
     baseItems = live.items;
