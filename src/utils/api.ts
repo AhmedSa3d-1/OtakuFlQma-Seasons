@@ -2,6 +2,7 @@ import {
   allocateCloudAnimeId,
   buildFirestoreOverviewAnalytics,
   bulkUpdateAnimeInFirestore,
+  clearFirestoreSeasonAnimeRecords,
   exportFirestoreSnapshot,
   fetchFirestoreActivityLogs,
   fetchFirestoreBootstrapOverlay,
@@ -1373,13 +1374,16 @@ export async function exportFullDatabaseApi(token: string): Promise<Record<strin
 export async function previewImportDatabaseApi(
   token: string,
   seasonKey: string,
-  items: unknown[]
+  items: unknown[],
+  replaceSeasonData = false
 ): Promise<{
   seasonKey: string;
   totalRows: number;
   validCount: number;
   duplicateCount: number;
   invalidCount: number;
+  existingCount?: number;
+  replaceSeasonData?: boolean;
   previewRows: Array<{
     index: number;
     title: string;
@@ -1406,6 +1410,9 @@ export async function previewImportDatabaseApi(
       reason?: string;
     }> = [];
 
+    const seenBatchIds = new Set<number>();
+    const seenBatchTitles = new Set<string>();
+
     items.slice(0, 300).forEach((entry: unknown, idx: number) => {
       const obj = (entry || {}) as Record<string, unknown>;
       const titleObj = obj.title as { romaji?: unknown; english?: unknown } | undefined;
@@ -1429,11 +1436,24 @@ export async function previewImportDatabaseApi(
       }
 
       const candidateId = Number(obj.id);
-      const dup =
-        (Number.isInteger(candidateId) && existingById.has(candidateId)) ||
-        existingByTitle.has(romaji.toLowerCase());
+      const dupInBatch =
+        (Number.isInteger(candidateId) && candidateId > 0 && seenBatchIds.has(candidateId)) ||
+        seenBatchTitles.has(romaji.toLowerCase());
 
-      if (dup) {
+      const dupInExisting =
+        !replaceSeasonData &&
+        ((Number.isInteger(candidateId) && existingById.has(candidateId)) ||
+          existingByTitle.has(romaji.toLowerCase()));
+
+      if (dupInBatch) {
+        duplicateCount++;
+        previewRows.push({
+          index: idx + 1,
+          title: romaji,
+          status: 'duplicate',
+          reason: 'سجل مكرر داخل ملف الاستيراد نفسه.',
+        });
+      } else if (dupInExisting) {
         duplicateCount++;
         previewRows.push({
           index: idx + 1,
@@ -1442,6 +1462,8 @@ export async function previewImportDatabaseApi(
           reason: 'سجل مطابق موجود بالفعل في الموسم (سيُحدّث عند التأكيد).',
         });
       } else {
+        if (Number.isInteger(candidateId) && candidateId > 0) seenBatchIds.add(candidateId);
+        seenBatchTitles.add(romaji.toLowerCase());
         validCount++;
         previewRows.push({
           index: idx + 1,
@@ -1457,6 +1479,8 @@ export async function previewImportDatabaseApi(
       validCount,
       duplicateCount,
       invalidCount,
+      existingCount: snap.items.length,
+      replaceSeasonData,
       previewRows: previewRows.slice(0, 60),
     };
   }
@@ -1464,7 +1488,7 @@ export async function previewImportDatabaseApi(
   return requestJson('/api/admin/database/import-preview', {
     method: 'POST',
     headers: authHeaders(token, true),
-    body: JSON.stringify({ seasonKey, items }),
+    body: JSON.stringify({ seasonKey, items, replaceSeasonData }),
   });
 }
 
@@ -1472,9 +1496,22 @@ export async function applyImportDatabaseApi(
   token: string,
   seasonKey: string,
   items: unknown[],
-  skipDuplicates = false
-): Promise<{ ok: boolean; importedCount: number; skippedCount: number }> {
-  let res: { ok: boolean; importedCount: number; skippedCount: number } = {
+  skipDuplicates = false,
+  replaceSeasonData = false
+): Promise<{
+  ok: boolean;
+  importedCount: number;
+  skippedCount: number;
+  replaced?: boolean;
+  deletedCount?: number;
+}> {
+  let res: {
+    ok: boolean;
+    importedCount: number;
+    skippedCount: number;
+    replaced?: boolean;
+    deletedCount?: number;
+  } = {
     ok: true,
     importedCount: 0,
     skippedCount: 0,
@@ -1483,10 +1520,13 @@ export async function applyImportDatabaseApi(
     res = await requestJson('/api/admin/database/import-apply', {
       method: 'POST',
       headers: authHeaders(token, true),
-      body: JSON.stringify({ seasonKey, items, skipDuplicates }),
+      body: JSON.stringify({ seasonKey, items, skipDuplicates, replaceSeasonData }),
     });
   }
   if (isFirebaseAdminSignedIn()) {
+    if (replaceSeasonData) {
+      await clearFirestoreSeasonAnimeRecords(seasonKey);
+    }
     const normalized = items.slice(0, 300).map((entry) => ({
       ...(entry as Record<string, unknown>),
       seasonKey,
@@ -1495,7 +1535,12 @@ export async function applyImportDatabaseApi(
       animeRecords: normalized,
     });
     if (isCloudOnlyToken(token)) {
-      res = { ok: true, importedCount: restored.restoredRecords, skippedCount: 0 };
+      res = {
+        ok: true,
+        importedCount: restored.restoredRecords,
+        skippedCount: 0,
+        replaced: replaceSeasonData,
+      };
     }
   }
   return res;

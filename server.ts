@@ -73,6 +73,7 @@ import {
   upsertAnimeRecord,
   upsertSeasonMeta,
   saveSeasonCache,
+  clearSeasonAnimeData,
 } from './src/server/db';
 
 const ALLOWED_IMAGE_HOSTS = new Set([
@@ -1867,6 +1868,7 @@ async function startServer() {
           ? parseSeasonKey(req.body.seasonKey)
           : parseSeasonKey(getAdminSettings().activeSeason);
       const seasonKey = `${seasonRaw.season}_${seasonRaw.year}`;
+      const replaceSeasonData = Boolean(req.body?.replaceSeasonData);
       const existing = getLocalSeasonSnapshot(seasonKey, true).items;
       const existingById = new Map(existing.map((i) => [i.id, i]));
       const existingByTitle = new Map(
@@ -1882,6 +1884,9 @@ async function startServer() {
         status: 'new' | 'duplicate' | 'invalid';
         reason?: string;
       }> = [];
+
+      const seenBatchIds = new Set<number>();
+      const seenBatchTitles = new Set<string>();
 
       rawItems.slice(0, 300).forEach((entry: unknown, idx: number) => {
         const obj = (entry || {}) as Record<string, unknown>;
@@ -1906,11 +1911,24 @@ async function startServer() {
         }
 
         const candidateId = Number(obj.id);
-        const dup =
-          (Number.isInteger(candidateId) && existingById.has(candidateId)) ||
-          existingByTitle.has(romaji.toLowerCase());
+        const dupInBatch =
+          (Number.isInteger(candidateId) && candidateId > 0 && seenBatchIds.has(candidateId)) ||
+          seenBatchTitles.has(romaji.toLowerCase());
 
-        if (dup) {
+        const dupInExisting =
+          !replaceSeasonData &&
+          ((Number.isInteger(candidateId) && existingById.has(candidateId)) ||
+            existingByTitle.has(romaji.toLowerCase()));
+
+        if (dupInBatch) {
+          duplicateCount++;
+          previewRows.push({
+            index: idx + 1,
+            title: romaji,
+            status: 'duplicate',
+            reason: 'سجل مكرر داخل ملف الاستيراد نفسه.',
+          });
+        } else if (dupInExisting) {
           duplicateCount++;
           previewRows.push({
             index: idx + 1,
@@ -1919,6 +1937,8 @@ async function startServer() {
             reason: 'سجل مطابق موجود بالفعل في الموسم (سيُحدّث عند التأكيد).',
           });
         } else {
+          if (Number.isInteger(candidateId) && candidateId > 0) seenBatchIds.add(candidateId);
+          seenBatchTitles.add(romaji.toLowerCase());
           validCount++;
           previewRows.push({
             index: idx + 1,
@@ -1934,6 +1954,8 @@ async function startServer() {
         validCount,
         duplicateCount,
         invalidCount,
+        existingCount: existing.length,
+        replaceSeasonData,
         previewRows: previewRows.slice(0, 60),
       });
     }
@@ -1955,9 +1977,18 @@ async function startServer() {
           : parseSeasonKey(getAdminSettings().activeSeason);
       const seasonKey = `${seasonRaw.season}_${seasonRaw.year}`;
       const skipDuplicates = Boolean(req.body?.skipDuplicates);
+      const replaceSeasonData = Boolean(req.body?.replaceSeasonData);
 
-      const existing = getLocalSeasonSnapshot(seasonKey, true).items;
+      let replacedCount = 0;
+      if (replaceSeasonData) {
+        const cleared = clearSeasonAnimeData(seasonKey);
+        replacedCount = cleared.deletedRecords;
+      }
+
+      const existing = replaceSeasonData ? [] : getLocalSeasonSnapshot(seasonKey, true).items;
       const existingIds = new Set(existing.map((i) => i.id));
+      const seenBatchIds = new Set<number>();
+      const seenBatchTitles = new Set<string>();
 
       let importedCount = 0;
       let skippedCount = 0;
@@ -1981,10 +2012,17 @@ async function startServer() {
 
         const suppliedId = Number(obj.id);
         const isExisting = Number.isInteger(suppliedId) && existingIds.has(suppliedId);
-        if (isExisting && skipDuplicates) {
+        const isDuplicateInBatch =
+          (Number.isInteger(suppliedId) && suppliedId > 0 && seenBatchIds.has(suppliedId)) ||
+          seenBatchTitles.has(romaji.toLowerCase());
+
+        if ((isExisting || isDuplicateInBatch) && skipDuplicates) {
           skippedCount++;
           continue;
         }
+
+        if (Number.isInteger(suppliedId) && suppliedId > 0) seenBatchIds.add(suppliedId);
+        seenBatchTitles.add(romaji.toLowerCase());
 
         const animeId =
           Number.isInteger(suppliedId) && suppliedId > 0
@@ -2044,16 +2082,23 @@ async function startServer() {
         importedCount++;
       }
 
+      if (replaceSeasonData) {
+        const updatedSnapshot = getLocalSeasonSnapshot(seasonKey, true);
+        saveSeasonCache(seasonKey, JSON.stringify(updatedSnapshot.items), new Date().toISOString());
+      }
+
       recordActivityLog({
         actorUsername: req.adminUser!.username,
         actorRole: req.adminUser!.role,
-        actionType: 'import_data',
+        actionType: replaceSeasonData ? 'database_reset' : 'import_data',
         entityType: 'database',
         entityId: seasonKey,
-        summary: `استيراد ${importedCount} أنمي إلى موسم ${seasonKey} (تخطي ${skippedCount})`,
+        summary: replaceSeasonData
+          ? `استبدال بيانات موسم ${seasonKey} بالكامل: حذف ${replacedCount} عمل سابق واستيراد ${importedCount} عمل جديد`
+          : `استيراد ${importedCount} أنمي إلى موسم ${seasonKey} (تخطي ${skippedCount})`,
       });
 
-      res.json({ ok: true, importedCount, skippedCount });
+      res.json({ ok: true, importedCount, skippedCount, replaced: replaceSeasonData, deletedCount: replacedCount });
     }
   );
 

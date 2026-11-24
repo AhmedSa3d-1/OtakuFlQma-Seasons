@@ -56,12 +56,16 @@ export function AdminDataBackup({
   const [importSeasonKey, setImportSeasonKey] = useState(activeSeasonKey);
   const [importText, setImportText] = useState('');
   const [skipDuplicates, setSkipDuplicates] = useState(true);
+  const [replaceSeasonData, setReplaceSeasonData] = useState(false);
+  const [confirmReplaceOpen, setConfirmReplaceOpen] = useState(false);
   const [previewResult, setPreviewResult] = useState<{
     seasonKey: string;
     totalRows: number;
     validCount: number;
     duplicateCount: number;
     invalidCount: number;
+    existingCount?: number;
+    replaceSeasonData?: boolean;
     previewRows: Array<{
       index: number;
       title: string;
@@ -126,7 +130,12 @@ export function AdminDataBackup({
       }
       setParsedImportItems(arr);
       setPreviewing(true);
-      const res = await previewImportDatabaseApi(token, importSeasonKey, arr);
+      const res = await previewImportDatabaseApi(
+        token,
+        importSeasonKey,
+        arr,
+        replaceSeasonData
+      );
       setPreviewResult(res);
     } catch (err) {
       onToast('error', (err as Error).message || 'صيغة JSON غير صالحة.');
@@ -143,15 +152,24 @@ export function AdminDataBackup({
         token,
         importSeasonKey,
         parsedImportItems,
-        skipDuplicates
+        skipDuplicates,
+        replaceSeasonData
       );
-      onToast(
-        'success',
-        `تم استيراد ${res.importedCount} عمل بنجاح (تخطي ${res.skippedCount} عنصر).`
-      );
+      if (replaceSeasonData) {
+        onToast(
+          'success',
+          `تم استبدال بيانات الموسم بنجاح: تم حذف ${res.deletedCount ?? 0} عمل سابق واستيراد ${res.importedCount} عمل جديد.`
+        );
+      } else {
+        onToast(
+          'success',
+          `تم استيراد ${res.importedCount} عمل بنجاح (تخطي ${res.skippedCount} عنصر).`
+        );
+      }
       setImportText('');
       setPreviewResult(null);
       setParsedImportItems([]);
+      setConfirmReplaceOpen(false);
       await loadStats();
       onDataRestored();
     } catch (err) {
@@ -341,17 +359,88 @@ export function AdminDataBackup({
           className="w-full rounded-lg border border-[#101318]/15 bg-[#F6F7F9] dark:border-white/15 dark:bg-[#101318] p-3 font-mono text-xs text-[#101318] dark:text-[#F5F5F5]"
         />
 
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <label className="inline-flex items-center gap-2 text-xs font-semibold text-[#101318] dark:text-[#F5F5F5]">
-            <input
-              type="checkbox"
-              checked={skipDuplicates}
-              onChange={(e) => setSkipDuplicates(e.target.checked)}
-              className="accent-[#E60066]"
-            />
-            تخطي السجلات المكررة تلقائيًا عند الاستيراد
-          </label>
+        {/* Import Mode: Merge vs Replace */}
+        <div className="space-y-2 rounded-xl border border-[#101318]/10 bg-[#F6F7F9] dark:border-white/10 dark:bg-[#101318]/50 p-3.5">
+          <div className="text-xs font-bold text-[#101318] dark:text-[#F5F5F5]">
+            طريقة التعامل مع بيانات الموسم المستهدف ({seasons.find((s) => s.key === importSeasonKey)?.labelAr || importSeasonKey}):
+          </div>
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+            <label
+              className={`flex items-start gap-2.5 rounded-lg border p-3 cursor-pointer transition-all ${
+                !replaceSeasonData
+                  ? 'border-emerald-500/60 bg-emerald-500/10 text-[#101318] dark:text-[#F5F5F5] ring-1 ring-emerald-500/30'
+                  : 'border-[#101318]/10 bg-white dark:border-white/10 dark:bg-[#181B22] opacity-75 hover:opacity-100'
+              }`}
+            >
+              <input
+                type="radio"
+                name="importMode"
+                checked={!replaceSeasonData}
+                onChange={() => {
+                  setReplaceSeasonData(false);
+                  setPreviewResult(null);
+                }}
+                className="mt-0.5 accent-emerald-600"
+              />
+              <div className="text-xs">
+                <span className="font-bold block text-emerald-800 dark:text-emerald-300">
+                  دمج وإضافة مع البيانات الحالية
+                </span>
+                <span className="text-[11px] text-[#4B5563] dark:text-[#BEBBB5] block mt-0.5 leading-relaxed">
+                  الاحتفاظ بالأعمال السابقة في الموسم وإضافة أو تحديث الأعمال المستوردة فقط.
+                </span>
+              </div>
+            </label>
 
+            <label
+              className={`flex items-start gap-2.5 rounded-lg border p-3 cursor-pointer transition-all ${
+                replaceSeasonData
+                  ? 'border-rose-500/70 bg-rose-500/10 text-[#101318] dark:text-[#F5F5F5] ring-1 ring-rose-500/40'
+                  : 'border-[#101318]/10 bg-white dark:border-white/10 dark:bg-[#181B22] opacity-75 hover:opacity-100'
+              }`}
+            >
+              <input
+                type="radio"
+                name="importMode"
+                checked={replaceSeasonData}
+                onChange={() => {
+                  setReplaceSeasonData(true);
+                  setPreviewResult(null);
+                }}
+                className="mt-0.5 accent-rose-600"
+              />
+              <div className="text-xs">
+                <span className="font-bold text-rose-600 dark:text-rose-400 block">
+                  استبدال بيانات الموسم بالكامل
+                </span>
+                <span className="text-[11px] text-[#4B5563] dark:text-[#BEBBB5] block mt-0.5 leading-relaxed">
+                  حذف كافة أعمال وتعديلات هذا الموسم نهائيًا وتعيين القائمة المستوردة كبيانات جديدة وحيدة.
+                </span>
+              </div>
+            </label>
+          </div>
+
+          {!replaceSeasonData ? (
+            <label className="inline-flex items-center gap-2 text-xs font-semibold text-[#101318] dark:text-[#F5F5F5] pt-1">
+              <input
+                type="checkbox"
+                checked={skipDuplicates}
+                onChange={(e) => setSkipDuplicates(e.target.checked)}
+                className="accent-[#E60066]"
+              />
+              تخطي السجلات المكررة تلقائيًا عند الاستيراد (عدم الكتابة فوق الموجود)
+            </label>
+          ) : (
+            <div className="flex items-center gap-2 rounded-lg bg-rose-500/15 border border-rose-500/30 px-3 py-2 text-xs text-rose-700 dark:text-rose-300 font-medium">
+              <AlertTriangle className="h-4 w-4 shrink-0 text-rose-600 dark:text-rose-400" />
+              <span>
+                تنبيه: سيتم مسح بيانات الموسم الحالية المخزنة محليًا وسحابيًا وتعيين الأنميات المستوردة كبديل كامل لها.
+              </span>
+            </div>
+          )}
+        </div>
+
+        <div className="flex flex-wrap items-center justify-end gap-3">
           {canEdit && (
             <button
               type="button"
@@ -366,28 +455,56 @@ export function AdminDataBackup({
 
         {previewResult && (
           <div className="space-y-3 rounded-xl border border-[#101318]/12 bg-[#F6F7F9] dark:border-white/10 dark:bg-[#101318] p-4">
+            {previewResult.replaceSeasonData && (
+              <div className="flex items-center gap-2.5 rounded-lg border border-rose-500/30 bg-rose-500/15 p-3 text-xs text-rose-800 dark:text-rose-200">
+                <AlertTriangle className="h-4 w-4 shrink-0 text-rose-600 dark:text-rose-400" />
+                <span>
+                  <strong>وضع استبدال الموسم مفعل:</strong> سيتم مسح بيانات الموسم الحالية ({previewResult.existingCount ?? 0} عمل) واستبدالها بالكامل بـ {previewResult.validCount} عمل جديد صالح.
+                </span>
+              </div>
+            )}
+
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div className="flex flex-wrap gap-3 text-xs font-semibold">
                 <span className="text-emerald-600 dark:text-emerald-400">
-                  جديد وصالح: {previewResult.validCount}
+                  {previewResult.replaceSeasonData ? 'صالحة للاستبدال' : 'جديد وصالح'}: {previewResult.validCount}
                 </span>
                 <span className="text-amber-600 dark:text-amber-400">
-                  مكرر: {previewResult.duplicateCount}
+                  {previewResult.replaceSeasonData ? 'مكرر بالملف' : 'مكرر'}: {previewResult.duplicateCount}
                 </span>
                 <span className="text-rose-600 dark:text-rose-400">
                   غير صالح: {previewResult.invalidCount}
                 </span>
+                {previewResult.existingCount !== undefined && (
+                  <span className="text-[#4B5563] dark:text-[#BEBBB5]">
+                    الموجود حاليًا بالموسم: {previewResult.existingCount}
+                  </span>
+                )}
               </div>
 
               {previewResult.validCount > 0 || (!skipDuplicates && previewResult.duplicateCount > 0) ? (
                 <button
                   type="button"
                   disabled={applyingImport}
-                  onClick={handleApplyImport}
-                  className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-600 px-4 py-1.5 text-xs font-bold text-white hover:bg-emerald-700 disabled:opacity-60"
+                  onClick={() => {
+                    if (replaceSeasonData) {
+                      setConfirmReplaceOpen(true);
+                    } else {
+                      handleApplyImport();
+                    }
+                  }}
+                  className={`inline-flex items-center gap-1.5 rounded-lg px-4 py-1.5 text-xs font-bold text-white disabled:opacity-60 ${
+                    replaceSeasonData
+                      ? 'bg-rose-600 hover:bg-rose-700'
+                      : 'bg-emerald-600 hover:bg-emerald-700'
+                  }`}
                 >
                   <CheckCircle2 className="h-3.5 w-3.5" />
-                  {applyingImport ? 'جارٍ الحفظ...' : 'اعتماد وحفظ الاستيراد في القاعدة'}
+                  {applyingImport
+                    ? 'جارٍ الحفظ...'
+                    : replaceSeasonData
+                      ? 'استبدال بيانات الموسم بالكامل الآن'
+                      : 'اعتماد وحفظ الاستيراد في القاعدة'}
                 </button>
               ) : null}
             </div>
@@ -407,7 +524,7 @@ export function AdminDataBackup({
                           : 'bg-rose-500/15 text-rose-700 dark:text-rose-300'
                     }`}
                   >
-                    {row.status === 'new' ? 'جديد' : row.status === 'duplicate' ? 'مكرر' : 'خطأ'}
+                    {row.status === 'new' ? 'صالح' : row.status === 'duplicate' ? 'مكرر' : 'خطأ'}
                     {row.reason ? ` - ${row.reason}` : ''}
                   </span>
                 </div>
@@ -493,6 +610,65 @@ export function AdminDataBackup({
                 className="rounded-lg bg-rose-600 px-4 py-2 text-xs font-bold text-white hover:bg-rose-700 disabled:opacity-60"
               >
                 {restoring ? 'جارٍ الاستعادة...' : 'تأكيد الاستعادة'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Confirm Replace Season Data Dialog */}
+      {confirmReplaceOpen && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          onClick={() => setConfirmReplaceOpen(false)}
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4 backdrop-blur-sm"
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="w-full max-w-md rounded-2xl border border-rose-500/40 bg-white dark:bg-[#181B22] p-6 space-y-4"
+          >
+            <div className="flex items-center gap-3">
+              <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-rose-500/15 text-rose-600">
+                <AlertTriangle className="h-5 w-5" />
+              </div>
+              <div>
+                <h3 className="font-display text-base font-bold text-[#101318] dark:text-[#F5F5F5]">
+                  تأكيد استبدال بيانات الموسم بالكامل
+                </h3>
+                <p className="text-xs text-rose-600 dark:text-rose-400 font-semibold">
+                  موسم: {seasons.find((s) => s.key === importSeasonKey)?.labelAr || importSeasonKey}
+                </p>
+              </div>
+            </div>
+
+            <p className="text-xs text-[#4B5563] dark:text-[#BEBBB5] leading-relaxed">
+              تحذير حاسم: هذا الإجراء سيقوم بحذف كافة أعمال الأنمي والتعديلات السابقة المخزنة لموسم{' '}
+              <strong className="text-rose-600 dark:text-rose-400">
+                {seasons.find((s) => s.key === importSeasonKey)?.labelAr || importSeasonKey}
+              </strong>{' '}
+              نهائيًا من القاعدة، واستبدالها بعدد{' '}
+              <strong className="text-[#101318] dark:text-[#F5F5F5]">
+                {previewResult?.validCount ?? parsedImportItems.length}
+              </strong>{' '}
+              عمل جديد من ملف الاستيراد.
+            </p>
+
+            <div className="flex justify-end gap-2 pt-2">
+              <button
+                type="button"
+                onClick={() => setConfirmReplaceOpen(false)}
+                className="rounded-lg border border-[#101318]/15 px-4 py-2 text-xs font-semibold text-[#4B5563] dark:border-white/15 dark:text-[#BEBBB5]"
+              >
+                إلغاء التراجع
+              </button>
+              <button
+                type="button"
+                onClick={handleApplyImport}
+                disabled={applyingImport}
+                className="rounded-lg bg-rose-600 px-4 py-2 text-xs font-bold text-white hover:bg-rose-700 disabled:opacity-60"
+              >
+                {applyingImport ? 'جارٍ الاستبدال والتنفيذ...' : 'نعم، استبدل بيانات الموسم بالكامل'}
               </button>
             </div>
           </div>

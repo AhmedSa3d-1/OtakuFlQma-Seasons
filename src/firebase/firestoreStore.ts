@@ -805,6 +805,37 @@ export async function bulkUpdateAnimeInFirestore(
   }
 }
 
+export async function clearFirestoreSeasonAnimeRecords(seasonKey: string): Promise<number> {
+  const normalizedKey = normalizeSeasonKeyStrict(seasonKey);
+  const path = `seasons_meta/${normalizedKey}/anime`;
+  try {
+    const snap = await getDocs(collection(db, 'seasons_meta', normalizedKey, 'anime'));
+    if (snap.empty) return 0;
+    const batch = writeBatch(db);
+    let count = 0;
+    snap.forEach((docSnap) => {
+      batch.update(docSnap.ref, {
+        isDeleted: true,
+        hidden: true,
+        reviewStatus: 'archived',
+        updatedAt: serverTimestamp(),
+      });
+      count++;
+    });
+    await batch.commit();
+    await logActivityToFirestore({
+      actionType: 'anime_clear',
+      entityType: 'anime',
+      entityId: normalizedKey,
+      summary: `تصفير واستبدال أنميات موسم ${normalizedKey} (${count} عمل)`,
+    });
+    return count;
+  } catch (err) {
+    handleFirestoreError(err, OperationType.WRITE, path);
+    return 0;
+  }
+}
+
 export async function saveSeasonMetaToFirestore(
   meta: Partial<SeasonMetaRecord> & { seasonKey: string },
   setAsActive = false

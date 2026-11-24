@@ -11,6 +11,7 @@ import {
 import { applyOverrides } from './anilist';
 import { isValidHttpLink, sanitizeHttpUrl, sanitizeLinkUrl } from './cmsAnalytics';
 import {
+  clearSeasonAnimeData,
   createAdminUser,
   db,
   deleteAdminUserById,
@@ -310,5 +311,54 @@ test('restoreDatabaseSnapshot strips unsafe URL schemes and SVG data URIs', () =
     });
   }
 });
+
+test('clearSeasonAnimeData completely removes records, overrides, and resets cache for the specified season', () => {
+  const testSeason = 'SUMMER_2099';
+  const testAnimeId1 = 999901;
+  const testAnimeId2 = 999902;
+
+  try {
+    upsertAnimeRecord({
+      seasonKey: testSeason,
+      animeId: testAnimeId1,
+      titleRomaji: 'Summer Anime 1',
+      titleEnglish: 'Summer Anime 1',
+      category: 'new',
+      isCustom: true,
+    });
+    upsertAnimeRecord({
+      seasonKey: testSeason,
+      animeId: testAnimeId2,
+      titleRomaji: 'Summer Anime 2',
+      titleEnglish: 'Summer Anime 2',
+      category: 'sequel',
+      isCustom: true,
+    });
+    upsertAnimeOverride({
+      seasonKey: testSeason,
+      animeId: testAnimeId1,
+      arabicTitle: 'أنمي الصيف 1',
+      hidden: true,
+    });
+
+    const beforeRecords = getAnimeRecordsForSeason(testSeason);
+    assert.equal(beforeRecords.size, 2);
+
+    const cleared = clearSeasonAnimeData(testSeason);
+    assert.ok(cleared.deletedRecords >= 2);
+    assert.ok(cleared.deletedOverrides >= 1);
+
+    const afterRecords = getAnimeRecordsForSeason(testSeason);
+    assert.equal(afterRecords.size, 0);
+
+    const cacheRow = db
+      .prepare('SELECT data_json FROM seasons_cache WHERE season_key = ?')
+      .get(testSeason) as { data_json: string } | undefined;
+    assert.equal(cacheRow?.data_json, '[]');
+  } finally {
+    clearSeasonAnimeData(testSeason);
+  }
+});
+
 
 

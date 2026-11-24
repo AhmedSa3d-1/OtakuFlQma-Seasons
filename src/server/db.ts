@@ -876,6 +876,21 @@ export function markAnimeDeleted(seasonKey: string, animeId: number): void {
   });
 }
 
+export function clearSeasonAnimeData(seasonKey: string): {
+  deletedRecords: number;
+  deletedOverrides: number;
+} {
+  const { season, year } = parseSeasonKey(seasonKey);
+  const normalizedKey = `${season}_${year}`;
+  const delRecords = db.prepare('DELETE FROM anime_records WHERE season_key = ?').run(normalizedKey);
+  const delOverrides = db.prepare('DELETE FROM anime_overrides WHERE season_key = ?').run(normalizedKey);
+  saveSeasonCache(normalizedKey, '[]', new Date().toISOString());
+  return {
+    deletedRecords: Number(delRecords.changes || 0),
+    deletedOverrides: Number(delOverrides.changes || 0),
+  };
+}
+
 // =========================================================================
 // Seasons Meta Management
 // =========================================================================
