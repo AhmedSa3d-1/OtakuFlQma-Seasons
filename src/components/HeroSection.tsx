@@ -1,8 +1,10 @@
 import { ArrowLeft, Check, Plus } from 'lucide-react';
 import type { AnimeItem, CommunityStats, SiteContentData } from '../types/anime';
 import { getDisplayTitle } from '../utils/animeFilter';
+import { CountdownTimer } from './CountdownTimer';
 
 interface HeroSectionProps {
+  seasonKey: string;
   seasonFullLabel: string;
   seasonLabelAr: string;
   totalSeasonAnime: number;
@@ -17,6 +19,7 @@ interface HeroSectionProps {
 }
 
 export function HeroSection({
+  seasonKey,
   seasonFullLabel,
   seasonLabelAr,
   totalSeasonAnime,
@@ -59,6 +62,8 @@ export function HeroSection({
             <p className="max-w-xl text-base leading-relaxed text-[#4B5563] dark:text-[#BEBBB5] sm:text-lg">
               {heroSubtitle}
             </p>
+
+            <CountdownTimer seasonKey={seasonKey} seasonLabelAr={seasonLabelAr} />
 
             <div className="flex flex-wrap items-center gap-4 pt-2">
               <button

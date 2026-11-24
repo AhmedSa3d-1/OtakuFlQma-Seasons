@@ -1,3 +1,24 @@
+import {
+  allocateCloudAnimeId,
+  buildFirestoreOverviewAnalytics,
+  bulkUpdateAnimeInFirestore,
+  exportFirestoreSnapshot,
+  fetchFirestoreActivityLogs,
+  fetchFirestoreBootstrapOverlay,
+  fetchFirestoreCommunityStats,
+  fetchFirestoreSeasonRecords,
+  isFirebaseAdminSignedIn,
+  listAllFirestoreSeasons,
+  mergeSeasonResponseWithFirestore,
+  restoreFirestoreSnapshot,
+  saveAnimeRecordToFirestore,
+  saveCommunityStatsToFirestore,
+  saveSeasonMetaToFirestore,
+  saveSiteConfigToFirestore,
+  saveSiteContentToFirestore,
+  saveSiteSettingsToFirestore,
+  type FirestoreAnimeDoc,
+} from '../firebase/firestoreStore';
 import type {
   ActivityLogEntry,
   AdminNotificationItem,
@@ -22,7 +43,14 @@ import type {
   SiteContentData,
   WeekdayKey,
 } from '../types/anime';
-import { parseSeasonKey } from './season';
+import { getDisplayTitle } from './animeFilter';
+import { deriveWeekday, parseSeasonKey } from './season';
+
+export const FIREBASE_CLOUD_TOKEN = 'firebase-cloud-session';
+
+export function isCloudOnlyToken(token: string | null | undefined): boolean {
+  return !token || token === FIREBASE_CLOUD_TOKEN;
+}
 
 async function requestJson<T>(url: string, init?: RequestInit): Promise<T> {
   const res = await fetch(url, { cache: 'no-store', ...init });
@@ -47,61 +75,214 @@ function authHeaders(token: string, json = false): Record<string, string> {
   return headers;
 }
 
-// =========================================================================
-// Public Endpoints
-// =========================================================================
-
-export function fetchBootstrap(): Promise<BootstrapResponse> {
-  return requestJson<BootstrapResponse>('/api/bootstrap');
+function payloadToFirestorePatch(
+  payload: AnimeUpsertPayload,
+  seasonYear: number
+): Partial<FirestoreAnimeDoc> {
+  const patch: Partial<FirestoreAnimeDoc> = {};
+  if (payload.titleRomaji !== undefined) patch.titleRomaji = payload.titleRomaji ?? null;
+  if (payload.titleEnglish !== undefined) patch.titleEnglish = payload.titleEnglish ?? null;
+  if (payload.titleNative !== undefined) patch.titleNative = payload.titleNative ?? null;
+  if (payload.arabicTitle !== undefined) patch.arabicTitle = payload.arabicTitle ?? null;
+  if (payload.arabicSynopsis !== undefined) patch.arabicSynopsis = payload.arabicSynopsis ?? null;
+  if (payload.description !== undefined) patch.description = payload.description ?? null;
+  if (payload.coverImage !== undefined) patch.coverImage = payload.coverImage ?? null;
+  if (payload.bannerImage !== undefined) patch.bannerImage = payload.bannerImage ?? null;
+  if (payload.format !== undefined) patch.format = payload.format ?? 'TV';
+  if (payload.category !== undefined) patch.category = payload.category;
+  if (payload.genres !== undefined) patch.genres = payload.genres;
+  if (payload.studios !== undefined) patch.studios = payload.studios;
+  if (payload.startYear !== undefined) patch.startYear = payload.startYear ?? seasonYear;
+  if (payload.startMonth !== undefined) patch.startMonth = payload.startMonth ?? null;
+  if (payload.startDay !== undefined) patch.startDay = payload.startDay ?? null;
+  if (payload.startYear !== undefined || payload.startMonth !== undefined || payload.startDay !== undefined) {
+    if (payload.startYear && payload.startMonth && payload.startDay) patch.datePrecision = 'exact';
+    else if (payload.startYear && payload.startMonth) patch.datePrecision = 'month';
+    else if (payload.startYear) patch.datePrecision = 'year';
+    else patch.datePrecision = 'tba';
+  }
+  if (payload.weekday !== undefined) patch.weekday = payload.weekday;
+  if (payload.episodes !== undefined) patch.episodes = payload.episodes ?? null;
+  if (payload.episodesEstimated !== undefined) patch.episodesEstimated = payload.episodesEstimated;
+  if (payload.sourceMaterial !== undefined) patch.sourceMaterial = payload.sourceMaterial ?? null;
+  if (payload.productionStatus !== undefined) patch.productionStatus = payload.productionStatus ?? null;
+  if (payload.score !== undefined) patch.score = payload.score ?? null;
+  if (payload.officialSiteUrl !== undefined) patch.officialSiteUrl = payload.officialSiteUrl ?? null;
+  if (payload.externalLinks !== undefined) patch.externalLinks = payload.externalLinks;
+  if (payload.broadcastOverride !== undefined) patch.broadcastOverride = payload.broadcastOverride ?? null;
+  if (payload.hidden !== undefined) patch.hidden = payload.hidden;
+  if (payload.pinned !== undefined) patch.pinned = payload.pinned;
+  if (payload.reviewStatus !== undefined) patch.reviewStatus = payload.reviewStatus;
+  patch.lastVerifiedAt = new Date().toISOString();
+  return patch;
 }
 
-export function fetchSeasonData(
+// =========================================================================
+// Public Endpoints (Hybrid Express + Cloud Firestore Overlay)
+// =========================================================================
+
+export async function fetchBootstrap(): Promise<BootstrapResponse> {
+  const [serverRes, fsOverlay] = await Promise.all([
+    requestJson<BootstrapResponse>('/api/bootstrap').catch((): BootstrapResponse => ({
+      settings: {
+        activeSeason: 'WINTER_2027',
+        nextSeason: 'SPRING_2027',
+        customLogoUrl: null,
+        updatedAt: new Date().toISOString(),
+      },
+      availableSeasons: [],
+      communitySummary: {
+        seasonKey: 'WINTER_2027',
+        totalParticipants: 0,
+        totalSelections: 0,
+        lastUpdatedAt: null,
+        topPicks: [],
+        allRankings: [],
+      },
+    })),
+    fetchFirestoreBootstrapOverlay(),
+  ]);
+
+  const settings = fsOverlay.settings ?? serverRes.settings;
+  const siteContent = fsOverlay.siteContent ?? serverRes.siteContent;
+  const siteConfig = fsOverlay.siteConfig ?? serverRes.siteConfig;
+
+  let availableSeasons = serverRes.availableSeasons;
+  if (fsOverlay.seasonsMeta.length > 0) {
+    const mergedMap = new Map(serverRes.availableSeasons.map((s) => [s.key, s]));
+    for (const sm of fsOverlay.seasonsMeta) {
+      mergedMap.set(sm.seasonKey, {
+        key: sm.seasonKey,
+        season: sm.seasonName,
+        year: sm.year,
+        labelAr: sm.labelAr,
+        labelEn: sm.labelEn,
+        fullLabel: `${sm.labelEn} – ${sm.labelAr}`,
+        status: sm.status,
+        votingOpen: sm.votingOpen,
+      });
+    }
+    availableSeasons = Array.from(mergedMap.values()).sort(
+      (a, b) => b.year - a.year || a.key.localeCompare(b.key)
+    );
+  }
+
+  let communitySummary = serverRes.communitySummary;
+  if (communitySummary.totalParticipants === 0) {
+    const fsStats = await fetchFirestoreCommunityStats(settings.activeSeason);
+    if (fsStats && fsStats.totalParticipants > 0) {
+      communitySummary = fsStats;
+    }
+  }
+
+  return {
+    settings,
+    availableSeasons,
+    communitySummary,
+    siteContent,
+    siteConfig,
+  };
+}
+
+export async function fetchSeasonData(
   seasonKey: string,
   options?: { includeHidden?: boolean; token?: string | null }
 ): Promise<SeasonDataResponse> {
   const { season, year } = parseSeasonKey(seasonKey);
   const normalizedKey = `${season}_${year}`;
-  const qs = options?.includeHidden ? '?includeHidden=1' : '';
-  const headers: Record<string, string> = {};
-  if (options?.token) headers.Authorization = `Bearer ${options.token}`;
-  return requestJson<SeasonDataResponse>(`/api/season/${encodeURIComponent(normalizedKey)}${qs}`, {
-    headers,
-  });
-}
-
-export function refreshSeasonData(
-  seasonKey: string,
-  options?: { includeHidden?: boolean; token?: string | null }
-): Promise<SeasonDataResponse> {
-  const { season, year } = parseSeasonKey(seasonKey);
-  const normalizedKey = `${season}_${year}`;
-  const qs = options?.includeHidden ? '?includeHidden=1' : '';
-  const headers: Record<string, string> = {};
-  if (options?.token) headers.Authorization = `Bearer ${options.token}`;
-  return requestJson<SeasonDataResponse>(
-    `/api/season/${encodeURIComponent(normalizedKey)}/refresh${qs}`,
-    { method: 'POST', headers }
+  const hasRealServerToken = Boolean(options?.token && !isCloudOnlyToken(options.token));
+  const includeHidden = Boolean(
+    options?.includeHidden && (hasRealServerToken || isFirebaseAdminSignedIn())
   );
+  const qs = hasRealServerToken && includeHidden ? '?includeHidden=1' : '';
+  const headers: Record<string, string> = {};
+  if (hasRealServerToken && options?.token) {
+    headers.Authorization = `Bearer ${options.token}`;
+  }
+
+  const [baseRes, fsRecords] = await Promise.all([
+    requestJson<SeasonDataResponse>(
+      `/api/season/${encodeURIComponent(normalizedKey)}${qs}`,
+      { headers }
+    ).catch(
+      (): SeasonDataResponse => ({
+        seasonKey: normalizedKey,
+        season,
+        year,
+        items: [],
+        fetchedAt: new Date().toISOString(),
+        isLive: false,
+        totalBeforeOverrides: 0,
+      })
+    ),
+    fetchFirestoreSeasonRecords(normalizedKey, includeHidden),
+  ]);
+
+  return mergeSeasonResponseWithFirestore(baseRes, fsRecords, includeHidden);
 }
 
-export function fetchCommunityStats(seasonKey: string): Promise<CommunityStats> {
+export async function refreshSeasonData(
+  seasonKey: string,
+  options?: { includeHidden?: boolean; token?: string | null }
+): Promise<SeasonDataResponse> {
   const { season, year } = parseSeasonKey(seasonKey);
   const normalizedKey = `${season}_${year}`;
-  return requestJson<CommunityStats>(
+  const hasRealServerToken = Boolean(options?.token && !isCloudOnlyToken(options.token));
+  const includeHidden = Boolean(
+    options?.includeHidden && (hasRealServerToken || isFirebaseAdminSignedIn())
+  );
+  const qs = hasRealServerToken && includeHidden ? '?includeHidden=1' : '';
+  const headers: Record<string, string> = {};
+  if (hasRealServerToken && options?.token) {
+    headers.Authorization = `Bearer ${options.token}`;
+  }
+
+  const [baseRes, fsRecords] = await Promise.all([
+    requestJson<SeasonDataResponse>(
+      `/api/season/${encodeURIComponent(normalizedKey)}/refresh${qs}`,
+      { method: 'POST', headers }
+    ),
+    fetchFirestoreSeasonRecords(normalizedKey, includeHidden),
+  ]);
+
+  return mergeSeasonResponseWithFirestore(baseRes, fsRecords, includeHidden);
+}
+
+export async function fetchCommunityStats(seasonKey: string): Promise<CommunityStats> {
+  const { season, year } = parseSeasonKey(seasonKey);
+  const normalizedKey = `${season}_${year}`;
+  const serverStats = await requestJson<CommunityStats>(
     `/api/community/stats/${encodeURIComponent(normalizedKey)}`
-  );
+  ).catch((): CommunityStats => ({
+    seasonKey: normalizedKey,
+    totalParticipants: 0,
+    totalSelections: 0,
+    lastUpdatedAt: null,
+    topPicks: [],
+    allRankings: [],
+  }));
+
+  if (serverStats.totalParticipants === 0) {
+    const fsStats = await fetchFirestoreCommunityStats(normalizedKey);
+    if (fsStats && fsStats.totalParticipants > 0) return fsStats;
+  }
+  return serverStats;
 }
 
-export function syncCommunityPicks(params: {
+export async function syncCommunityPicks(params: {
   participantId: string;
   seasonKey: string;
   animeIds: number[];
 }): Promise<CommunityStats> {
-  return requestJson<CommunityStats>('/api/community/sync', {
+  const stats = await requestJson<CommunityStats>('/api/community/sync', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(params),
   });
+  if (isFirebaseAdminSignedIn()) {
+    void saveCommunityStatsToFirestore(stats);
+  }
+  return stats;
 }
 
 // =========================================================================
@@ -114,7 +295,9 @@ export function fetchAdminAuthStatus(token: string | null): Promise<{
   user?: AdminSessionUser | null;
 }> {
   const headers: Record<string, string> = {};
-  if (token) headers.Authorization = `Bearer ${token}`;
+  if (token && !isCloudOnlyToken(token)) {
+    headers.Authorization = `Bearer ${token}`;
+  }
   return requestJson('/api/admin/auth-status', { headers });
 }
 
@@ -145,10 +328,24 @@ export function loginAdminPasscode(
 // Overview, Global Search, Quality & Notifications
 // =========================================================================
 
-export function fetchAdminOverview(
+export async function fetchAdminOverview(
   token: string,
   timeframe: '7d' | '30d' | '90d' | 'all' = '30d'
 ): Promise<AdminOverviewAnalytics> {
+  if (isCloudOnlyToken(token)) {
+    const bootstrap = await fetchBootstrap();
+    const seasonData = await fetchSeasonData(bootstrap.settings.activeSeason, {
+      includeHidden: true,
+      token,
+    });
+    const seasonsMeta = await listAllFirestoreSeasons();
+    return buildFirestoreOverviewAnalytics(
+      timeframe,
+      bootstrap.settings.activeSeason,
+      seasonData.items,
+      seasonsMeta
+    );
+  }
   return requestJson(`/api/admin/overview?timeframe=${timeframe}`, {
     headers: authHeaders(token),
   });
@@ -169,36 +366,103 @@ export interface GlobalSearchResponse {
   logs: ActivityLogEntry[];
 }
 
-export function fetchGlobalAdminSearch(
+export async function fetchGlobalAdminSearch(
   token: string,
-  query: string
+  queryStr: string
 ): Promise<GlobalSearchResponse> {
-  return requestJson(`/api/admin/search?q=${encodeURIComponent(query)}`, {
+  if (isCloudOnlyToken(token)) {
+    const term = queryStr.trim().toLowerCase();
+    const bootstrap = await fetchBootstrap();
+    const seasonData = await fetchSeasonData(bootstrap.settings.activeSeason, {
+      includeHidden: true,
+      token,
+    });
+    const matchedAnime = seasonData.items
+      .filter(
+        (i) =>
+          getDisplayTitle(i).primary.toLowerCase().includes(term) ||
+          (i.title.english || '').toLowerCase().includes(term) ||
+          i.title.romaji.toLowerCase().includes(term)
+      )
+      .slice(0, 10)
+      .map((i) => ({
+        id: i.id,
+        seasonKey: `${i.season}_${i.seasonYear}`,
+        title: getDisplayTitle(i).primary,
+        subtitle: i.title.english || i.title.romaji,
+        coverImage: i.coverImage,
+        reviewStatus: i.reviewStatus || 'published',
+      }));
+    const seasons = (await listAllFirestoreSeasons()).filter(
+      (s) => s.labelAr.toLowerCase().includes(term) || s.seasonKey.toLowerCase().includes(term)
+    );
+    return { anime: matchedAnime, seasons, pages: [], genres: [], logs: [] };
+  }
+  return requestJson(`/api/admin/search?q=${encodeURIComponent(queryStr)}`, {
     headers: authHeaders(token),
   });
 }
 
-export function fetchQualityIssues(
+export async function fetchQualityIssues(
   token: string
 ): Promise<{ issues: DataQualityIssue[]; total: number }> {
+  if (isCloudOnlyToken(token)) {
+    const bootstrap = await fetchBootstrap();
+    const seasonData = await fetchSeasonData(bootstrap.settings.activeSeason, {
+      includeHidden: true,
+      token,
+    });
+    const issues: DataQualityIssue[] = [];
+    for (const item of seasonData.items) {
+      if (!item.arabicTitle) {
+        issues.push({
+          animeId: item.id,
+          seasonKey: seasonData.seasonKey,
+          title: getDisplayTitle(item).primary,
+          reviewStatus: item.reviewStatus || 'published',
+          issueType: 'missing_arabic_title',
+          severity: 'warning',
+          message: 'الاسم العربي غير مضاف بعد.',
+        });
+      }
+      if (!item.arabicSynopsis) {
+        issues.push({
+          animeId: item.id,
+          seasonKey: seasonData.seasonKey,
+          title: getDisplayTitle(item).primary,
+          reviewStatus: item.reviewStatus || 'published',
+          issueType: 'missing_synopsis',
+          severity: 'info',
+          message: 'النبذة العربية غير مكتملة.',
+        });
+      }
+    }
+    return { issues: issues.slice(0, 100), total: issues.length };
+  }
   return requestJson('/api/admin/quality-issues', {
     headers: authHeaders(token),
   });
 }
 
-export function fetchAdminNotifications(
+export async function fetchAdminNotifications(
   token: string
 ): Promise<{ items: AdminNotificationItem[]; unreadCount: number }> {
+  if (isCloudOnlyToken(token)) {
+    return { items: [], unreadCount: 0 };
+  }
   return requestJson('/api/admin/notifications', {
     headers: authHeaders(token),
   });
 }
 
-export function updateNotificationsState(
+export async function updateNotificationsState(
   token: string,
   keys: string[],
   state: 'read' | 'archived'
 ): Promise<{ items: AdminNotificationItem[]; unreadCount: number }> {
+  if (isCloudOnlyToken(token)) {
+    return { items: [], unreadCount: 0 };
+  }
   return requestJson('/api/admin/notifications/state', {
     method: 'POST',
     headers: authHeaders(token, true),
@@ -207,7 +471,7 @@ export function updateNotificationsState(
 }
 
 // =========================================================================
-// Full Anime CRUD & Bulk
+// Full Anime CRUD & Bulk (Express + Cloud Firestore Persistence)
 // =========================================================================
 
 export interface AnimeUpsertPayload {
@@ -242,43 +506,218 @@ export interface AnimeUpsertPayload {
   clonedFromId?: number;
 }
 
-export function createAdminAnime(
+export async function createAdminAnime(
   token: string,
   seasonKey: string,
   payload: AnimeUpsertPayload
 ): Promise<{ anime: AnimeItem }> {
-  return requestJson(`/api/admin/anime/${encodeURIComponent(seasonKey)}`, {
-    method: 'POST',
-    headers: authHeaders(token, true),
-    body: JSON.stringify(payload),
-  });
+  const { season, year } = parseSeasonKey(seasonKey);
+  const normalizedKey = `${season}_${year}`;
+
+  let createdAnime: AnimeItem | null = null;
+  if (!isCloudOnlyToken(token)) {
+    const res = await requestJson<{ anime: AnimeItem }>(
+      `/api/admin/anime/${encodeURIComponent(normalizedKey)}`,
+      {
+        method: 'POST',
+        headers: authHeaders(token, true),
+        body: JSON.stringify(payload),
+      }
+    );
+    createdAnime = res.anime;
+  }
+
+  if (isFirebaseAdminSignedIn()) {
+    const animeId = createdAnime?.id ?? allocateCloudAnimeId();
+    const startDate = {
+      year: payload.startYear ?? year,
+      month: payload.startMonth ?? null,
+      day: payload.startDay ?? null,
+    };
+    const fsPatch: Partial<FirestoreAnimeDoc> = {
+      ...payloadToFirestorePatch(payload, year),
+      titleRomaji:
+        payload.titleRomaji ||
+        payload.titleEnglish ||
+        payload.arabicTitle ||
+        createdAnime?.title.romaji ||
+        `Anime #${animeId}`,
+      titleEnglish: payload.titleEnglish ?? payload.titleRomaji ?? null,
+      isCustom: true,
+      isDeleted: false,
+      dataSource: 'manual',
+      hidden: Boolean(payload.hidden),
+      pinned: Boolean(payload.pinned),
+      reviewStatus: payload.reviewStatus ?? 'published',
+      weekday: payload.weekday ?? deriveWeekday(startDate, null),
+    };
+
+    await saveAnimeRecordToFirestore(
+      normalizedKey,
+      animeId,
+      fsPatch,
+      `إضافة أنمي "${payload.arabicTitle || payload.titleEnglish || payload.titleRomaji}" إلى ${normalizedKey}`
+    );
+
+    if (!createdAnime) {
+      createdAnime = {
+        id: animeId,
+        title: {
+          romaji: fsPatch.titleRomaji || '',
+          english: fsPatch.titleEnglish ?? null,
+          native: payload.titleNative ?? null,
+        },
+        arabicTitle: payload.arabicTitle ?? null,
+        arabicSynopsis: payload.arabicSynopsis ?? null,
+        description: payload.description ?? null,
+        format: payload.format ?? 'TV',
+        category: payload.category ?? 'new',
+        genres: payload.genres ?? [],
+        studios: payload.studios ?? [],
+        startDate,
+        datePrecision: fsPatch.datePrecision ?? 'tba',
+        weekday: fsPatch.weekday ?? 'tba',
+        episodes: payload.episodes ?? null,
+        episodesEstimated: Boolean(payload.episodesEstimated ?? payload.episodes == null),
+        season,
+        seasonYear: year,
+        status: payload.productionStatus ?? 'NOT_YET_RELEASED',
+        coverImage: payload.coverImage ?? null,
+        bannerImage: payload.bannerImage ?? null,
+        popularity: 5000,
+        nextAiringAt: null,
+        hidden: Boolean(payload.hidden),
+        pinned: Boolean(payload.pinned),
+        broadcastOverride: payload.broadcastOverride ?? null,
+        sourceMaterial: payload.sourceMaterial ?? 'MANGA',
+        productionStatus: payload.productionStatus ?? 'NOT_YET_RELEASED',
+        officialSiteUrl: payload.officialSiteUrl ?? null,
+        externalLinks: payload.externalLinks ?? [],
+        score: payload.score ?? null,
+        reviewStatus: payload.reviewStatus ?? 'published',
+        dataSource: 'manual',
+        lastVerifiedAt: new Date().toISOString(),
+        isCustom: true,
+        updatedAt: new Date().toISOString(),
+      };
+    }
+  }
+
+  if (!createdAnime) {
+    throw new Error('يرجى تسجيل الدخول بحساب الإدارة لحفظ البيانات.');
+  }
+  return { anime: createdAnime };
 }
 
-export function updateAdminAnime(
+export async function updateAdminAnime(
   token: string,
   seasonKey: string,
   animeId: number,
   payload: AnimeUpsertPayload
 ): Promise<{ anime: AnimeItem; seasonKey: string }> {
-  return requestJson(`/api/admin/anime/${encodeURIComponent(seasonKey)}/${animeId}`, {
-    method: 'PUT',
-    headers: authHeaders(token, true),
-    body: JSON.stringify(payload),
-  });
+  const { season, year } = parseSeasonKey(seasonKey);
+  const normalizedKey = `${season}_${year}`;
+  const targetParsed = payload.targetSeasonKey
+    ? parseSeasonKey(payload.targetSeasonKey)
+    : { season, year };
+  const targetKey = `${targetParsed.season}_${targetParsed.year}`;
+
+  let serverAnime: AnimeItem | null = null;
+  if (!isCloudOnlyToken(token)) {
+    const res = await requestJson<{ anime: AnimeItem; seasonKey: string }>(
+      `/api/admin/anime/${encodeURIComponent(normalizedKey)}/${animeId}`,
+      {
+        method: 'PUT',
+        headers: authHeaders(token, true),
+        body: JSON.stringify(payload),
+      }
+    );
+    serverAnime = res.anime;
+  }
+
+  if (isFirebaseAdminSignedIn()) {
+    const clearedFields: string[] = [];
+    const nullableKeys = [
+      'titleEnglish',
+      'titleNative',
+      'arabicTitle',
+      'arabicSynopsis',
+      'description',
+      'coverImage',
+      'bannerImage',
+      'episodes',
+      'score',
+      'officialSiteUrl',
+      'broadcastOverride',
+    ] as const;
+    for (const k of nullableKeys) {
+      if (payload[k] === null || payload[k] === '') {
+        clearedFields.push(k);
+      }
+    }
+
+    const fsPatch: Partial<FirestoreAnimeDoc> = {
+      ...payloadToFirestorePatch(payload, targetParsed.year),
+      isDeleted: false,
+      clearedFields,
+    };
+
+    await saveAnimeRecordToFirestore(
+      targetKey,
+      animeId,
+      fsPatch,
+      `تحديث بيانات الأنمي #${animeId} (${payload.arabicTitle || payload.titleEnglish || payload.titleRomaji || targetKey})`
+    );
+
+    if (targetKey !== normalizedKey) {
+      await saveAnimeRecordToFirestore(
+        normalizedKey,
+        animeId,
+        { isDeleted: true, hidden: true },
+        `نقل الأنمي #${animeId} من ${normalizedKey} إلى ${targetKey}`
+      );
+    }
+
+    if (!serverAnime) {
+      const snap = await fetchSeasonData(targetKey, { includeHidden: true, token });
+      serverAnime = snap.items.find((i) => i.id === animeId) ?? null;
+    }
+  }
+
+  if (!serverAnime) {
+    throw new Error('تعذر تحديث بيانات الأنمي.');
+  }
+  return { anime: serverAnime, seasonKey: targetKey };
 }
 
-export function deleteAdminAnime(
+export async function deleteAdminAnime(
   token: string,
   seasonKey: string,
   animeId: number
 ): Promise<{ ok: boolean }> {
-  return requestJson(`/api/admin/anime/${encodeURIComponent(seasonKey)}/${animeId}`, {
-    method: 'DELETE',
-    headers: authHeaders(token),
-  });
+  const { season, year } = parseSeasonKey(seasonKey);
+  const normalizedKey = `${season}_${year}`;
+
+  if (!isCloudOnlyToken(token)) {
+    await requestJson(`/api/admin/anime/${encodeURIComponent(normalizedKey)}/${animeId}`, {
+      method: 'DELETE',
+      headers: authHeaders(token),
+    });
+  }
+
+  if (isFirebaseAdminSignedIn()) {
+    await saveAnimeRecordToFirestore(
+      normalizedKey,
+      animeId,
+      { isDeleted: true, hidden: true },
+      `حذف أنمي #${animeId} من موسم ${normalizedKey}`
+    );
+  }
+
+  return { ok: true };
 }
 
-export function bulkAnimeAction(
+export async function bulkAnimeAction(
   token: string,
   seasonKey: string,
   animeIds: number[],
@@ -295,14 +734,118 @@ export function bulkAnimeAction(
     | 'delete',
   targetSeasonKey?: string
 ): Promise<{ ok: boolean; count: number }> {
-  return requestJson(`/api/admin/anime/${encodeURIComponent(seasonKey)}/bulk`, {
-    method: 'POST',
-    headers: authHeaders(token, true),
-    body: JSON.stringify({ animeIds, action, targetSeasonKey }),
-  });
+  const { season, year } = parseSeasonKey(seasonKey);
+  const normalizedKey = `${season}_${year}`;
+
+  if (!isCloudOnlyToken(token)) {
+    await requestJson(`/api/admin/anime/${encodeURIComponent(normalizedKey)}/bulk`, {
+      method: 'POST',
+      headers: authHeaders(token, true),
+      body: JSON.stringify({ animeIds, action, targetSeasonKey }),
+    });
+  }
+
+  if (isFirebaseAdminSignedIn()) {
+    const patches: Array<{ animeId: number; patch: Partial<FirestoreAnimeDoc> }> = [];
+    for (const id of animeIds) {
+      switch (action) {
+        case 'publish':
+          patches.push({ animeId: id, patch: { reviewStatus: 'published', hidden: false } });
+          break;
+        case 'in_review':
+          patches.push({ animeId: id, patch: { reviewStatus: 'in_review' } });
+          break;
+        case 'needs_update':
+          patches.push({ animeId: id, patch: { reviewStatus: 'needs_update' } });
+          break;
+        case 'archive':
+          patches.push({ animeId: id, patch: { reviewStatus: 'archived', hidden: true } });
+          break;
+        case 'pin':
+          patches.push({ animeId: id, patch: { pinned: true } });
+          break;
+        case 'unpin':
+          patches.push({ animeId: id, patch: { pinned: false } });
+          break;
+        case 'hide':
+          patches.push({ animeId: id, patch: { hidden: true } });
+          break;
+        case 'show':
+          patches.push({ animeId: id, patch: { hidden: false } });
+          break;
+        case 'delete':
+          patches.push({ animeId: id, patch: { isDeleted: true, hidden: true } });
+          break;
+        case 'move':
+          patches.push({ animeId: id, patch: { isDeleted: true, hidden: true } });
+          break;
+      }
+    }
+    if (action === 'move' && targetSeasonKey) {
+      const sourceSnap = await fetchSeasonData(normalizedKey, { includeHidden: true, token });
+      const lookup = new Map(sourceSnap.items.map((i) => [i.id, i]));
+      const movePatches: Array<{ animeId: number; patch: Partial<FirestoreAnimeDoc> }> = [];
+      for (const id of animeIds) {
+        const existing = lookup.get(id);
+        if (!existing) continue;
+        movePatches.push({
+          animeId: id,
+          patch: {
+            titleRomaji: existing.title.romaji,
+            titleEnglish: existing.title.english,
+            titleNative: existing.title.native,
+            arabicTitle: existing.arabicTitle,
+            arabicSynopsis: existing.arabicSynopsis,
+            description: existing.description,
+            coverImage: existing.coverImage,
+            bannerImage: existing.bannerImage,
+            format: existing.format,
+            category: existing.category,
+            genres: existing.genres,
+            studios: existing.studios,
+            startYear: existing.startDate.year,
+            startMonth: existing.startDate.month,
+            startDay: existing.startDate.day,
+            datePrecision: existing.datePrecision,
+            weekday: existing.weekday,
+            episodes: existing.episodes,
+            episodesEstimated: existing.episodesEstimated,
+            sourceMaterial: existing.sourceMaterial ?? null,
+            productionStatus: existing.productionStatus ?? existing.status ?? null,
+            popularity: existing.popularity,
+            score: existing.score ?? null,
+            officialSiteUrl: existing.officialSiteUrl ?? null,
+            externalLinks: existing.externalLinks ?? [],
+            broadcastOverride: existing.broadcastOverride,
+            hidden: existing.hidden,
+            pinned: existing.pinned,
+            reviewStatus: existing.reviewStatus ?? 'published',
+            isCustom: true,
+            isDeleted: false,
+          },
+        });
+      }
+      if (movePatches.length > 0) {
+        await bulkUpdateAnimeInFirestore(
+          targetSeasonKey,
+          movePatches,
+          `نقل ${movePatches.length} أنمي إلى ${targetSeasonKey}`
+        );
+      }
+    }
+    if (patches.length > 0) {
+      await bulkUpdateAnimeInFirestore(
+        normalizedKey,
+        patches,
+        `عملية جماعية (${action}) على ${animeIds.length} أنمي في ${normalizedKey}`
+      );
+    }
+  }
+
+  return { ok: true, count: animeIds.length };
 }
 
-export function saveAnimeOverrideApi(
+export async function saveAnimeOverrideApi(
   token: string,
   seasonKey: string,
   animeId: number,
@@ -314,28 +857,77 @@ export function saveAnimeOverrideApi(
     broadcastOverride?: string | null;
   }
 ): Promise<{ override: AnimeOverride }> {
-  return requestJson(
-    `/api/admin/override/${encodeURIComponent(seasonKey)}/${animeId}`,
-    {
-      method: 'PUT',
-      headers: authHeaders(token, true),
-      body: JSON.stringify(payload),
-    }
-  );
+  let override: AnimeOverride | null = null;
+  if (!isCloudOnlyToken(token)) {
+    const res = await requestJson<{ override: AnimeOverride }>(
+      `/api/admin/override/${encodeURIComponent(seasonKey)}/${animeId}`,
+      {
+        method: 'PUT',
+        headers: authHeaders(token, true),
+        body: JSON.stringify(payload),
+      }
+    );
+    override = res.override;
+  }
+
+  if (isFirebaseAdminSignedIn()) {
+    await saveAnimeRecordToFirestore(
+      seasonKey,
+      animeId,
+      {
+        hidden: payload.hidden,
+        pinned: payload.pinned,
+        arabicTitle: payload.arabicTitle,
+        arabicSynopsis: payload.arabicSynopsis,
+        broadcastOverride: payload.broadcastOverride,
+      },
+      `تعديل سريع لأنمي #${animeId} في ${seasonKey}`
+    );
+  }
+
+  return {
+    override: override ?? {
+      seasonKey,
+      animeId,
+      hidden: Boolean(payload.hidden),
+      pinned: Boolean(payload.pinned),
+      arabicTitle: payload.arabicTitle ?? undefined,
+      arabicSynopsis: payload.arabicSynopsis ?? undefined,
+      broadcastOverride: payload.broadcastOverride ?? undefined,
+      updatedAt: new Date().toISOString(),
+    },
+  };
 }
 
-export function resetAnimeOverrideApi(
+export async function resetAnimeOverrideApi(
   token: string,
   seasonKey: string,
   animeId: number
 ): Promise<{ ok: boolean }> {
-  return requestJson(
-    `/api/admin/override/${encodeURIComponent(seasonKey)}/${animeId}`,
-    {
+  if (!isCloudOnlyToken(token)) {
+    await requestJson(`/api/admin/override/${encodeURIComponent(seasonKey)}/${animeId}`, {
       method: 'DELETE',
       headers: authHeaders(token),
-    }
-  );
+    });
+  }
+
+  if (isFirebaseAdminSignedIn()) {
+    await saveAnimeRecordToFirestore(
+      seasonKey,
+      animeId,
+      {
+        arabicTitle: null,
+        arabicSynopsis: null,
+        broadcastOverride: null,
+        hidden: false,
+        pinned: false,
+        clearedFields: ['arabicTitle', 'arabicSynopsis', 'broadcastOverride'],
+      },
+      `استعادة البيانات الأصلية لأنمي #${animeId} في ${seasonKey}`
+    );
+  }
+
+  return { ok: true };
 }
 
 // =========================================================================
@@ -348,13 +940,40 @@ export interface AdminSeasonEnriched extends SeasonMetaRecord {
   votesCount: number;
 }
 
-export function fetchAdminSeasons(
+export async function fetchAdminSeasons(
   token: string
 ): Promise<{ seasons: AdminSeasonEnriched[] }> {
-  return requestJson('/api/admin/seasons', { headers: authHeaders(token) });
+  if (isCloudOnlyToken(token)) {
+    const metas = await listAllFirestoreSeasons();
+    const enriched: AdminSeasonEnriched[] = metas.map((m) => ({
+      ...m,
+      animeCount: 0,
+      participantsCount: 0,
+      votesCount: 0,
+    }));
+    return { seasons: enriched };
+  }
+  const serverRes = await requestJson<{ seasons: AdminSeasonEnriched[] }>('/api/admin/seasons', {
+    headers: authHeaders(token),
+  });
+  if (isFirebaseAdminSignedIn()) {
+    const fsMetas = await listAllFirestoreSeasons();
+    const map = new Map(serverRes.seasons.map((s) => [s.seasonKey, s]));
+    for (const fm of fsMetas) {
+      const existing = map.get(fm.seasonKey);
+      map.set(fm.seasonKey, {
+        ...fm,
+        animeCount: existing?.animeCount ?? 0,
+        participantsCount: existing?.participantsCount ?? 0,
+        votesCount: existing?.votesCount ?? 0,
+      });
+    }
+    return { seasons: Array.from(map.values()) };
+  }
+  return serverRes;
 }
 
-export function createAdminSeason(
+export async function createAdminSeason(
   token: string,
   payload: {
     seasonName: SeasonName;
@@ -368,14 +987,39 @@ export function createAdminSeason(
     setAsActive?: boolean;
   }
 ): Promise<{ season: SeasonMetaRecord }> {
-  return requestJson('/api/admin/seasons', {
-    method: 'POST',
-    headers: authHeaders(token, true),
-    body: JSON.stringify(payload),
-  });
+  let seasonMeta: SeasonMetaRecord | null = null;
+  if (!isCloudOnlyToken(token)) {
+    const res = await requestJson<{ season: SeasonMetaRecord }>('/api/admin/seasons', {
+      method: 'POST',
+      headers: authHeaders(token, true),
+      body: JSON.stringify(payload),
+    });
+    seasonMeta = res.season;
+  }
+
+  if (isFirebaseAdminSignedIn()) {
+    const seasonKey = `${payload.seasonName}_${payload.year}`;
+    seasonMeta = await saveSeasonMetaToFirestore(
+      {
+        seasonKey,
+        seasonName: payload.seasonName,
+        year: payload.year,
+        labelAr: payload.labelAr,
+        labelEn: payload.labelEn,
+        status: payload.status,
+        votingOpen: payload.votingOpen,
+        votingStartAt: payload.votingStartAt,
+        votingEndAt: payload.votingEndAt,
+      },
+      Boolean(payload.setAsActive)
+    );
+  }
+
+  if (!seasonMeta) throw new Error('تعذر إنشاء الموسم.');
+  return { season: seasonMeta };
 }
 
-export function updateAdminSeason(
+export async function updateAdminSeason(
   token: string,
   seasonKey: string,
   payload: {
@@ -389,14 +1033,40 @@ export function updateAdminSeason(
     setAsActive?: boolean;
   }
 ): Promise<{ season: SeasonMetaRecord }> {
-  return requestJson(`/api/admin/seasons/${encodeURIComponent(seasonKey)}`, {
-    method: 'PUT',
-    headers: authHeaders(token, true),
-    body: JSON.stringify(payload),
-  });
+  let seasonMeta: SeasonMetaRecord | null = null;
+  if (!isCloudOnlyToken(token)) {
+    const res = await requestJson<{ season: SeasonMetaRecord }>(
+      `/api/admin/seasons/${encodeURIComponent(seasonKey)}`,
+      {
+        method: 'PUT',
+        headers: authHeaders(token, true),
+        body: JSON.stringify(payload),
+      }
+    );
+    seasonMeta = res.season;
+  }
+
+  if (isFirebaseAdminSignedIn()) {
+    seasonMeta = await saveSeasonMetaToFirestore(
+      {
+        seasonKey,
+        labelAr: payload.labelAr,
+        labelEn: payload.labelEn,
+        status: payload.status,
+        votingOpen: payload.votingOpen,
+        votingStartAt: payload.votingStartAt,
+        votingEndAt: payload.votingEndAt,
+        isArchived: payload.isArchived,
+      },
+      Boolean(payload.setAsActive)
+    );
+  }
+
+  if (!seasonMeta) throw new Error('تعذر تحديث الموسم.');
+  return { season: seasonMeta };
 }
 
-export function fetchAdminCommunitySummary(
+export async function fetchAdminCommunitySummary(
   token: string,
   seasonKey?: string
 ): Promise<{
@@ -411,6 +1081,21 @@ export function fetchAdminCommunitySummary(
     votesCount: number;
   }>;
 }> {
+  if (isCloudOnlyToken(token)) {
+    const bootstrap = await fetchBootstrap();
+    const targetKey = seasonKey || bootstrap.settings.activeSeason;
+    const stats = await fetchCommunityStats(targetKey);
+    const seasons = (await listAllFirestoreSeasons()).map((s) => ({
+      seasonKey: s.seasonKey,
+      labelAr: s.labelAr,
+      votingOpen: s.votingOpen,
+      votingStartAt: s.votingStartAt,
+      votingEndAt: s.votingEndAt,
+      participantsCount: s.seasonKey === targetKey ? stats.totalParticipants : 0,
+      votesCount: s.seasonKey === targetKey ? stats.totalSelections : 0,
+    }));
+    return { stats, seasons };
+  }
   const qs = seasonKey ? `?seasonKey=${encodeURIComponent(seasonKey)}` : '';
   return requestJson(`/api/admin/community/summary${qs}`, {
     headers: authHeaders(token),
@@ -421,36 +1106,96 @@ export function resetCommunityVotingApi(
   token: string,
   seasonKey: string
 ): Promise<{ ok: boolean; deletedPicks: number; deletedParticipants: number }> {
+  if (isCloudOnlyToken(token)) {
+    return saveCommunityStatsToFirestore({
+      seasonKey,
+      totalParticipants: 0,
+      totalSelections: 0,
+      lastUpdatedAt: new Date().toISOString(),
+      topPicks: [],
+      allRankings: [],
+    }).then(() => ({ ok: true, deletedPicks: 0, deletedParticipants: 0 }));
+  }
   return requestJson(`/api/admin/community/${encodeURIComponent(seasonKey)}/reset`, {
     method: 'POST',
     headers: authHeaders(token),
   });
 }
 
-export function fetchAdminContent(
+export async function fetchAdminContent(
   token: string
 ): Promise<{ content: SiteContentData }> {
+  const fsOverlay = await fetchFirestoreBootstrapOverlay();
+  if (fsOverlay.siteContent) {
+    return { content: fsOverlay.siteContent };
+  }
+  if (isCloudOnlyToken(token)) {
+    const boot = await fetchBootstrap();
+    if (boot.siteContent) return { content: boot.siteContent };
+    throw new Error('تعذر تحميل محتوى الموقع.');
+  }
   return requestJson('/api/admin/content', { headers: authHeaders(token) });
 }
 
-export function saveAdminContent(
+export async function saveAdminContent(
   token: string,
   payload: Partial<SiteContentData>
 ): Promise<{ content: SiteContentData }> {
-  return requestJson('/api/admin/content', {
-    method: 'PUT',
-    headers: authHeaders(token, true),
-    body: JSON.stringify(payload),
-  });
+  let content: SiteContentData | null = null;
+  if (!isCloudOnlyToken(token)) {
+    const res = await requestJson<{ content: SiteContentData }>('/api/admin/content', {
+      method: 'PUT',
+      headers: authHeaders(token, true),
+      body: JSON.stringify(payload),
+    });
+    content = res.content;
+  }
+
+  if (isFirebaseAdminSignedIn()) {
+    content = await saveSiteContentToFirestore(content ?? payload);
+  }
+
+  if (!content) throw new Error('تعذر حفظ المحتوى.');
+  return { content };
 }
 
-export function fetchAdminSettingsApi(
+export async function fetchAdminSettingsApi(
   token: string
 ): Promise<{ settings: AdminSettings; siteConfig: SiteConfigSettings }> {
-  return requestJson('/api/admin/settings', { headers: authHeaders(token) });
+  const fsOverlay = await fetchFirestoreBootstrapOverlay();
+  if (isCloudOnlyToken(token)) {
+    const boot = await fetchBootstrap();
+    return {
+      settings: fsOverlay.settings ?? boot.settings,
+      siteConfig: fsOverlay.siteConfig ??
+        boot.siteConfig ?? {
+          siteName: 'OtakuFlQma',
+          siteDescription: '',
+          faviconUrl: null,
+          defaultTheme: 'dark',
+          defaultLanguage: 'ar',
+          showEstimatedDates: true,
+          communityVotingDefaultOpen: true,
+          privacyAnonymousNotice: '',
+          seoTitle: 'OtakuFlQma',
+          seoDescription: '',
+          notifyUpcomingDays: 7,
+          notifyIncompleteArabic: true,
+          updatedAt: new Date().toISOString(),
+        },
+    };
+  }
+  const serverRes = await requestJson<{ settings: AdminSettings; siteConfig: SiteConfigSettings }>(
+    '/api/admin/settings',
+    { headers: authHeaders(token) }
+  );
+  return {
+    settings: fsOverlay.settings ?? serverRes.settings,
+    siteConfig: fsOverlay.siteConfig ?? serverRes.siteConfig,
+  };
 }
 
-export function saveAdminSettingsApi(
+export async function saveAdminSettingsApi(
   token: string,
   payload: {
     activeSeason?: string;
@@ -459,16 +1204,44 @@ export function saveAdminSettingsApi(
     siteConfig?: Partial<SiteConfigSettings>;
   }
 ): Promise<{ settings: AdminSettings; siteConfig?: SiteConfigSettings }> {
-  return requestJson('/api/admin/settings', {
-    method: 'PUT',
-    headers: authHeaders(token, true),
-    body: JSON.stringify(payload),
-  });
+  let serverRes: { settings: AdminSettings; siteConfig?: SiteConfigSettings } | null = null;
+  if (!isCloudOnlyToken(token)) {
+    serverRes = await requestJson<{ settings: AdminSettings; siteConfig?: SiteConfigSettings }>(
+      '/api/admin/settings',
+      {
+        method: 'PUT',
+        headers: authHeaders(token, true),
+        body: JSON.stringify(payload),
+      }
+    );
+  }
+
+  if (isFirebaseAdminSignedIn()) {
+    const settings = await saveSiteSettingsToFirestore({
+      activeSeason: payload.activeSeason ?? serverRes?.settings.activeSeason,
+      nextSeason: payload.nextSeason ?? serverRes?.settings.nextSeason,
+      customLogoUrl:
+        payload.customLogoUrl !== undefined
+          ? payload.customLogoUrl
+          : serverRes?.settings.customLogoUrl,
+    });
+    const siteConfig =
+      payload.siteConfig || serverRes?.siteConfig
+        ? await saveSiteConfigToFirestore(serverRes?.siteConfig ?? payload.siteConfig ?? {})
+        : undefined;
+    return { settings, siteConfig };
+  }
+
+  if (!serverRes) throw new Error('تعذر حفظ الإعدادات.');
+  return serverRes;
 }
 
-export function fetchAdminUsers(
+export async function fetchAdminUsers(
   token: string
 ): Promise<{ users: AdminUserProfile[] }> {
+  if (isCloudOnlyToken(token)) {
+    return { users: [] };
+  }
   return requestJson('/api/admin/users', { headers: authHeaders(token) });
 }
 
@@ -507,10 +1280,17 @@ export function deleteAdminUserApi(token: string, id: number): Promise<{ ok: boo
   });
 }
 
-export function fetchActivityLogs(
+export async function fetchActivityLogs(
   token: string,
   options?: { actionType?: string; search?: string; limit?: number; offset?: number }
 ): Promise<{ items: ActivityLogEntry[]; total: number }> {
+  if (isCloudOnlyToken(token)) {
+    return fetchFirestoreActivityLogs({
+      actionType: options?.actionType,
+      search: options?.search,
+      limitCount: options?.limit,
+    });
+  }
   const qs = new URLSearchParams();
   if (options?.actionType) qs.set('actionType', options.actionType);
   if (options?.search) qs.set('search', options.search);
@@ -521,18 +1301,43 @@ export function fetchActivityLogs(
   });
 }
 
-export function fetchDatabaseStats(
+export async function fetchDatabaseStats(
   token: string
 ): Promise<{ dbFileSizeBytes: number; tables: Array<{ name: string; rows: number }> }> {
+  if (isCloudOnlyToken(token)) {
+    const snap = await exportFirestoreSnapshot();
+    const seasons = Array.isArray(snap.seasonsMeta) ? snap.seasonsMeta.length : 0;
+    const anime = Array.isArray(snap.animeRecords) ? snap.animeRecords.length : 0;
+    const logs = await fetchFirestoreActivityLogs({ limitCount: 100 });
+    return {
+      dbFileSizeBytes: 0,
+      tables: [
+        { name: 'anime_records', rows: anime },
+        { name: 'seasons_meta', rows: seasons },
+        { name: 'activity_logs', rows: logs.total },
+      ],
+    };
+  }
   return requestJson('/api/admin/database/stats', {
     headers: authHeaders(token),
   });
 }
 
-export function exportFullDatabaseApi(token: string): Promise<Record<string, unknown>> {
-  return requestJson('/api/admin/database/export', {
+export async function exportFullDatabaseApi(token: string): Promise<Record<string, unknown>> {
+  if (isCloudOnlyToken(token)) {
+    return exportFirestoreSnapshot();
+  }
+  const serverSnap = await requestJson<Record<string, unknown>>('/api/admin/database/export', {
     headers: authHeaders(token),
   });
+  if (isFirebaseAdminSignedIn()) {
+    const fsSnap = await exportFirestoreSnapshot();
+    return {
+      ...serverSnap,
+      cloudFirestoreSnapshot: fsSnap,
+    };
+  }
+  return serverSnap;
 }
 
 export function previewImportDatabaseApi(
@@ -559,26 +1364,102 @@ export function previewImportDatabaseApi(
   });
 }
 
-export function applyImportDatabaseApi(
+export async function applyImportDatabaseApi(
   token: string,
   seasonKey: string,
   items: unknown[],
   skipDuplicates = false
 ): Promise<{ ok: boolean; importedCount: number; skippedCount: number }> {
-  return requestJson('/api/admin/database/import-apply', {
-    method: 'POST',
-    headers: authHeaders(token, true),
-    body: JSON.stringify({ seasonKey, items, skipDuplicates }),
-  });
+  let res: { ok: boolean; importedCount: number; skippedCount: number } = {
+    ok: true,
+    importedCount: 0,
+    skippedCount: 0,
+  };
+  if (!isCloudOnlyToken(token)) {
+    res = await requestJson('/api/admin/database/import-apply', {
+      method: 'POST',
+      headers: authHeaders(token, true),
+      body: JSON.stringify({ seasonKey, items, skipDuplicates }),
+    });
+  }
+  if (isFirebaseAdminSignedIn()) {
+    const normalized = items.slice(0, 300).map((entry) => ({
+      ...(entry as Record<string, unknown>),
+      seasonKey,
+    }));
+    const restored = await restoreFirestoreSnapshot({
+      animeRecords: normalized,
+    });
+    if (isCloudOnlyToken(token)) {
+      res = { ok: true, importedCount: restored.restoredRecords, skippedCount: 0 };
+    }
+  }
+  return res;
 }
 
-export function restoreDatabaseBackupApi(
+export async function restoreDatabaseBackupApi(
   token: string,
   snapshot: Record<string, unknown>
 ): Promise<{ ok: boolean; restoredRecords: number; restoredSeasons: number }> {
-  return requestJson('/api/admin/database/restore', {
-    method: 'POST',
-    headers: authHeaders(token, true),
-    body: JSON.stringify(snapshot),
-  });
+  let serverResult = { ok: true, restoredRecords: 0, restoredSeasons: 0 };
+  if (!isCloudOnlyToken(token)) {
+    serverResult = await requestJson<{
+      ok: boolean;
+      restoredRecords: number;
+      restoredSeasons: number;
+    }>('/api/admin/database/restore', {
+      method: 'POST',
+      headers: authHeaders(token, true),
+      body: JSON.stringify(snapshot),
+    });
+  }
+
+  if (isFirebaseAdminSignedIn()) {
+    const fsResult = await restoreFirestoreSnapshot(
+      snapshot as Parameters<typeof restoreFirestoreSnapshot>[0]
+    );
+    if (isCloudOnlyToken(token)) {
+      return { ok: true, ...fsResult };
+    }
+  }
+
+  return serverResult;
+}
+
+export async function syncLocalDatabaseToFirestore(token: string): Promise<{
+  restoredRecords: number;
+  restoredSeasons: number;
+}> {
+  if (!isFirebaseAdminSignedIn()) {
+    throw new Error('يرجى تسجيل الدخول بحساب Google الإداري أولًا.');
+  }
+  if (!isCloudOnlyToken(token)) {
+    const serverSnapshot = await requestJson<Record<string, unknown>>(
+      '/api/admin/database/export',
+      { headers: authHeaders(token) }
+    );
+    return restoreFirestoreSnapshot(
+      serverSnapshot as Parameters<typeof restoreFirestoreSnapshot>[0]
+    );
+  }
+  // If no local Express token, push bootstrap settings/content/seasons currently loaded
+  const boot = await requestJson<BootstrapResponse>('/api/bootstrap');
+  await saveSiteSettingsToFirestore(boot.settings);
+  if (boot.siteContent) await saveSiteContentToFirestore(boot.siteContent);
+  if (boot.siteConfig) await saveSiteConfigToFirestore(boot.siteConfig);
+  let restoredSeasons = 0;
+  for (const s of boot.availableSeasons) {
+    await saveSeasonMetaToFirestore({
+      seasonKey: s.key,
+      seasonName: s.season,
+      year: s.year,
+      labelAr: s.labelAr,
+      labelEn: s.labelEn,
+      status: s.status || 'upcoming',
+      votingOpen: s.votingOpen ?? true,
+      isArchived: false,
+    });
+    restoredSeasons++;
+  }
+  return { restoredRecords: 0, restoredSeasons };
 }

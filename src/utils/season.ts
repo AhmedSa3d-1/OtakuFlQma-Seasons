@@ -59,6 +59,62 @@ export function buildAvailableSeasons(startYear = 2027, yearCount = 3): SeasonOp
   return list;
 }
 
+const SEASON_START_MONTH_INDEX: Record<SeasonName, number> = {
+  WINTER: 0,
+  SPRING: 3,
+  SUMMER: 6,
+  FALL: 9,
+};
+
+export interface CountdownParts {
+  totalMs: number;
+  days: number;
+  hours: number;
+  minutes: number;
+  seconds: number;
+  isLive: boolean;
+}
+
+export function getSeasonReleaseDate(seasonKey: string): Date {
+  const { season, year } = parseSeasonKey(seasonKey);
+  const monthIndex = SEASON_START_MONTH_INDEX[season];
+  return new Date(Date.UTC(year, monthIndex, 1, 0, 0, 0, 0));
+}
+
+export function formatSeasonReleaseDateAr(seasonKey: string): string {
+  const { season, year } = parseSeasonKey(seasonKey);
+  const monthIndex = SEASON_START_MONTH_INDEX[season];
+  const monthName = MONTHS_AR[monthIndex] ?? '';
+  return `1 ${monthName} ${year}`;
+}
+
+export function getCountdownParts(targetDate: Date, nowMs: number = Date.now()): CountdownParts {
+  const diff = targetDate.getTime() - nowMs;
+  if (diff <= 0 || Number.isNaN(diff)) {
+    return {
+      totalMs: 0,
+      days: 0,
+      hours: 0,
+      minutes: 0,
+      seconds: 0,
+      isLive: true,
+    };
+  }
+  const totalSeconds = Math.floor(diff / 1000);
+  const days = Math.floor(totalSeconds / 86400);
+  const hours = Math.floor((totalSeconds % 86400) / 3600);
+  const minutes = Math.floor((totalSeconds % 3600) / 60);
+  const seconds = totalSeconds % 60;
+  return {
+    totalMs: diff,
+    days,
+    hours,
+    minutes,
+    seconds,
+    isLive: false,
+  };
+}
+
 export function getDatePrecision(startDate: {
   year: number | null;
   month: number | null;

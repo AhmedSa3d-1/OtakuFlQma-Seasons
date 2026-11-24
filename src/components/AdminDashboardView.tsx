@@ -5,6 +5,7 @@ import {
   CalendarRange,
   CheckCircle2,
   ClipboardCheck,
+  Cloud,
   Database,
   Eye,
   EyeOff,
@@ -17,24 +18,28 @@ import {
   Menu,
   PanelRightClose,
   PanelRightOpen,
+  RefreshCw,
   Search,
   Settings as SettingsIcon,
   Shield,
   Users,
   X,
 } from 'lucide-react';
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useFirebaseAuth } from '../firebase/FirebaseProvider';
 import type {
   AdminSessionUser,
   AdminSettings,
   SiteConfigSettings,
 } from '../types/anime';
 import {
+  FIREBASE_CLOUD_TOKEN,
   claimAdminPasscode,
   fetchAdminAuthStatus,
   fetchAdminNotifications,
   fetchGlobalAdminSearch,
   loginAdminPasscode,
+  syncLocalDatabaseToFirestore,
   type GlobalSearchResponse,
 } from '../utils/api';
 import type { SeasonOption } from '../utils/season';
@@ -91,9 +96,21 @@ export function AdminDashboardView({
   onTogglePreviewMode,
   onOverridesChanged,
 }: AdminDashboardViewProps) {
+  const {
+    user: firebaseUser,
+    authReady: firebaseAuthReady,
+    isAdmin: firebaseIsAdmin,
+    adminRole: firebaseAdminRole,
+    checkingAdmin: firebaseCheckingAdmin,
+    signInWithGoogle,
+    signOutFirebase,
+  } = useFirebaseAuth();
+
   const [authChecking, setAuthChecking] = useState(true);
   const [needsSetup, setNeedsSetup] = useState(false);
   const [sessionUser, setSessionUser] = useState<AdminSessionUser | null>(null);
+  const [googleAuthLoading, setGoogleAuthLoading] = useState(false);
+  const [cloudSyncing, setCloudSyncing] = useState(false);
 
   // Auth Inputs
   const [usernameInput, setUsernameInput] = useState('');
@@ -101,6 +118,20 @@ export function AdminDashboardView({
   const [passcodeInput, setPasscodeInput] = useState('');
   const [authError, setAuthError] = useState<string | null>(null);
   const [authLoading, setAuthLoading] = useState(false);
+
+  const effectiveToken = adminToken || (firebaseIsAdmin ? FIREBASE_CLOUD_TOKEN : null);
+  const effectiveUser = useMemo<AdminSessionUser | null>(() => {
+    if (sessionUser) return sessionUser;
+    if (firebaseIsAdmin && firebaseUser) {
+      return {
+        userId: 0,
+        username: firebaseUser.email || 'admin',
+        displayName: firebaseUser.displayName || firebaseUser.email || 'المدير السحابي',
+        role: firebaseAdminRole || 'super_admin',
+      };
+    }
+    return null;
+  }, [sessionUser, firebaseIsAdmin, firebaseUser, firebaseAdminRole]);
 
   // Shell State
   const [activeSection, setActiveSection] = useState<AdminSectionId>('overview');
@@ -174,9 +205,9 @@ export function AdminDashboardView({
 
   // Load unread notifications count when logged in
   useEffect(() => {
-    if (!adminToken || !sessionUser) return;
+    if (!effectiveToken || !effectiveUser) return;
     let cancelled = false;
-    fetchAdminNotifications(adminToken)
+    fetchAdminNotifications(effectiveToken)
       .then((res) => {
         if (!cancelled) setUnreadNotifications(res.unreadCount);
       })
@@ -184,17 +215,17 @@ export function AdminDashboardView({
     return () => {
       cancelled = true;
     };
-  }, [adminToken, sessionUser]);
+  }, [effectiveToken, effectiveUser]);
 
   // Global Search debounce
   useEffect(() => {
-    if (!adminToken || !sessionUser || searchQuery.trim().length < 2) {
+    if (!effectiveToken || !effectiveUser || searchQuery.trim().length < 2) {
       setSearchResults(null);
       return;
     }
     const timer = setTimeout(() => {
       setSearching(true);
-      fetchGlobalAdminSearch(adminToken, searchQuery.trim())
+      fetchGlobalAdminSearch(effectiveToken, searchQuery.trim())
         .then((res) => {
           setSearchResults(res);
           setSearchOpen(true);
@@ -203,7 +234,7 @@ export function AdminDashboardView({
         .finally(() => setSearching(false));
     }, 260);
     return () => clearTimeout(timer);
-  }, [searchQuery, adminToken, sessionUser]);
+  }, [searchQuery, effectiveToken, effectiveUser]);
 
   // Close search dropdown on outside click
   useEffect(() => {
@@ -215,6 +246,38 @@ export function AdminDashboardView({
     document.addEventListener('mousedown', handleClickOutside);
     return () => document.removeEventListener('mousedown', handleClickOutside);
   }, []);
+
+  const handleGoogleLogin = async () => {
+    setAuthError(null);
+    setGoogleAuthLoading(true);
+    try {
+      const user = await signInWithGoogle();
+      if (user) {
+        showToast('success', `تم الاتصال بحساب ${user.displayName || user.email} عبر Firebase.`);
+      }
+    } catch (err) {
+      setAuthError((err as Error).message || 'تعذر تسجيل الدخول عبر Google.');
+    } finally {
+      setGoogleAuthLoading(false);
+    }
+  };
+
+  const handleCloudSync = async () => {
+    if (!effectiveToken || !firebaseIsAdmin) return;
+    setCloudSyncing(true);
+    try {
+      const res = await syncLocalDatabaseToFirestore(effectiveToken);
+      showToast(
+        'success',
+        `تمت مزامنة البيانات إلى Cloud Firestore (${res.restoredRecords} أنمي، ${res.restoredSeasons} موسم).`
+      );
+      onOverridesChanged();
+    } catch (err) {
+      showToast('error', (err as Error).message || 'تعذر مزامنة البيانات إلى السحابة.');
+    } finally {
+      setCloudSyncing(false);
+    }
+  };
 
   const handleAuthSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -291,7 +354,7 @@ export function AdminDashboardView({
   );
 
   // Auth loading
-  if (authChecking) {
+  if (authChecking || !firebaseAuthReady || firebaseCheckingAdmin) {
     return (
       <section className="mx-auto max-w-md px-4 py-20">
         <div className="h-64 animate-pulse rounded-2xl border border-[#101318]/10 bg-white dark:border-white/10 dark:bg-[#181B22]" />
@@ -299,8 +362,8 @@ export function AdminDashboardView({
     );
   }
 
-  // Unauthenticated View (Claim or Login)
-  if (!adminToken || !sessionUser) {
+  // Unauthenticated View (Google Cloud Auth or Passcode)
+  if (!effectiveToken || !effectiveUser) {
     return (
       <section className="mx-auto max-w-md px-4 py-14 sm:py-20">
         <form
@@ -317,11 +380,44 @@ export function AdminDashboardView({
                 {needsSetup ? 'تفعيل لوحة إدارة OtakuFlQma' : 'تسجيل الدخول للوحة الإدارة'}
               </h1>
               <p className="text-xs text-[#4B5563] dark:text-[#BEBBB5]">
-                {needsSetup
-                  ? 'أنشئ حساب المدير العام الأول (Super Admin) لبدء إدارة المحتوى.'
-                  : 'أدخل رمز مرور الإدارة (أو اسم المستخدم والرمز للحسابات الفرعية).'}
+                سجّل الدخول عبر Google لحفظ جميع التعديلات سحابيًا في Firebase Firestore بشكل دائم.
               </p>
             </div>
+          </div>
+
+          <button
+            type="button"
+            onClick={handleGoogleLogin}
+            disabled={googleAuthLoading}
+            className="flex w-full items-center justify-center gap-2.5 rounded-xl border border-[#D4AF65]/45 bg-[#101318] dark:bg-white/[0.06] py-2.5 text-sm font-bold text-white hover:bg-[#1E222B] dark:hover:bg-white/[0.12] disabled:opacity-60 transition-colors"
+          >
+            <Cloud className="h-4 w-4 text-[#D4AF65]" />
+            <span>
+              {googleAuthLoading
+                ? 'جارٍ الاتصال بحساب Google...'
+                : 'تسجيل الدخول عبر Google (Firebase Cloud)'}
+            </span>
+          </button>
+
+          {firebaseUser && !firebaseIsAdmin && (
+            <div className="rounded-lg border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-xs text-amber-800 dark:text-amber-200 flex items-center justify-between gap-2">
+              <span>الحساب ({firebaseUser.email}) غير مسجل كمدير سحابي.</span>
+              <button
+                type="button"
+                onClick={() => void signOutFirebase()}
+                className="underline font-bold shrink-0"
+              >
+                تبديل الحساب
+              </button>
+            </div>
+          )}
+
+          <div className="relative flex items-center py-1">
+            <div className="flex-grow border-t border-[#101318]/10 dark:border-white/10" />
+            <span className="mx-3 shrink text-[11px] text-[#4B5563] dark:text-[#BEBBB5]">
+              أو عبر رمز الإدارة المحلي
+            </span>
+            <div className="flex-grow border-t border-[#101318]/10 dark:border-white/10" />
           </div>
 
           {authError && (
@@ -619,7 +715,33 @@ export function AdminDashboardView({
             </div>
 
             {/* Right Controls */}
-            <div className="flex items-center gap-2">
+            <div className="flex flex-wrap items-center gap-2">
+              {firebaseIsAdmin ? (
+                <button
+                  type="button"
+                  onClick={handleCloudSync}
+                  disabled={cloudSyncing}
+                  title="مزامنة البيانات المحلية إلى Firebase Cloud Firestore"
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-emerald-500/35 bg-emerald-500/10 px-2.5 py-1.5 text-xs font-semibold text-emerald-700 dark:text-emerald-300 hover:bg-emerald-500/20 disabled:opacity-60"
+                >
+                  <RefreshCw className={`h-3.5 w-3.5 ${cloudSyncing ? 'animate-spin' : ''}`} />
+                  <span className="hidden sm:inline">
+                    {cloudSyncing ? 'جارٍ المزامنة...' : 'متصل بـ Firestore'}
+                  </span>
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  onClick={handleGoogleLogin}
+                  disabled={googleAuthLoading}
+                  title="اربط حساب Google لحفظ التعديلات في سحابة Firebase Firestore بشكل دائم"
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-amber-500/45 bg-amber-500/10 px-2.5 py-1.5 text-xs font-semibold text-amber-800 dark:text-amber-200 hover:bg-amber-500/20"
+                >
+                  <Cloud className="h-3.5 w-3.5" />
+                  <span className="hidden sm:inline">ربط Google للسحابة</span>
+                </button>
+              )}
+
               <button
                 type="button"
                 onClick={onTogglePreviewMode}
@@ -652,10 +774,10 @@ export function AdminDashboardView({
 
               <div className="hidden md:flex flex-col items-end px-2 leading-tight">
                 <span className="text-xs font-bold text-[#101318] dark:text-[#F5F5F5]">
-                  {sessionUser.displayName}
+                  {effectiveUser.displayName}
                 </span>
                 <span className="text-[10px] text-[#9A721E] dark:text-[#D4AF65]">
-                  {ROLE_LABELS_AR[sessionUser.role]}
+                  {ROLE_LABELS_AR[effectiveUser.role]}
                 </span>
               </div>
 
@@ -665,6 +787,7 @@ export function AdminDashboardView({
                   verifiedTokenRef.current = null;
                   onTokenChangeRef.current(null);
                   setSessionUser(null);
+                  void signOutFirebase();
                 }}
                 title="تسجيل الخروج"
                 className="inline-flex items-center gap-1 rounded-lg border border-rose-500/35 px-2.5 py-1.5 text-xs font-semibold text-rose-700 dark:text-rose-300 hover:bg-rose-500/10"
@@ -709,13 +832,13 @@ export function AdminDashboardView({
           {/* Active Section Content */}
           <div className="flex-1 p-4 sm:p-6">
             {activeSection === 'overview' && (
-              <AdminOverview token={adminToken} onNavigateSection={handleNavigateOverviewSection} />
+              <AdminOverview token={effectiveToken} onNavigateSection={handleNavigateOverviewSection} />
             )}
 
             {activeSection === 'anime' && (
               <AdminAnimeManager
-                token={adminToken}
-                role={sessionUser.role}
+                token={effectiveToken}
+                role={effectiveUser.role}
                 seasons={seasons}
                 initialSeasonKey={animeFocusSeason}
                 initialFocusAnimeId={animeFocusId}
@@ -726,8 +849,8 @@ export function AdminDashboardView({
 
             {activeSection === 'seasons' && (
               <AdminSeasonsManager
-                token={adminToken}
-                role={sessionUser.role}
+                token={effectiveToken}
+                role={effectiveUser.role}
                 activeSeasonKey={settings.activeSeason}
                 onSeasonChanged={onOverridesChanged}
                 onJumpToAnimeSeason={handleJumpToAnimeSeason}
@@ -737,8 +860,8 @@ export function AdminDashboardView({
 
             {activeSection === 'community' && (
               <AdminCommunityManager
-                token={adminToken}
-                role={sessionUser.role}
+                token={effectiveToken}
+                role={effectiveUser.role}
                 initialSeasonKey={settings.activeSeason}
                 onCommunityChanged={onOverridesChanged}
                 onToast={showToast}
@@ -747,8 +870,8 @@ export function AdminDashboardView({
 
             {activeSection === 'content' && (
               <AdminContentManager
-                token={adminToken}
-                role={sessionUser.role}
+                token={effectiveToken}
+                role={effectiveUser.role}
                 onContentSaved={onOverridesChanged}
                 onToast={showToast}
               />
@@ -756,8 +879,8 @@ export function AdminDashboardView({
 
             {activeSection === 'review' && (
               <AdminReviewQuality
-                token={adminToken}
-                role={sessionUser.role}
+                token={effectiveToken}
+                role={effectiveUser.role}
                 seasons={seasons}
                 activeSeasonKey={settings.activeSeason}
                 onJumpToAnime={jumpToAnimeEditor}
@@ -768,7 +891,7 @@ export function AdminDashboardView({
 
             {activeSection === 'notifications' && (
               <AdminNotifications
-                token={adminToken}
+                token={effectiveToken}
                 onUnreadCountChange={setUnreadNotifications}
                 onNavigateTarget={navigateSection}
                 onToast={showToast}
@@ -777,21 +900,21 @@ export function AdminDashboardView({
 
             {activeSection === 'users' && (
               <AdminUsersRoles
-                token={adminToken}
-                role={sessionUser.role}
-                currentUsername={sessionUser.username}
+                token={effectiveToken}
+                role={effectiveUser.role}
+                currentUsername={effectiveUser.username}
                 onToast={showToast}
               />
             )}
 
             {activeSection === 'logs' && (
-              <AdminActivityLogs token={adminToken} onToast={showToast} />
+              <AdminActivityLogs token={effectiveToken} onToast={showToast} />
             )}
 
             {activeSection === 'backup' && (
               <AdminDataBackup
-                token={adminToken}
-                role={sessionUser.role}
+                token={effectiveToken}
+                role={effectiveUser.role}
                 seasons={seasons}
                 activeSeasonKey={settings.activeSeason}
                 onDataRestored={onOverridesChanged}
@@ -801,8 +924,8 @@ export function AdminDashboardView({
 
             {activeSection === 'settings' && (
               <AdminSettingsPanel
-                token={adminToken}
-                role={sessionUser.role}
+                token={effectiveToken}
+                role={effectiveUser.role}
                 seasons={seasons}
                 onSettingsSaved={handleSettingsSaved}
                 onToast={showToast}

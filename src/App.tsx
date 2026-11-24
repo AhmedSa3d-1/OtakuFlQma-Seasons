@@ -1,6 +1,6 @@
-import { ArrowLeft, ExternalLink, Megaphone, Sparkles, X } from 'lucide-react';
+import { ArrowLeft, Check, Copy, ExternalLink, Megaphone, Share2, Sparkles, X } from 'lucide-react';
 import { AnimatePresence, motion, MotionConfig } from 'motion/react';
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { AboutSection } from './components/AboutSection';
 import { AdminDashboardView } from './components/AdminDashboardView';
 import { CommunitySection } from './components/CommunitySection';
@@ -17,6 +17,11 @@ import type {
   SiteConfigSettings,
   SiteContentData,
 } from './types/anime';
+import { useFirebaseAuth } from './firebase/FirebaseProvider';
+import {
+  loadUserWishlistFromFirestore,
+  syncUserWishlistToFirestore,
+} from './firebase/firestoreStore';
 import {
   fetchBootstrap,
   fetchCommunityStats,
@@ -34,6 +39,13 @@ import {
   saveThemePreference,
   type ThemeMode,
 } from './utils/storage';
+import {
+  buildWhatsAppIntentUrl,
+  buildWishlistShareUrl,
+  buildWishlistSummaryText,
+  buildXIntentUrl,
+  parseSharedWishlistFromUrl,
+} from './utils/wishlistShare';
 
 const DEFAULT_SEASONS = buildAvailableSeasons(2027, 3);
 const DEFAULT_SETTINGS: AdminSettings = {
@@ -66,12 +78,19 @@ function sanitizeHttpLink(url: string | undefined): string | null {
 }
 
 export default function App() {
-  const [view, setView] = useState<AppView>('home');
+  const initialShared = useMemo(
+    () => (typeof window !== 'undefined' ? parseSharedWishlistFromUrl(window.location.search) : null),
+    []
+  );
+
+  const [view, setView] = useState<AppView>(() => (initialShared ? 'wishlist' : 'home'));
   const [seasons, setSeasons] = useState<SeasonOption[]>(DEFAULT_SEASONS);
   const [settings, setSettings] = useState<AdminSettings>(DEFAULT_SETTINGS);
   const [siteContent, setSiteContent] = useState<SiteContentData | undefined>(undefined);
   const [siteConfig, setSiteConfig] = useState<SiteConfigSettings | undefined>(undefined);
-  const [selectedSeasonKey, setSelectedSeasonKey] = useState<string>('WINTER_2027');
+  const [selectedSeasonKey, setSelectedSeasonKey] = useState<string>(
+    () => initialShared?.seasonKey || 'WINTER_2027'
+  );
 
   const [seasonItems, setSeasonItems] = useState<AnimeItem[]>([]);
   const [seasonLoading, setSeasonLoading] = useState(true);
@@ -80,7 +99,7 @@ export default function App() {
   const [isRefreshing, setIsRefreshing] = useState(false);
 
   const [wishlistIds, setWishlistIds] = useState<number[]>(() =>
-    loadSeasonWishlist('WINTER_2027')
+    initialShared ? initialShared.picks : loadSeasonWishlist('WINTER_2027')
   );
   const [communityStats, setCommunityStats] = useState<CommunityStats>(EMPTY_COMMUNITY);
   const [communityNotice, setCommunityNotice] = useState<string | null>(null);
@@ -97,8 +116,13 @@ export default function App() {
   const [theme, setTheme] = useState<ThemeMode>(() => loadThemePreference());
   const [announcementDismissed, setAnnouncementDismissed] = useState(false);
   const [activePublicDoc, setActivePublicDoc] = useState<PublicDocType | null>(null);
+  const [shareMenuOpen, setShareMenuOpen] = useState(false);
+  const [copiedShareMode, setCopiedShareMode] = useState<'summary' | 'link' | null>(null);
+  const shareMenuRef = useRef<HTMLDivElement>(null);
 
   const participantId = useMemo(() => getOrCreateParticipantId(), []);
+  const { user: firebaseUser, isAdmin: firebaseIsAdmin } = useFirebaseAuth();
+  const hasAdminSession = Boolean(adminToken) || firebaseIsAdmin;
 
   useEffect(() => {
     const root = document.documentElement;
@@ -141,15 +165,17 @@ export default function App() {
         if (res.siteContent) setSiteContent(res.siteContent);
         if (res.siteConfig) setSiteConfig(res.siteConfig);
         if (isInitial) {
-          setSelectedSeasonKey(res.settings.activeSeason);
-          setWishlistIds(loadSeasonWishlist(res.settings.activeSeason));
+          if (!initialShared) {
+            setSelectedSeasonKey(res.settings.activeSeason);
+            setWishlistIds(loadSeasonWishlist(res.settings.activeSeason));
+          }
           setCommunityStats(res.communitySummary);
         }
       })
       .catch(() => {
         // Continue with defaults if bootstrap fails temporarily
       });
-  }, []);
+  }, [initialShared]);
 
   // Initial bootstrap: active season, logo, available seasons, CMS content & community summary
   useEffect(() => {
@@ -170,7 +196,7 @@ export default function App() {
     setSeasonError(null);
 
     fetchSeasonData(selectedSeasonKey, {
-      includeHidden: previewMode && Boolean(adminToken),
+      includeHidden: previewMode && hasAdminSession,
       token: adminToken,
     })
       .then((res) => {
@@ -189,7 +215,7 @@ export default function App() {
     return () => {
       cancelled = true;
     };
-  }, [selectedSeasonKey, previewMode, adminToken, seasonReloadTick]);
+  }, [selectedSeasonKey, previewMode, adminToken, hasAdminSession, seasonReloadTick]);
 
   // Load and periodically refresh community stats for the active display season
   useEffect(() => {
@@ -240,12 +266,42 @@ export default function App() {
     [participantId]
   );
 
+  // Sync personal wishlist with Cloud Firestore when signed in via Google
+  useEffect(() => {
+    if (!firebaseUser || !firebaseUser.emailVerified) return;
+    let cancelled = false;
+    loadUserWishlistFromFirestore(selectedSeasonKey)
+      .then((cloudIds) => {
+        if (cancelled) return;
+        if (cloudIds && cloudIds.length > 0) {
+          setWishlistIds((prev) => {
+            const merged = Array.from(new Set([...cloudIds, ...prev]));
+            saveSeasonWishlist(selectedSeasonKey, merged);
+            if (merged.length > cloudIds.length) {
+              void syncUserWishlistToFirestore(selectedSeasonKey, merged);
+            }
+            return merged;
+          });
+        } else {
+          const local = loadSeasonWishlist(selectedSeasonKey);
+          if (local.length > 0) {
+            void syncUserWishlistToFirestore(selectedSeasonKey, local);
+          }
+        }
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [firebaseUser, selectedSeasonKey]);
+
   const handleToggleWishlist = useCallback(
     (animeId: number) => {
       setWishlistIds((prev) => {
         const next = toggleWishlistId(prev, animeId);
         saveSeasonWishlist(selectedSeasonKey, next);
         syncToCommunity(selectedSeasonKey, next);
+        void syncUserWishlistToFirestore(selectedSeasonKey, next);
         return next;
       });
     },
@@ -257,6 +313,7 @@ export default function App() {
       setWishlistIds((prev) => {
         const next = moveWishlistItem(prev, index, direction);
         saveSeasonWishlist(selectedSeasonKey, next);
+        void syncUserWishlistToFirestore(selectedSeasonKey, next);
         return next;
       });
     },
@@ -267,6 +324,7 @@ export default function App() {
     setWishlistIds([]);
     saveSeasonWishlist(selectedSeasonKey, []);
     syncToCommunity(selectedSeasonKey, []);
+    void syncUserWishlistToFirestore(selectedSeasonKey, []);
   }, [selectedSeasonKey, syncToCommunity]);
 
   const handleRefreshSeason = useCallback(async () => {
@@ -274,7 +332,7 @@ export default function App() {
     setSeasonError(null);
     try {
       const res = await refreshSeasonData(selectedSeasonKey, {
-        includeHidden: previewMode && Boolean(adminToken),
+        includeHidden: previewMode && hasAdminSession,
         token: adminToken,
       });
       setSeasonItems(res.items);
@@ -284,7 +342,7 @@ export default function App() {
     } finally {
       setIsRefreshing(false);
     }
-  }, [selectedSeasonKey, previewMode, adminToken]);
+  }, [selectedSeasonKey, previewMode, adminToken, hasAdminSession]);
 
   const wishlistItems = useMemo(() => {
     const map = new Map<number, AnimeItem>();
@@ -342,6 +400,82 @@ export default function App() {
   const showStickyWishlistBar =
     wishlistIds.length > 0 && (view === 'explore' || view === 'home');
 
+  useEffect(() => {
+    if (!showStickyWishlistBar) {
+      setShareMenuOpen(false);
+    }
+  }, [showStickyWishlistBar]);
+
+  useEffect(() => {
+    if (!shareMenuOpen) return;
+    const handleOutside = (e: MouseEvent) => {
+      if (shareMenuRef.current && !shareMenuRef.current.contains(e.target as Node)) {
+        setShareMenuOpen(false);
+      }
+    };
+    const handleEscape = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setShareMenuOpen(false);
+    };
+    document.addEventListener('mousedown', handleOutside);
+    document.addEventListener('keydown', handleEscape);
+    return () => {
+      document.removeEventListener('mousedown', handleOutside);
+      document.removeEventListener('keydown', handleEscape);
+    };
+  }, [shareMenuOpen]);
+
+  const wishlistShareUrl = useMemo(() => {
+    const base =
+      typeof window !== 'undefined'
+        ? `${window.location.origin}${window.location.pathname}`
+        : 'https://otakuflqma.app/';
+    return buildWishlistShareUrl(base, selectedSeasonKey, wishlistIds);
+  }, [selectedSeasonKey, wishlistIds]);
+
+  const wishlistSummaryText = useMemo(
+    () =>
+      buildWishlistSummaryText({
+        seasonLabelAr: currentSeasonOption.labelAr,
+        wishlistItems,
+        wishlistCount: wishlistIds.length,
+        shareUrl: wishlistShareUrl,
+      }),
+    [currentSeasonOption.labelAr, wishlistItems, wishlistIds.length, wishlistShareUrl]
+  );
+
+  const xShareUrl = useMemo(() => buildXIntentUrl(wishlistSummaryText), [wishlistSummaryText]);
+  const whatsappShareUrl = useMemo(
+    () => buildWhatsAppIntentUrl(wishlistSummaryText),
+    [wishlistSummaryText]
+  );
+
+  const handleCopyShare = useCallback(
+    async (mode: 'summary' | 'link') => {
+      const value = mode === 'summary' ? wishlistSummaryText : wishlistShareUrl;
+      try {
+        await navigator.clipboard.writeText(value);
+        setCopiedShareMode(mode);
+        setTimeout(() => setCopiedShareMode(null), 2200);
+      } catch {
+        // Ignore clipboard denial
+      }
+    },
+    [wishlistSummaryText, wishlistShareUrl]
+  );
+
+  const handleNativeStickyShare = useCallback(async () => {
+    if (typeof navigator === 'undefined' || typeof navigator.share !== 'function') return;
+    try {
+      await navigator.share({
+        title: `أنمياتي المنتظرة – ${currentSeasonOption.labelAr}`,
+        text: wishlistSummaryText,
+        url: wishlistShareUrl,
+      });
+    } catch {
+      // User cancelled share sheet
+    }
+  }, [currentSeasonOption.labelAr, wishlistSummaryText, wishlistShareUrl]);
+
   const safeAnnouncementLink = sanitizeHttpLink(siteContent?.announcementLink);
   const showAnnouncement =
     view !== 'admin' &&
@@ -394,7 +528,7 @@ export default function App() {
           onNavigate={handleNavigate}
           wishlistCount={wishlistIds.length}
           customLogoUrl={settings.customLogoUrl}
-          isPreviewMode={previewMode && Boolean(adminToken)}
+          isPreviewMode={previewMode && hasAdminSession}
           theme={theme}
           onToggleTheme={handleToggleTheme}
         />
@@ -422,6 +556,7 @@ export default function App() {
               {view === 'home' && (
                 <>
                   <HeroSection
+                    seasonKey={selectedSeasonKey}
                     seasonFullLabel={currentSeasonOption.fullLabel}
                     seasonLabelAr={currentSeasonOption.labelAr}
                     totalSeasonAnime={seasonItems.length}
@@ -544,18 +679,143 @@ export default function App() {
                   </p>
                 </div>
 
-                <button
-                  type="button"
-                  onClick={() => handleNavigate('wishlist')}
-                  className="group relative inline-flex items-center gap-2 overflow-hidden rounded-lg bg-gradient-to-l from-[#E60066] via-[#EE0C6E] to-[#FF1A75] px-4 py-2 text-xs sm:text-sm font-bold text-white ring-1 ring-[#D4AF65]/40 transition-all duration-200 hover:brightness-110 hover:-translate-y-0.5 active:translate-y-0 active:scale-[0.98] whitespace-nowrap shrink-0 wishlist-btn-pulse"
-                >
-                  <Sparkles className="h-3.5 w-3.5 text-[#FDE68A] transition-transform duration-200 group-hover:scale-110" />
-                  <span>عرض قائمتي</span>
-                  <span className="font-mono-nums rounded bg-black/25 px-1.5 py-0.5 text-[11px] leading-none text-white tabular-nums">
-                    {wishlistIds.length}
-                  </span>
-                  <ArrowLeft className="h-4 w-4 transition-transform duration-200 group-hover:-translate-x-0.5" />
-                </button>
+                <div className="flex items-center gap-2 shrink-0">
+                  <div ref={shareMenuRef} className="relative">
+                    <button
+                      type="button"
+                      data-testid="sticky-wishlist-share-btn"
+                      aria-expanded={shareMenuOpen}
+                      aria-haspopup="dialog"
+                      aria-label="مشاركة قائمتي على مواقع التواصل"
+                      onClick={() => setShareMenuOpen((open) => !open)}
+                      className="inline-flex items-center gap-1.5 rounded-lg border border-[#101318]/15 bg-white/80 px-3 py-2 text-xs sm:text-sm font-semibold text-[#101318] transition-colors hover:border-[#E60066]/45 hover:text-[#C80058] dark:border-white/15 dark:bg-white/[0.06] dark:text-[#F5F5F5] dark:hover:border-[#FF1A75]/50 dark:hover:text-[#FF8AB5] whitespace-nowrap"
+                    >
+                      <Share2 className="h-4 w-4" />
+                      <span className="hidden sm:inline">مشاركة</span>
+                    </button>
+
+                    <AnimatePresence>
+                      {shareMenuOpen && (
+                        <motion.div
+                          role="dialog"
+                          aria-label="مشاركة قائمة الأنمي"
+                          data-testid="sticky-wishlist-share-popover"
+                          initial={{ opacity: 0, y: 8, scale: 0.98 }}
+                          animate={{ opacity: 1, y: 0, scale: 1 }}
+                          exit={{ opacity: 0, y: 8, scale: 0.98 }}
+                          transition={{ duration: 0.16, ease: 'easeOut' }}
+                          className="absolute bottom-full left-0 mb-3 w-80 max-w-[calc(100vw-2rem)] rounded-2xl border border-[#101318]/12 bg-white/95 p-4 shadow-2xl backdrop-blur-xl dark:border-white/15 dark:bg-[#181B22]/95 space-y-3"
+                        >
+                          <div className="flex items-center justify-between gap-2">
+                            <p className="font-display text-xs font-bold text-[#101318] dark:text-[#F5F5F5]">
+                              مشاركة قائمتي ({wishlistIds.length} أنمي)
+                            </p>
+                            <button
+                              type="button"
+                              aria-label="إغلاق نافذة المشاركة"
+                              onClick={() => setShareMenuOpen(false)}
+                              className="rounded-md p-1 text-[#4B5563] hover:bg-black/5 dark:text-[#BEBBB5] dark:hover:bg-white/10"
+                            >
+                              <X className="h-3.5 w-3.5" />
+                            </button>
+                          </div>
+
+                          <div className="rounded-xl border border-[#101318]/10 bg-[#F6F7F9] p-2.5 text-[11px] leading-relaxed text-[#374151] dark:border-white/10 dark:bg-[#101318] dark:text-[#BEBBB5] max-h-28 overflow-y-auto whitespace-pre-line">
+                            {wishlistSummaryText}
+                          </div>
+
+                          <div className="grid grid-cols-2 gap-2">
+                            <a
+                              href={xShareUrl}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              data-testid="share-to-x-link"
+                              onClick={() => setShareMenuOpen(false)}
+                              className="inline-flex items-center justify-center gap-1.5 rounded-lg bg-[#101318] px-3 py-2 text-xs font-bold text-white transition-opacity hover:opacity-90 dark:bg-white dark:text-[#101318]"
+                            >
+                              <span>نشر على X</span>
+                              <ExternalLink className="h-3.5 w-3.5" />
+                            </a>
+
+                            <a
+                              href={whatsappShareUrl}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              data-testid="share-to-whatsapp-link"
+                              onClick={() => setShareMenuOpen(false)}
+                              className="inline-flex items-center justify-center gap-1.5 rounded-lg bg-[#16A34A] px-3 py-2 text-xs font-bold text-white transition-opacity hover:opacity-90"
+                            >
+                              <span>واتساب</span>
+                              <ExternalLink className="h-3.5 w-3.5" />
+                            </a>
+                          </div>
+
+                          <div className="grid grid-cols-2 gap-2">
+                            <button
+                              type="button"
+                              onClick={() => void handleCopyShare('summary')}
+                              className="inline-flex items-center justify-center gap-1.5 rounded-lg border border-[#101318]/15 px-2.5 py-1.5 text-[11px] font-semibold text-[#101318] hover:border-[#E60066]/45 dark:border-white/15 dark:text-[#F5F5F5]"
+                            >
+                              {copiedShareMode === 'summary' ? (
+                                <>
+                                  <Check className="h-3.5 w-3.5 text-emerald-500" />
+                                  <span>تم نسخ الملخص</span>
+                                </>
+                              ) : (
+                                <>
+                                  <Copy className="h-3.5 w-3.5" />
+                                  <span>نسخ الملخص</span>
+                                </>
+                              )}
+                            </button>
+
+                            <button
+                              type="button"
+                              onClick={() => void handleCopyShare('link')}
+                              className="inline-flex items-center justify-center gap-1.5 rounded-lg border border-[#101318]/15 px-2.5 py-1.5 text-[11px] font-semibold text-[#101318] hover:border-[#E60066]/45 dark:border-white/15 dark:text-[#F5F5F5]"
+                            >
+                              {copiedShareMode === 'link' ? (
+                                <>
+                                  <Check className="h-3.5 w-3.5 text-emerald-500" />
+                                  <span>تم نسخ الرابط</span>
+                                </>
+                              ) : (
+                                <>
+                                  <Copy className="h-3.5 w-3.5" />
+                                  <span>نسخ الرابط</span>
+                                </>
+                              )}
+                            </button>
+                          </div>
+
+                          {typeof navigator !== 'undefined' && typeof navigator.share === 'function' && (
+                            <button
+                              type="button"
+                              onClick={() => void handleNativeStickyShare()}
+                              className="flex w-full items-center justify-center gap-1.5 rounded-lg bg-[#E60066]/12 px-3 py-1.5 text-[11px] font-bold text-[#C80058] hover:bg-[#E60066]/20 dark:text-[#FF8AB5]"
+                            >
+                              <Share2 className="h-3.5 w-3.5" />
+                              <span>مشاركة عبر تطبيقات الجهاز</span>
+                            </button>
+                          )}
+                        </motion.div>
+                      )}
+                    </AnimatePresence>
+                  </div>
+
+                  <button
+                    type="button"
+                    onClick={() => handleNavigate('wishlist')}
+                    className="group relative inline-flex items-center gap-2 overflow-hidden rounded-lg bg-gradient-to-l from-[#E60066] via-[#EE0C6E] to-[#FF1A75] px-4 py-2 text-xs sm:text-sm font-bold text-white ring-1 ring-[#D4AF65]/40 transition-all duration-200 hover:brightness-110 hover:-translate-y-0.5 active:translate-y-0 active:scale-[0.98] whitespace-nowrap shrink-0 wishlist-btn-pulse"
+                  >
+                    <Sparkles className="h-3.5 w-3.5 text-[#FDE68A] transition-transform duration-200 group-hover:scale-110" />
+                    <span>عرض قائمتي</span>
+                    <span className="font-mono-nums rounded bg-black/25 px-1.5 py-0.5 text-[11px] leading-none text-white tabular-nums">
+                      {wishlistIds.length}
+                    </span>
+                    <ArrowLeft className="h-4 w-4 transition-transform duration-200 group-hover:-translate-x-0.5" />
+                  </button>
+                </div>
               </div>
             </motion.div>
           )}
