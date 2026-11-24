@@ -25,7 +25,7 @@ import type {
 import { parseSeasonKey } from './season';
 
 async function requestJson<T>(url: string, init?: RequestInit): Promise<T> {
-  const res = await fetch(url, init);
+  const res = await fetch(url, { cache: 'no-store', ...init });
   const contentType = res.headers.get('content-type') || '';
   if (!contentType.includes('application/json')) {
     throw new Error(`HTTP ${res.status}`);

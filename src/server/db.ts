@@ -1,3 +1,4 @@
+import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
@@ -174,6 +175,11 @@ db.exec(`
 const settingsCols = db.prepare('PRAGMA table_info(admin_settings)').all() as Array<{ name: string }>;
 if (!settingsCols.some((c) => c.name === 'customized')) {
   db.exec('ALTER TABLE admin_settings ADD COLUMN customized INTEGER NOT NULL DEFAULT 0');
+}
+
+const animeRecordCols = db.prepare('PRAGMA table_info(anime_records)').all() as Array<{ name: string }>;
+if (!animeRecordCols.some((c) => c.name === 'cleared_fields_json')) {
+  db.exec('ALTER TABLE anime_records ADD COLUMN cleared_fields_json TEXT');
 }
 
 const existingSettings = db.prepare('SELECT id FROM admin_settings WHERE id = 1').get();
@@ -503,6 +509,7 @@ export interface StoredAnimeRecordRow {
   last_verified_at: string | null;
   is_custom: number;
   is_deleted: number;
+  cleared_fields_json: string | null;
   updated_at: string;
 }
 
@@ -628,6 +635,7 @@ export function upsertAnimeRecord(input: {
   lastVerifiedAt?: string | null;
   isCustom?: boolean;
   isDeleted?: boolean;
+  clearedFields?: string[];
 }): StoredAnimeRecordRow {
   const existing = getAnimeRecordsForSeason(input.seasonKey).get(input.animeId);
   const now = new Date().toISOString();
@@ -716,6 +724,12 @@ export function upsertAnimeRecord(input: {
       input.isCustom !== undefined ? (input.isCustom ? 1 : 0) : (existing?.is_custom ?? 0),
     is_deleted:
       input.isDeleted !== undefined ? (input.isDeleted ? 1 : 0) : (existing?.is_deleted ?? 0),
+    cleared_fields_json:
+      input.clearedFields !== undefined
+        ? input.clearedFields.length > 0
+          ? JSON.stringify(Array.from(new Set(input.clearedFields)))
+          : null
+        : (existing?.cleared_fields_json ?? null),
     updated_at: now,
   };
 
@@ -728,12 +742,12 @@ export function upsertAnimeRecord(input: {
       episodes, episodes_estimated, source_material, production_status,
       popularity, score, official_site_url, external_links_json, broadcast_override,
       hidden, pinned, review_status, data_source, last_verified_at,
-      is_custom, is_deleted, updated_at
+      is_custom, is_deleted, cleared_fields_json, updated_at
     ) VALUES (
       ?, ?, ?, ?, ?, ?, ?, ?, ?, ?,
       ?, ?, ?, ?, ?, ?, ?, ?, ?, ?,
       ?, ?, ?, ?, ?, ?, ?, ?, ?, ?,
-      ?, ?, ?, ?, ?, ?
+      ?, ?, ?, ?, ?, ?, ?
     )
     ON CONFLICT(season_key, anime_id) DO UPDATE SET
       title_romaji = excluded.title_romaji,
@@ -769,6 +783,7 @@ export function upsertAnimeRecord(input: {
       last_verified_at = excluded.last_verified_at,
       is_custom = excluded.is_custom,
       is_deleted = excluded.is_deleted,
+      cleared_fields_json = excluded.cleared_fields_json,
       updated_at = excluded.updated_at`
   ).run(
     row.season_key,
@@ -806,6 +821,7 @@ export function upsertAnimeRecord(input: {
     row.last_verified_at,
     row.is_custom,
     row.is_deleted,
+    row.cleared_fields_json,
     row.updated_at
   );
 
@@ -1067,6 +1083,35 @@ export function saveSiteConfig(patch: Partial<SiteConfigSettings>): SiteConfigSe
      ON CONFLICT(key) DO UPDATE SET value_json = excluded.value_json, updated_at = excluded.updated_at`
   ).run(JSON.stringify(merged), merged.updatedAt);
   return merged;
+}
+
+let cachedSessionSecret: string | null = null;
+
+export function getOrCreatePersistentSessionSecret(): string {
+  if (cachedSessionSecret) return cachedSessionSecret;
+  const row = db
+    .prepare("SELECT value_json FROM site_cms_store WHERE key = 'session_secret'")
+    .get() as { value_json: string } | undefined;
+  if (row?.value_json) {
+    try {
+      const parsed = JSON.parse(row.value_json) as { secret?: unknown };
+      if (typeof parsed.secret === 'string' && parsed.secret.length >= 32) {
+        cachedSessionSecret = parsed.secret;
+        return cachedSessionSecret;
+      }
+    } catch {
+      // Fall through to regenerate
+    }
+  }
+  const secret = crypto.randomBytes(32).toString('hex');
+  const now = new Date().toISOString();
+  db.prepare(
+    `INSERT INTO site_cms_store (key, value_json, updated_at)
+     VALUES ('session_secret', ?, ?)
+     ON CONFLICT(key) DO UPDATE SET value_json = excluded.value_json, updated_at = excluded.updated_at`
+  ).run(JSON.stringify({ secret }), now);
+  cachedSessionSecret = secret;
+  return secret;
 }
 
 // =========================================================================
@@ -1546,6 +1591,16 @@ export function restoreDatabaseSnapshot(snapshot: {
           links = [];
         }
 
+        let clearedFields: string[] | undefined;
+        try {
+          const parsedCleared = rec.cleared_fields_json ? JSON.parse(rec.cleared_fields_json) : null;
+          if (Array.isArray(parsedCleared)) {
+            clearedFields = parsedCleared.filter((v): v is string => typeof v === 'string');
+          }
+        } catch {
+          clearedFields = undefined;
+        }
+
         upsertAnimeRecord({
           seasonKey: rec.season_key,
           animeId: Number(rec.anime_id),
@@ -1584,6 +1639,7 @@ export function restoreDatabaseSnapshot(snapshot: {
           lastVerifiedAt: rec.last_verified_at,
           isCustom: Boolean(rec.is_custom),
           isDeleted: Boolean(rec.is_deleted),
+          clearedFields,
         });
         restoredRecords++;
       }

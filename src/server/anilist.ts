@@ -333,6 +333,18 @@ export function applyOverrides(items: AnimeItem[], seasonKey: string, includeHid
 
     if (rec) {
       const converted = storedRowToAnimeItem(rec, season, year);
+      let cleared = new Set<string>();
+      if (rec.cleared_fields_json) {
+        try {
+          const parsed = JSON.parse(rec.cleared_fields_json);
+          if (Array.isArray(parsed)) {
+            cleared = new Set(parsed.filter((v): v is string => typeof v === 'string'));
+          }
+        } catch {
+          cleared = new Set();
+        }
+      }
+
       const startDate =
         rec.start_year !== null || rec.start_month !== null || rec.start_day !== null
           ? converted.startDate
@@ -346,22 +358,54 @@ export function applyOverrides(items: AnimeItem[], seasonKey: string, includeHid
         ...nextItem,
         title: {
           romaji: rec.title_romaji ?? nextItem.title.romaji,
-          english: rec.title_english !== null ? rec.title_english : nextItem.title.english,
-          native: rec.title_native !== null ? rec.title_native : nextItem.title.native,
+          english: cleared.has('titleEnglish')
+            ? null
+            : rec.title_english !== null
+              ? rec.title_english
+              : nextItem.title.english,
+          native: cleared.has('titleNative')
+            ? null
+            : rec.title_native !== null
+              ? rec.title_native
+              : nextItem.title.native,
         },
-        arabicTitle: rec.arabic_title !== null ? rec.arabic_title : nextItem.arabicTitle,
-        arabicSynopsis: rec.arabic_synopsis !== null ? rec.arabic_synopsis : nextItem.arabicSynopsis,
-        description: rec.description !== null ? rec.description : nextItem.description,
-        coverImage: rec.cover_image !== null ? rec.cover_image : nextItem.coverImage,
-        bannerImage: rec.banner_image !== null ? rec.banner_image : nextItem.bannerImage,
+        arabicTitle: cleared.has('arabicTitle')
+          ? null
+          : rec.arabic_title !== null
+            ? rec.arabic_title
+            : nextItem.arabicTitle,
+        arabicSynopsis: cleared.has('arabicSynopsis')
+          ? null
+          : rec.arabic_synopsis !== null
+            ? rec.arabic_synopsis
+            : nextItem.arabicSynopsis,
+        description: cleared.has('description')
+          ? null
+          : rec.description !== null
+            ? rec.description
+            : nextItem.description,
+        coverImage: cleared.has('coverImage')
+          ? null
+          : rec.cover_image !== null
+            ? rec.cover_image
+            : nextItem.coverImage,
+        bannerImage: cleared.has('bannerImage')
+          ? null
+          : rec.banner_image !== null
+            ? rec.banner_image
+            : nextItem.bannerImage,
         format: rec.format ?? nextItem.format,
         category: (rec.category as AnimeCategory) || nextItem.category,
-        genres: rec.genres_json ? converted.genres : nextItem.genres,
-        studios: rec.studios_json ? converted.studios : nextItem.studios,
+        genres: rec.genres_json !== null ? converted.genres : nextItem.genres,
+        studios: rec.studios_json !== null ? converted.studios : nextItem.studios,
         startDate,
         datePrecision,
         weekday,
-        episodes: rec.episodes !== null ? rec.episodes : nextItem.episodes,
+        episodes: cleared.has('episodes')
+          ? null
+          : rec.episodes !== null
+            ? rec.episodes
+            : nextItem.episodes,
         episodesEstimated:
           rec.episodes_estimated !== null
             ? Boolean(rec.episodes_estimated)
@@ -370,11 +414,23 @@ export function applyOverrides(items: AnimeItem[], seasonKey: string, includeHid
         productionStatus: rec.production_status ?? nextItem.productionStatus,
         status: rec.production_status ?? nextItem.status,
         popularity: rec.popularity ?? nextItem.popularity,
-        score: rec.score !== null ? rec.score : nextItem.score,
-        officialSiteUrl: rec.official_site_url ?? nextItem.officialSiteUrl,
-        externalLinks: rec.external_links_json ? converted.externalLinks : nextItem.externalLinks,
-        broadcastOverride:
-          rec.broadcast_override !== null ? rec.broadcast_override : nextItem.broadcastOverride,
+        score: cleared.has('score')
+          ? null
+          : rec.score !== null
+            ? rec.score
+            : nextItem.score,
+        officialSiteUrl: cleared.has('officialSiteUrl')
+          ? null
+          : rec.official_site_url !== null
+            ? rec.official_site_url
+            : nextItem.officialSiteUrl,
+        externalLinks:
+          rec.external_links_json !== null ? converted.externalLinks : nextItem.externalLinks,
+        broadcastOverride: cleared.has('broadcastOverride')
+          ? null
+          : rec.broadcast_override !== null
+            ? rec.broadcast_override
+            : nextItem.broadcastOverride,
         hidden: Boolean(rec.hidden),
         pinned: Boolean(rec.pinned),
         reviewStatus: (rec.review_status as ContentReviewStatus) || 'published',

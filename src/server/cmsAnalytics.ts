@@ -26,6 +26,13 @@ export function sanitizeHttpUrl(raw: unknown): string | null {
   if (trimmed.startsWith('data:image/')) {
     return trimmed.length <= 750000 ? trimmed : null;
   }
+  if (
+    ((trimmed.startsWith('/') && !trimmed.startsWith('//')) || trimmed.startsWith('./')) &&
+    !trimmed.includes('..') &&
+    !/[\r\n\0]/.test(trimmed)
+  ) {
+    return trimmed;
+  }
   try {
     const u = new URL(trimmed);
     if (u.protocol === 'https:' || u.protocol === 'http:') {

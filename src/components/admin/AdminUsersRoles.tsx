@@ -1,4 +1,5 @@
 import {
+  AlertCircle,
   Edit3,
   Plus,
   Shield,
@@ -98,6 +99,7 @@ export function AdminUsersRoles({
   const [editPasscode, setEditPasscode] = useState('');
 
   const [deleteTarget, setDeleteTarget] = useState<AdminUserProfile | null>(null);
+  const [modalError, setModalError] = useState<string | null>(null);
 
   const canManage = canManageAdmin(role);
 
@@ -120,6 +122,25 @@ export function AdminUsersRoles({
   const handleCreate = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!canManage) return;
+    setModalError(null);
+    if (newUsername.trim().length < 3) {
+      const msg = 'اسم المستخدم يجب أن يتكون من 3 أحرف على الأقل.';
+      setModalError(msg);
+      onToast('error', msg);
+      return;
+    }
+    if (!newDisplayName.trim()) {
+      const msg = 'يرجى إدخال الاسم المعروض.';
+      setModalError(msg);
+      onToast('error', msg);
+      return;
+    }
+    if (newPasscode.length < 6) {
+      const msg = 'رمز المرور يجب أن يتكون من 6 أحرف على الأقل.';
+      setModalError(msg);
+      onToast('error', msg);
+      return;
+    }
     setSubmitting(true);
     try {
       await createAdminUserApi(token, {
@@ -135,13 +156,16 @@ export function AdminUsersRoles({
       setNewPasscode('');
       await loadUsers();
     } catch (err) {
-      onToast('error', (err as Error).message || 'تعذر إنشاء المستخدم.');
+      const msg = (err as Error).message || 'تعذر إنشاء المستخدم.';
+      setModalError(msg);
+      onToast('error', msg);
     } finally {
       setSubmitting(false);
     }
   };
 
   const openEdit = (u: AdminUserProfile) => {
+    setModalError(null);
     setEditingUser(u);
     setEditDisplayName(u.displayName);
     setEditRole(u.role);
@@ -152,6 +176,19 @@ export function AdminUsersRoles({
   const handleSaveEdit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!editingUser || !canManage) return;
+    setModalError(null);
+    if (!editDisplayName.trim()) {
+      const msg = 'يرجى إدخال الاسم المعروض.';
+      setModalError(msg);
+      onToast('error', msg);
+      return;
+    }
+    if (editPasscode.trim() && editPasscode.trim().length < 6) {
+      const msg = 'رمز المرور الجديد يجب أن يتكون من 6 أحرف على الأقل.';
+      setModalError(msg);
+      onToast('error', msg);
+      return;
+    }
     setSubmitting(true);
     try {
       await updateAdminUserApi(token, editingUser.id, {
@@ -164,7 +201,9 @@ export function AdminUsersRoles({
       setEditingUser(null);
       await loadUsers();
     } catch (err) {
-      onToast('error', (err as Error).message || 'تعذر تحديث الحساب.');
+      const msg = (err as Error).message || 'تعذر تحديث الحساب.';
+      setModalError(msg);
+      onToast('error', msg);
     } finally {
       setSubmitting(false);
     }
@@ -200,7 +239,10 @@ export function AdminUsersRoles({
         {canManage && (
           <button
             type="button"
-            onClick={() => setShowCreate(true)}
+            onClick={() => {
+              setModalError(null);
+              setShowCreate(true);
+            }}
             className="inline-flex items-center gap-2 rounded-lg bg-[#E60066] px-4 py-2 text-xs font-bold text-white hover:bg-[#FF1A75]"
           >
             <Plus className="h-4 w-4" />
@@ -358,6 +400,7 @@ export function AdminUsersRoles({
           className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4 backdrop-blur-sm"
         >
           <form
+            noValidate
             onSubmit={handleCreate}
             onClick={(e) => e.stopPropagation()}
             className="w-full max-w-md rounded-2xl border border-[#101318]/15 bg-white dark:border-white/15 dark:bg-[#181B22] p-6 space-y-4"
@@ -370,6 +413,15 @@ export function AdminUsersRoles({
                 <X className="h-4 w-4 text-[#4B5563] dark:text-[#BEBBB5]" />
               </button>
             </div>
+            {modalError && (
+              <div
+                role="alert"
+                className="flex items-center gap-2 rounded-xl border border-rose-500/45 bg-rose-500/10 px-3 py-2 text-xs font-semibold text-rose-700 dark:text-rose-200"
+              >
+                <AlertCircle className="h-4 w-4 shrink-0 text-rose-500" />
+                <span>{modalError}</span>
+              </div>
+            )}
             <div>
               <label className="mb-1 block text-xs font-semibold text-[#4B5563] dark:text-[#BEBBB5]">
                 اسم المستخدم (أحرف وأرقام بالإنجليزية)
@@ -456,6 +508,7 @@ export function AdminUsersRoles({
           className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4 backdrop-blur-sm"
         >
           <form
+            noValidate
             onSubmit={handleSaveEdit}
             onClick={(e) => e.stopPropagation()}
             className="w-full max-w-md rounded-2xl border border-[#101318]/15 bg-white dark:border-white/15 dark:bg-[#181B22] p-6 space-y-4"
@@ -468,6 +521,15 @@ export function AdminUsersRoles({
                 <X className="h-4 w-4 text-[#4B5563] dark:text-[#BEBBB5]" />
               </button>
             </div>
+            {modalError && (
+              <div
+                role="alert"
+                className="flex items-center gap-2 rounded-xl border border-rose-500/45 bg-rose-500/10 px-3 py-2 text-xs font-semibold text-rose-700 dark:text-rose-200"
+              >
+                <AlertCircle className="h-4 w-4 shrink-0 text-rose-500" />
+                <span>{modalError}</span>
+              </div>
+            )}
             <div>
               <label className="mb-1 block text-xs font-semibold text-[#4B5563] dark:text-[#BEBBB5]">
                 الاسم المعروض

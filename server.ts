@@ -47,6 +47,7 @@ import {
   getAdminSettings,
   getAdminUserById,
   getAdminUserByUsername,
+  getAnimeRecordsForSeason,
   getDatabaseStats,
   getSeasonMeta,
   getSiteConfig,
@@ -179,6 +180,11 @@ function cleanExternalLinks(val: unknown): ExternalLinkItem[] | undefined {
 async function startServer() {
   const app = express();
   app.use(express.json({ limit: '10mb' }));
+  app.use('/api', (_req, res, next) => {
+    res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
+    res.setHeader('Pragma', 'no-cache');
+    next();
+  });
 
   // =========================================================================
   // Public Endpoints
@@ -534,6 +540,28 @@ async function startServer() {
         ? (body.reviewStatus as ContentReviewStatus)
         : 'published';
 
+      const rawCover = typeof body.coverImage === 'string' ? body.coverImage.trim() : '';
+      const coverImage = rawCover ? sanitizeHttpUrl(rawCover) : null;
+      if (rawCover && !coverImage) {
+        res.status(400).json({ error: 'رابط الصورة الرئيسية غير صالح. يجب أن يبدأ بـ http:// أو https:// أو /' });
+        return;
+      }
+
+      const rawBanner = typeof body.bannerImage === 'string' ? body.bannerImage.trim() : '';
+      const bannerImage = rawBanner ? sanitizeHttpUrl(rawBanner) : null;
+      if (rawBanner && !bannerImage) {
+        res.status(400).json({ error: 'رابط صورة الخلفية غير صالح. يجب أن يبدأ بـ http:// أو https:// أو /' });
+        return;
+      }
+
+      const rawOfficialUrl =
+        typeof body.officialSiteUrl === 'string' ? body.officialSiteUrl.trim() : '';
+      const officialSiteUrl = rawOfficialUrl ? sanitizeLinkUrl(rawOfficialUrl) : null;
+      if (rawOfficialUrl && !officialSiteUrl) {
+        res.status(400).json({ error: 'رابط الموقع الرسمي غير صالح. يجب أن يبدأ بـ https:// أو http://' });
+        return;
+      }
+
       upsertAnimeRecord({
         seasonKey: normalizedKey,
         animeId,
@@ -543,8 +571,8 @@ async function startServer() {
         arabicTitle: cleanOptionalText(body.arabicTitle, 250) ?? null,
         arabicSynopsis: cleanOptionalText(body.arabicSynopsis, 2500) ?? null,
         description: cleanOptionalText(body.description, 2500) ?? null,
-        coverImage: sanitizeHttpUrl(body.coverImage),
-        bannerImage: sanitizeHttpUrl(body.bannerImage),
+        coverImage,
+        bannerImage,
         format: cleanOptionalText(body.format, 40) ?? 'TV',
         category,
         genres: cleanStringArray(body.genres) ?? [],
@@ -564,7 +592,7 @@ async function startServer() {
           body.score !== undefined && body.score !== null && body.score !== ''
             ? Math.min(100, Math.max(0, Number(body.score)))
             : null,
-        officialSiteUrl: sanitizeLinkUrl(body.officialSiteUrl),
+        officialSiteUrl,
         externalLinks: cleanExternalLinks(body.externalLinks) ?? [],
         broadcastOverride: cleanOptionalText(body.broadcastOverride, 120) ?? null,
         hidden: Boolean(body.hidden),
@@ -574,6 +602,7 @@ async function startServer() {
         lastVerifiedAt: new Date().toISOString(),
         isCustom: true,
         isDeleted: false,
+        clearedFields: [],
       });
 
       const snap = getLocalSeasonSnapshot(normalizedKey, true);
@@ -647,6 +676,139 @@ async function startServer() {
         cleanOptionalText(body.titleEnglish, 250) ??
         'Untitled Anime';
 
+      let nextCoverImage: string | null | undefined =
+        targetSeasonKey !== normalizedKey ? existingItem?.coverImage : undefined;
+      if (body.coverImage !== undefined) {
+        const rawCover = typeof body.coverImage === 'string' ? body.coverImage.trim() : '';
+        if (rawCover) {
+          const parsedCover = sanitizeHttpUrl(rawCover);
+          if (!parsedCover) {
+            res.status(400).json({
+              error: 'رابط الصورة الرئيسية غير صالح. يجب أن يبدأ بـ http:// أو https:// أو /',
+            });
+            return;
+          }
+          nextCoverImage = parsedCover;
+        } else {
+          nextCoverImage = null;
+        }
+      }
+
+      let nextBannerImage: string | null | undefined =
+        targetSeasonKey !== normalizedKey ? existingItem?.bannerImage : undefined;
+      if (body.bannerImage !== undefined) {
+        const rawBanner = typeof body.bannerImage === 'string' ? body.bannerImage.trim() : '';
+        if (rawBanner) {
+          const parsedBanner = sanitizeHttpUrl(rawBanner);
+          if (!parsedBanner) {
+            res.status(400).json({
+              error: 'رابط صورة الخلفية غير صالح. يجب أن يبدأ بـ http:// أو https:// أو /',
+            });
+            return;
+          }
+          nextBannerImage = parsedBanner;
+        } else {
+          nextBannerImage = null;
+        }
+      }
+
+      let nextOfficialSiteUrl: string | null | undefined =
+        targetSeasonKey !== normalizedKey ? existingItem?.officialSiteUrl : undefined;
+      if (body.officialSiteUrl !== undefined) {
+        const rawSite =
+          typeof body.officialSiteUrl === 'string' ? body.officialSiteUrl.trim() : '';
+        if (rawSite) {
+          const parsedSite = sanitizeLinkUrl(rawSite);
+          if (!parsedSite) {
+            res.status(400).json({
+              error: 'رابط الموقع الرسمي غير صالح. يجب أن يبدأ بـ https:// أو http://',
+            });
+            return;
+          }
+          nextOfficialSiteUrl = parsedSite;
+        } else {
+          nextOfficialSiteUrl = null;
+        }
+      }
+
+      const nextTitleEnglish =
+        body.titleEnglish !== undefined
+          ? cleanOptionalText(body.titleEnglish, 250)
+          : targetSeasonKey !== normalizedKey
+            ? existingItem?.title.english
+            : undefined;
+      const nextTitleNative =
+        body.titleNative !== undefined
+          ? cleanOptionalText(body.titleNative, 250)
+          : targetSeasonKey !== normalizedKey
+            ? existingItem?.title.native
+            : undefined;
+      const nextArabicTitle =
+        body.arabicTitle !== undefined
+          ? cleanOptionalText(body.arabicTitle, 250)
+          : targetSeasonKey !== normalizedKey
+            ? existingItem?.arabicTitle
+            : undefined;
+      const nextArabicSynopsis =
+        body.arabicSynopsis !== undefined
+          ? cleanOptionalText(body.arabicSynopsis, 2500)
+          : targetSeasonKey !== normalizedKey
+            ? existingItem?.arabicSynopsis
+            : undefined;
+      const nextDescription =
+        body.description !== undefined
+          ? cleanOptionalText(body.description, 2500)
+          : targetSeasonKey !== normalizedKey
+            ? existingItem?.description
+            : undefined;
+      const nextEpisodes =
+        body.episodes !== undefined
+          ? body.episodes !== null && body.episodes !== ''
+            ? Math.max(1, Number(body.episodes) || 1)
+            : null
+          : undefined;
+      const nextScore =
+        body.score !== undefined
+          ? body.score !== null && body.score !== ''
+            ? Math.min(100, Math.max(0, Number(body.score)))
+            : null
+          : undefined;
+      const nextBroadcastOverride =
+        body.broadcastOverride !== undefined
+          ? cleanOptionalText(body.broadcastOverride, 120)
+          : undefined;
+
+      const existingRecord = getAnimeRecordsForSeason(targetSeasonKey).get(animeId);
+      const clearedSet = new Set<string>();
+      if (existingRecord?.cleared_fields_json) {
+        try {
+          const parsed = JSON.parse(existingRecord.cleared_fields_json);
+          if (Array.isArray(parsed)) {
+            for (const entry of parsed) {
+              if (typeof entry === 'string') clearedSet.add(entry);
+            }
+          }
+        } catch {
+          // Ignore malformed legacy value
+        }
+      }
+      const syncClearedFlag = (field: string, nextVal: unknown) => {
+        if (nextVal === undefined) return;
+        if (nextVal === null) clearedSet.add(field);
+        else clearedSet.delete(field);
+      };
+      syncClearedFlag('titleEnglish', nextTitleEnglish);
+      syncClearedFlag('titleNative', nextTitleNative);
+      syncClearedFlag('arabicTitle', nextArabicTitle);
+      syncClearedFlag('arabicSynopsis', nextArabicSynopsis);
+      syncClearedFlag('description', nextDescription);
+      syncClearedFlag('coverImage', nextCoverImage);
+      syncClearedFlag('bannerImage', nextBannerImage);
+      syncClearedFlag('episodes', nextEpisodes);
+      syncClearedFlag('score', nextScore);
+      syncClearedFlag('officialSiteUrl', nextOfficialSiteUrl);
+      syncClearedFlag('broadcastOverride', nextBroadcastOverride);
+
       upsertAnimeRecord({
         seasonKey: targetSeasonKey,
         animeId,
@@ -656,48 +818,13 @@ async function startServer() {
             : targetSeasonKey !== normalizedKey
               ? existingItem?.title.romaji
               : undefined,
-        titleEnglish:
-          body.titleEnglish !== undefined
-            ? cleanOptionalText(body.titleEnglish, 250)
-            : targetSeasonKey !== normalizedKey
-              ? existingItem?.title.english
-              : undefined,
-        titleNative:
-          body.titleNative !== undefined
-            ? cleanOptionalText(body.titleNative, 250)
-            : targetSeasonKey !== normalizedKey
-              ? existingItem?.title.native
-              : undefined,
-        arabicTitle:
-          body.arabicTitle !== undefined
-            ? cleanOptionalText(body.arabicTitle, 250)
-            : targetSeasonKey !== normalizedKey
-              ? existingItem?.arabicTitle
-              : undefined,
-        arabicSynopsis:
-          body.arabicSynopsis !== undefined
-            ? cleanOptionalText(body.arabicSynopsis, 2500)
-            : targetSeasonKey !== normalizedKey
-              ? existingItem?.arabicSynopsis
-              : undefined,
-        description:
-          body.description !== undefined
-            ? cleanOptionalText(body.description, 2500)
-            : targetSeasonKey !== normalizedKey
-              ? existingItem?.description
-              : undefined,
-        coverImage:
-          body.coverImage !== undefined
-            ? sanitizeHttpUrl(body.coverImage)
-            : targetSeasonKey !== normalizedKey
-              ? existingItem?.coverImage
-              : undefined,
-        bannerImage:
-          body.bannerImage !== undefined
-            ? sanitizeHttpUrl(body.bannerImage)
-            : targetSeasonKey !== normalizedKey
-              ? existingItem?.bannerImage
-              : undefined,
+        titleEnglish: nextTitleEnglish,
+        titleNative: nextTitleNative,
+        arabicTitle: nextArabicTitle,
+        arabicSynopsis: nextArabicSynopsis,
+        description: nextDescription,
+        coverImage: nextCoverImage,
+        bannerImage: nextBannerImage,
         format:
           body.format !== undefined
             ? cleanOptionalText(body.format, 40)
@@ -730,12 +857,7 @@ async function startServer() {
             : startDatePayload
               ? deriveWeekday(startDatePayload.startDate, existingItem?.nextAiringAt ?? null)
               : undefined,
-        episodes:
-          body.episodes !== undefined
-            ? body.episodes !== null && body.episodes !== ''
-              ? Math.max(1, Number(body.episodes) || 1)
-              : null
-            : undefined,
+        episodes: nextEpisodes,
         episodesEstimated:
           body.episodesEstimated !== undefined ? Boolean(body.episodesEstimated) : undefined,
         sourceMaterial:
@@ -746,20 +868,11 @@ async function startServer() {
           body.productionStatus !== undefined
             ? cleanOptionalText(body.productionStatus, 40)
             : undefined,
-        score:
-          body.score !== undefined
-            ? body.score !== null && body.score !== ''
-              ? Math.min(100, Math.max(0, Number(body.score)))
-              : null
-            : undefined,
-        officialSiteUrl:
-          body.officialSiteUrl !== undefined ? sanitizeLinkUrl(body.officialSiteUrl) : undefined,
+        score: nextScore,
+        officialSiteUrl: nextOfficialSiteUrl,
         externalLinks:
           body.externalLinks !== undefined ? cleanExternalLinks(body.externalLinks) : undefined,
-        broadcastOverride:
-          body.broadcastOverride !== undefined
-            ? cleanOptionalText(body.broadcastOverride, 120)
-            : undefined,
+        broadcastOverride: nextBroadcastOverride,
         hidden: typeof body.hidden === 'boolean' ? body.hidden : undefined,
         pinned: typeof body.pinned === 'boolean' ? body.pinned : undefined,
         reviewStatus:
@@ -770,6 +883,7 @@ async function startServer() {
         lastVerifiedAt: new Date().toISOString(),
         isCustom: targetSeasonKey !== normalizedKey ? true : existingItem?.isCustom,
         isDeleted: false,
+        clearedFields: Array.from(clearedSet),
       });
 
       if (targetSeasonKey !== normalizedKey) {
@@ -972,14 +1086,45 @@ async function startServer() {
         broadcastOverride?: string | null;
       };
 
+      const ovArabicTitle = cleanOptionalText(body.arabicTitle, 200);
+      const ovArabicSynopsis = cleanOptionalText(body.arabicSynopsis, 1200);
+      const ovBroadcast = cleanOptionalText(body.broadcastOverride, 120);
+
+      const existingRecord = getAnimeRecordsForSeason(normalizedKey).get(animeId);
+      const clearedSet = new Set<string>();
+      if (existingRecord?.cleared_fields_json) {
+        try {
+          const parsed = JSON.parse(existingRecord.cleared_fields_json);
+          if (Array.isArray(parsed)) {
+            for (const entry of parsed) {
+              if (typeof entry === 'string') clearedSet.add(entry);
+            }
+          }
+        } catch {
+          // Ignore malformed legacy value
+        }
+      }
+      if (ovArabicTitle !== undefined) {
+        if (ovArabicTitle === null) clearedSet.add('arabicTitle');
+        else clearedSet.delete('arabicTitle');
+      }
+      if (ovArabicSynopsis !== undefined) {
+        if (ovArabicSynopsis === null) clearedSet.add('arabicSynopsis');
+        else clearedSet.delete('arabicSynopsis');
+      }
+      if (ovBroadcast !== undefined) {
+        if (ovBroadcast === null) clearedSet.add('broadcastOverride');
+        else clearedSet.delete('broadcastOverride');
+      }
+
       const saved = upsertAnimeOverride({
         seasonKey: normalizedKey,
         animeId,
         hidden: typeof body.hidden === 'boolean' ? body.hidden : undefined,
         pinned: typeof body.pinned === 'boolean' ? body.pinned : undefined,
-        arabicTitle: cleanOptionalText(body.arabicTitle, 200),
-        arabicSynopsis: cleanOptionalText(body.arabicSynopsis, 1200),
-        broadcastOverride: cleanOptionalText(body.broadcastOverride, 120),
+        arabicTitle: ovArabicTitle,
+        arabicSynopsis: ovArabicSynopsis,
+        broadcastOverride: ovBroadcast,
       });
 
       upsertAnimeRecord({
@@ -987,9 +1132,10 @@ async function startServer() {
         animeId,
         hidden: typeof body.hidden === 'boolean' ? body.hidden : undefined,
         pinned: typeof body.pinned === 'boolean' ? body.pinned : undefined,
-        arabicTitle: cleanOptionalText(body.arabicTitle, 200),
-        arabicSynopsis: cleanOptionalText(body.arabicSynopsis, 1200),
-        broadcastOverride: cleanOptionalText(body.broadcastOverride, 120),
+        arabicTitle: ovArabicTitle,
+        arabicSynopsis: ovArabicSynopsis,
+        broadcastOverride: ovBroadcast,
+        clearedFields: Array.from(clearedSet),
       });
 
       recordActivityLog({

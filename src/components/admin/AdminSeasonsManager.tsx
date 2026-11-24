@@ -1,4 +1,5 @@
 import {
+  AlertCircle,
   Archive,
   CalendarDays,
   CheckCircle2,
@@ -112,6 +113,7 @@ export function AdminSeasonsManager({
   const [editVotingEnd, setEditVotingEnd] = useState('');
   const [editArchived, setEditArchived] = useState(false);
   const [savingEdit, setSavingEdit] = useState(false);
+  const [modalError, setModalError] = useState<string | null>(null);
 
   // Calendar / Timeline View
   const [calendarSeasonKey, setCalendarSeasonKey] = useState(activeSeasonKey);
@@ -157,6 +159,7 @@ export function AdminSeasonsManager({
   }, [tab, calendarSeasonKey, token]);
 
   const openEditModal = (s: AdminSeasonEnriched) => {
+    setModalError(null);
     setEditing(s);
     setEditLabelAr(s.labelAr);
     setEditLabelEn(s.labelEn);
@@ -170,11 +173,19 @@ export function AdminSeasonsManager({
   const handleCreate = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!canManage) return;
+    setModalError(null);
+    const yr = Number(newYear);
+    if (!Number.isInteger(yr) || yr < 2020 || yr > 2040) {
+      const msg = 'يرجى إدخال سنة صالحة بين 2020 و 2040.';
+      setModalError(msg);
+      onToast('error', msg);
+      return;
+    }
     setCreating(true);
     try {
       await createAdminSeason(token, {
         seasonName: newSeasonName,
-        year: Number(newYear),
+        year: yr,
         labelAr: newLabelAr.trim() || undefined,
         labelEn: newLabelEn.trim() || undefined,
         status: newStatus,
@@ -188,7 +199,9 @@ export function AdminSeasonsManager({
       await loadSeasons();
       onSeasonChanged();
     } catch (err) {
-      onToast('error', (err as Error).message || 'تعذر إنشاء الموسم.');
+      const msg = (err as Error).message || 'تعذر إنشاء الموسم.';
+      setModalError(msg);
+      onToast('error', msg);
     } finally {
       setCreating(false);
     }
@@ -197,6 +210,13 @@ export function AdminSeasonsManager({
   const handleSaveEdit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!editing || !canEdit) return;
+    setModalError(null);
+    if (!editLabelAr.trim() || !editLabelEn.trim()) {
+      const msg = 'يرجى إدخال الاسم بالعربية والإنجليزية للموسم.';
+      setModalError(msg);
+      onToast('error', msg);
+      return;
+    }
     setSavingEdit(true);
     try {
       await updateAdminSeason(token, editing.seasonKey, {
@@ -213,7 +233,9 @@ export function AdminSeasonsManager({
       await loadSeasons();
       onSeasonChanged();
     } catch (err) {
-      onToast('error', (err as Error).message || 'تعذر حفظ تعديلات الموسم.');
+      const msg = (err as Error).message || 'تعذر حفظ تعديلات الموسم.';
+      setModalError(msg);
+      onToast('error', msg);
     } finally {
       setSavingEdit(false);
     }
@@ -330,7 +352,10 @@ export function AdminSeasonsManager({
           {canManage && (
             <button
               type="button"
-              onClick={() => setShowCreate(true)}
+              onClick={() => {
+                setModalError(null);
+                setShowCreate(true);
+              }}
               className="inline-flex items-center gap-2 rounded-lg bg-[#E60066] px-4 py-2 text-xs font-bold text-white hover:bg-[#FF1A75]"
             >
               <Plus className="h-4 w-4" />
@@ -602,6 +627,7 @@ export function AdminSeasonsManager({
           className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4 backdrop-blur-sm"
         >
           <form
+            noValidate
             onSubmit={handleCreate}
             onClick={(e) => e.stopPropagation()}
             className="w-full max-w-lg rounded-2xl border border-[#101318]/15 bg-white dark:border-white/15 dark:bg-[#181B22] p-6 space-y-4"
@@ -614,6 +640,16 @@ export function AdminSeasonsManager({
                 <X className="h-4 w-4 text-[#4B5563] dark:text-[#BEBBB5]" />
               </button>
             </div>
+
+            {modalError && (
+              <div
+                role="alert"
+                className="flex items-center gap-2 rounded-xl border border-rose-500/45 bg-rose-500/10 px-3 py-2 text-xs font-semibold text-rose-700 dark:text-rose-200"
+              >
+                <AlertCircle className="h-4 w-4 shrink-0 text-rose-500" />
+                <span>{modalError}</span>
+              </div>
+            )}
 
             <div className="grid grid-cols-2 gap-3">
               <div>
@@ -741,6 +777,7 @@ export function AdminSeasonsManager({
           className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4 backdrop-blur-sm"
         >
           <form
+            noValidate
             onSubmit={handleSaveEdit}
             onClick={(e) => e.stopPropagation()}
             className="w-full max-w-lg rounded-2xl border border-[#101318]/15 bg-white dark:border-white/15 dark:bg-[#181B22] p-6 space-y-4"
@@ -753,6 +790,16 @@ export function AdminSeasonsManager({
                 <X className="h-4 w-4 text-[#4B5563] dark:text-[#BEBBB5]" />
               </button>
             </div>
+
+            {modalError && (
+              <div
+                role="alert"
+                className="flex items-center gap-2 rounded-xl border border-rose-500/45 bg-rose-500/10 px-3 py-2 text-xs font-semibold text-rose-700 dark:text-rose-200"
+              >
+                <AlertCircle className="h-4 w-4 shrink-0 text-rose-500" />
+                <span>{modalError}</span>
+              </div>
+            )}
 
             <div className="grid grid-cols-2 gap-3">
               <div>

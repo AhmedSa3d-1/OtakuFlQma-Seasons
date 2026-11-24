@@ -62,13 +62,18 @@ export function AdminSettingsPanel({
   const handleSave = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!settings || !config || !canManage) return;
+    const days = Number(config.notifyUpcomingDays);
+    if (!Number.isInteger(days) || days < 1 || days > 90) {
+      onToast('error', 'عدد أيام التنبيه قبل العرض يجب أن يكون بين 1 و 90.');
+      return;
+    }
     setSaving(true);
     try {
       const res = await saveAdminSettingsApi(token, {
         activeSeason: settings.activeSeason,
         nextSeason: settings.nextSeason,
         customLogoUrl: settings.customLogoUrl,
-        siteConfig: config,
+        siteConfig: { ...config, notifyUpcomingDays: days },
       });
       setSettings(res.settings);
       if (res.siteConfig) setConfig(res.siteConfig);
@@ -90,7 +95,7 @@ export function AdminSettingsPanel({
   if (!settings || !config) return null;
 
   return (
-    <form onSubmit={handleSave} className="space-y-6">
+    <form noValidate onSubmit={handleSave} className="space-y-6">
       <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
         <div>
           <h2 className="font-display text-xl font-bold text-[#101318] dark:text-[#F5F5F5]">

@@ -1,4 +1,5 @@
 import {
+  AlertCircle,
   CheckCircle2,
   ChevronLeft,
   ChevronRight,
@@ -168,6 +169,46 @@ function itemToForm(
   };
 }
 
+function normalizeOptionalUrl(
+  raw: string,
+  options: { allowRelative?: boolean; fieldLabel: string }
+): { value: string | null; error?: string } {
+  const trimmed = raw.trim();
+  if (!trimmed) return { value: null };
+  if (trimmed.startsWith('data:image/')) {
+    return options.allowRelative
+      ? { value: trimmed }
+      : { value: null, error: `${options.fieldLabel}: يجب أن يكون رابطًا يبدأ بـ https:// أو http://` };
+  }
+  if (
+    options.allowRelative &&
+    ((trimmed.startsWith('/') && !trimmed.startsWith('//')) || trimmed.startsWith('./')) &&
+    !trimmed.includes('..')
+  ) {
+    return { value: trimmed };
+  }
+  const hasScheme = /^[a-zA-Z][a-zA-Z0-9+.-]*:/.test(trimmed);
+  const candidate =
+    !hasScheme && /^[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}(\/.*)?$/.test(trimmed)
+      ? `https://${trimmed}`
+      : trimmed;
+  try {
+    const parsed = new URL(candidate);
+    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+      return {
+        value: null,
+        error: `${options.fieldLabel}: يجب أن يبدأ الرابط بـ https:// أو http://`,
+      };
+    }
+    return { value: parsed.toString() };
+  } catch {
+    return {
+      value: null,
+      error: `${options.fieldLabel}: صيغة الرابط غير صحيحة (مثال: https://example.com)`,
+    };
+  }
+}
+
 const PAGE_SIZE = 15;
 
 export function AdminAnimeManager({
@@ -195,6 +236,7 @@ export function AdminAnimeManager({
   const [bulkMoveTarget, setBulkMoveTarget] = useState(initialSeasonKey);
 
   const [formState, setFormState] = useState<AnimeFormState | null>(null);
+  const [formError, setFormError] = useState<string | null>(null);
   const [savingForm, setSavingForm] = useState(false);
 
   const [inspectedItem, setInspectedItem] = useState<AnimeItem | null>(null);
@@ -242,6 +284,7 @@ export function AdminAnimeManager({
     const target = items.find((i) => i.id === initialFocusAnimeId);
     if (target) {
       lastFocusedRef.current = focusKey;
+      setFormError(null);
       setFormState(itemToForm(target, seasonKey, 'edit'));
     }
   }, [initialFocusAnimeId, items, seasonKey]);
@@ -325,6 +368,135 @@ export function AdminAnimeManager({
   const handleSaveForm = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!formState || !allowEdit) return;
+    setFormError(null);
+
+    const hasAnyTitle = Boolean(
+      formState.arabicTitle.trim() ||
+        formState.titleEnglish.trim() ||
+        formState.titleRomaji.trim()
+    );
+    if (!hasAnyTitle) {
+      const msg = 'يرجى إدخال اسم الأنمي (بالعربية أو الإنجليزية أو الروماجي) قبل الحفظ.';
+      setFormError(msg);
+      onNotify(msg, 'error');
+      return;
+    }
+
+    const coverCheck = normalizeOptionalUrl(formState.coverImage, {
+      allowRelative: true,
+      fieldLabel: 'رابط الصورة الرئيسية',
+    });
+    if (coverCheck.error) {
+      setFormError(coverCheck.error);
+      onNotify(coverCheck.error, 'error');
+      return;
+    }
+
+    const bannerCheck = normalizeOptionalUrl(formState.bannerImage, {
+      allowRelative: true,
+      fieldLabel: 'رابط صورة الخلفية',
+    });
+    if (bannerCheck.error) {
+      setFormError(bannerCheck.error);
+      onNotify(bannerCheck.error, 'error');
+      return;
+    }
+
+    const siteCheck = normalizeOptionalUrl(formState.officialSiteUrl, {
+      allowRelative: false,
+      fieldLabel: 'رابط الموقع الرسمي',
+    });
+    if (siteCheck.error) {
+      setFormError(siteCheck.error);
+      onNotify(siteCheck.error, 'error');
+      return;
+    }
+
+    const cleanedExternalLinks: ExternalLinkItem[] = [];
+    for (let i = 0; i < formState.externalLinks.length; i++) {
+      const lnk = formState.externalLinks[i];
+      const lbl = lnk.label.trim();
+      const rawUrl = lnk.url.trim();
+      if (!lbl && !rawUrl) continue;
+      if (!lbl || !rawUrl) {
+        const msg = `الرابط الخارجي رقم ${i + 1}: يجب إدخال اسم المصدر والرابط معًا أو حذفه.`;
+        setFormError(msg);
+        onNotify(msg, 'error');
+        return;
+      }
+      const checked = normalizeOptionalUrl(rawUrl, {
+        allowRelative: false,
+        fieldLabel: `الرابط الخارجي (${lbl})`,
+      });
+      if (checked.error || !checked.value) {
+        const msg = checked.error || `الرابط الخارجي (${lbl}) غير صالح.`;
+        setFormError(msg);
+        onNotify(msg, 'error');
+        return;
+      }
+      cleanedExternalLinks.push({ label: lbl, url: checked.value });
+    }
+
+    let parsedEpisodes: number | null = null;
+    if (formState.episodes.trim() !== '') {
+      const epNum = Number(formState.episodes.trim());
+      if (!Number.isInteger(epNum) || epNum < 1) {
+        const msg = 'عدد الحلقات يجب أن يكون رقمًا صحيحًا (1 فأكثر).';
+        setFormError(msg);
+        onNotify(msg, 'error');
+        return;
+      }
+      parsedEpisodes = epNum;
+    }
+
+    let parsedScore: number | null = null;
+    if (formState.score.trim() !== '') {
+      const scNum = Number(formState.score.trim());
+      if (!Number.isFinite(scNum) || scNum < 0 || scNum > 100) {
+        const msg = 'التقييم يجب أن يكون رقمًا بين 0 و 100.';
+        setFormError(msg);
+        onNotify(msg, 'error');
+        return;
+      }
+      parsedScore = scNum;
+    }
+
+    let parsedYear: number | null = null;
+    if (formState.startYear.trim() !== '') {
+      const yNum = Number(formState.startYear.trim());
+      if (!Number.isInteger(yNum) || yNum < 1970 || yNum > 2040) {
+        const msg = 'سنة العرض يجب أن تكون بين 1970 و 2040.';
+        setFormError(msg);
+        onNotify(msg, 'error');
+        return;
+      }
+      parsedYear = yNum;
+    }
+
+    let parsedMonth: number | null = null;
+    if (formState.startMonth.trim() !== '') {
+      const mNum = Number(formState.startMonth.trim());
+      if (!Number.isInteger(mNum) || mNum < 1 || mNum > 12) {
+        const msg = 'الشهر يجب أن يكون رقمًا بين 1 و 12.';
+        setFormError(msg);
+        onNotify(msg, 'error');
+        return;
+      }
+      parsedMonth = mNum;
+    }
+
+    let parsedDay: number | null = null;
+    if (formState.startDay.trim() !== '') {
+      const dNum = Number(formState.startDay.trim());
+      if (!Number.isInteger(dNum) || dNum < 1 || dNum > 31) {
+        const msg = 'اليوم يجب أن يكون رقمًا بين 1 و 31.';
+        setFormError(msg);
+        onNotify(msg, 'error');
+        return;
+      }
+      parsedDay = dNum;
+    }
+
     setSavingForm(true);
 
     const payload: AnimeUpsertPayload = {
@@ -335,8 +507,8 @@ export function AdminAnimeManager({
         formState.arabicTitle.trim(),
       titleNative: formState.titleNative.trim() || null,
       arabicTitle: formState.arabicTitle.trim() || null,
-      coverImage: formState.coverImage.trim() || null,
-      bannerImage: formState.bannerImage.trim() || null,
+      coverImage: coverCheck.value,
+      bannerImage: bannerCheck.value,
       arabicSynopsis: formState.arabicSynopsis.trim() || null,
       description: formState.description.trim() || null,
       category: formState.category,
@@ -349,18 +521,18 @@ export function AdminAnimeManager({
         .split(/[,،]/)
         .map((s) => s.trim())
         .filter(Boolean),
-      episodes: formState.episodes ? Number(formState.episodes) : null,
-      episodesEstimated: !formState.episodes,
-      startYear: formState.startYear ? Number(formState.startYear) : null,
-      startMonth: formState.startMonth ? Number(formState.startMonth) : null,
-      startDay: formState.startDay ? Number(formState.startDay) : null,
+      episodes: parsedEpisodes,
+      episodesEstimated: parsedEpisodes === null,
+      startYear: parsedYear,
+      startMonth: parsedMonth,
+      startDay: parsedDay,
       weekday: formState.weekday,
       broadcastOverride: formState.broadcastOverride.trim() || null,
       sourceMaterial: formState.sourceMaterial,
       productionStatus: formState.productionStatus,
-      officialSiteUrl: formState.officialSiteUrl.trim() || null,
-      externalLinks: formState.externalLinks.filter((l) => l.label.trim() && l.url.trim()),
-      score: formState.score ? Number(formState.score) : null,
+      officialSiteUrl: siteCheck.value,
+      externalLinks: cleanedExternalLinks,
+      score: parsedScore,
       reviewStatus: formState.reviewStatus,
       pinned: formState.pinned,
       hidden: formState.hidden,
@@ -368,8 +540,9 @@ export function AdminAnimeManager({
     };
 
     try {
+      const targetSeason = formState.targetSeasonKey || seasonKey;
       if (formState.mode === 'create' || formState.mode === 'clone') {
-        await createAdminAnime(token, formState.targetSeasonKey, {
+        await createAdminAnime(token, targetSeason, {
           ...payload,
           clonedFromId: formState.mode === 'clone' ? 1 : undefined,
         });
@@ -383,11 +556,18 @@ export function AdminAnimeManager({
         await updateAdminAnime(token, seasonKey, formState.animeId, payload);
         onNotify('تم حفظ تعديلات الأنمي بنجاح.', 'success');
       }
+      setFormError(null);
       setFormState(null);
-      await loadSeason();
+      if (targetSeason !== seasonKey) {
+        setSeasonKey(targetSeason);
+      } else {
+        await loadSeason();
+      }
       onDataChanged();
     } catch (err) {
-      onNotify((err as Error).message, 'error');
+      const msg = (err as Error).message || 'تعذر حفظ البيانات. حاول مرة أخرى.';
+      setFormError(msg);
+      onNotify(msg, 'error');
     } finally {
       setSavingForm(false);
     }
@@ -553,7 +733,10 @@ export function AdminAnimeManager({
           {allowEdit && (
             <button
               type="button"
-              onClick={() => setFormState(createEmptyForm(seasonKey))}
+              onClick={() => {
+                setFormError(null);
+                setFormState(createEmptyForm(seasonKey));
+              }}
               className="inline-flex items-center gap-1.5 rounded-lg bg-[#E60066] px-4 py-2 text-xs sm:text-sm font-bold text-white hover:bg-[#FF1A75] min-h-[38px]"
             >
               <Plus className="h-4 w-4" />
@@ -737,7 +920,10 @@ export function AdminAnimeManager({
             {allowEdit && (
               <button
                 type="button"
-                onClick={() => setFormState(createEmptyForm(seasonKey))}
+                onClick={() => {
+                  setFormError(null);
+                  setFormState(createEmptyForm(seasonKey));
+                }}
                 className="inline-flex items-center gap-1.5 rounded-lg bg-[#E60066] px-4 py-2 text-xs font-bold text-white"
               >
                 <Plus className="h-4 w-4" />
@@ -893,7 +1079,10 @@ export function AdminAnimeManager({
 
                               <button
                                 type="button"
-                                onClick={() => setFormState(itemToForm(item, seasonKey, 'edit'))}
+                                onClick={() => {
+                                  setFormError(null);
+                                  setFormState(itemToForm(item, seasonKey, 'edit'));
+                                }}
                                 title="تعديل كامل"
                                 aria-label={`تعديل ${primary}`}
                                 className="rounded-md p-1.5 text-[#4B5563] hover:bg-[#EFF1F5] hover:text-[#9A721E] dark:text-[#BEBBB5] dark:hover:bg-white/10 dark:hover:text-[#D4AF65]"
@@ -903,7 +1092,10 @@ export function AdminAnimeManager({
 
                               <button
                                 type="button"
-                                onClick={() => setFormState(itemToForm(item, seasonKey, 'clone'))}
+                                onClick={() => {
+                                  setFormError(null);
+                                  setFormState(itemToForm(item, seasonKey, 'clone'));
+                                }}
                                 title="استنساخ سجل مشابه"
                                 aria-label={`استنساخ ${primary}`}
                                 className="rounded-md p-1.5 text-[#4B5563] hover:bg-[#EFF1F5] hover:text-[#101318] dark:text-[#BEBBB5] dark:hover:bg-white/10 dark:hover:text-[#F5F5F5]"
@@ -919,10 +1111,14 @@ export function AdminAnimeManager({
                                 <button
                                   type="button"
                                   onClick={async () => {
-                                    await resetAnimeOverrideApi(token, seasonKey, item.id);
-                                    await loadSeason();
-                                    onDataChanged();
-                                    onNotify('تمت استعادة البيانات الأصلية.', 'success');
+                                    try {
+                                      await resetAnimeOverrideApi(token, seasonKey, item.id);
+                                      await loadSeason();
+                                      onDataChanged();
+                                      onNotify('تمت استعادة البيانات الأصلية.', 'success');
+                                    } catch (err) {
+                                      onNotify((err as Error).message || 'تعذر استعادة البيانات الأصلية.', 'error');
+                                    }
                                   }}
                                   title="استعادة الأصل"
                                   aria-label={`استعادة الأصل ${primary}`}
@@ -993,6 +1189,7 @@ export function AdminAnimeManager({
           className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-3 sm:p-5 backdrop-blur-sm"
         >
           <form
+            noValidate
             onSubmit={handleSaveForm}
             className="w-full max-w-4xl max-h-[92vh] overflow-y-auto rounded-2xl border border-[#101318]/15 bg-white dark:border-white/15 dark:bg-[#181B22] p-5 sm:p-6 space-y-5"
           >
@@ -1009,13 +1206,26 @@ export function AdminAnimeManager({
               </h3>
               <button
                 type="button"
-                onClick={() => setFormState(null)}
+                onClick={() => {
+                  setFormError(null);
+                  setFormState(null);
+                }}
                 aria-label="إغلاق النافذة"
                 className="rounded-lg p-1.5 text-[#4B5563] hover:text-[#101318] dark:text-[#BEBBB5] dark:hover:text-[#F5F5F5]"
               >
                 <X className="h-5 w-5" />
               </button>
             </div>
+
+            {formError && (
+              <div
+                role="alert"
+                className="flex items-center gap-2 rounded-xl border border-rose-500/45 bg-rose-500/10 px-4 py-2.5 text-xs font-semibold text-rose-700 dark:text-rose-200"
+              >
+                <AlertCircle className="h-4 w-4 shrink-0 text-rose-500" />
+                <span>{formError}</span>
+              </div>
+            )}
 
             {/* Titles & Images */}
             <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
@@ -1258,7 +1468,7 @@ export function AdminAnimeManager({
                   type="number"
                   min={0}
                   max={100}
-                  step="0.5"
+                  step="any"
                   value={formState.score}
                   onChange={(e) => setFormState({ ...formState, score: e.target.value })}
                   placeholder="مثال: 84"
@@ -1501,10 +1711,23 @@ export function AdminAnimeManager({
               </label>
             </div>
 
+            {formError && (
+              <div
+                role="alert"
+                className="flex items-center gap-2 rounded-xl border border-rose-500/45 bg-rose-500/10 px-4 py-2.5 text-xs font-semibold text-rose-700 dark:text-rose-200"
+              >
+                <AlertCircle className="h-4 w-4 shrink-0 text-rose-500" />
+                <span>{formError}</span>
+              </div>
+            )}
+
             <div className="flex items-center justify-end gap-3 pt-2">
               <button
                 type="button"
-                onClick={() => setFormState(null)}
+                onClick={() => {
+                  setFormError(null);
+                  setFormState(null);
+                }}
                 className="rounded-lg border border-[#101318]/15 px-4 py-2 text-xs sm:text-sm text-[#4B5563] dark:border-white/15 dark:text-[#BEBBB5]"
               >
                 إلغاء

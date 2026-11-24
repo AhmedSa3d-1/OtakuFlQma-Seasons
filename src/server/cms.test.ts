@@ -8,14 +8,17 @@ import {
   verifyAdminTokenSession,
   verifyPasscodeHash,
 } from './auth';
+import { applyOverrides } from './anilist';
 import { isValidHttpLink, sanitizeHttpUrl, sanitizeLinkUrl } from './cmsAnalytics';
 import {
   createAdminUser,
   db,
   deleteAdminUserById,
   getAnimeRecordsForSeason,
+  getOrCreatePersistentSessionSecret,
   isSeasonVotingOpenNow,
   markAnimeDeleted,
+  upsertAnimeOverride,
   upsertAnimeRecord,
 } from './db';
 
@@ -30,13 +33,19 @@ test('escapeCsvCell neutralizes spreadsheet formula prefixes and escapes quotes'
 test('sanitizeHttpUrl & sanitizeLinkUrl block dangerous schemes and validate HTTP/HTTPS', () => {
   assert.equal(sanitizeLinkUrl('https://anilist.co/anime/123'), 'https://anilist.co/anime/123');
   assert.equal(sanitizeHttpUrl('http://example.com'), 'http://example.com/');
+  assert.equal(sanitizeHttpUrl('/images/custom-poster.jpg'), '/images/custom-poster.jpg');
   assert.equal(sanitizeLinkUrl('javascript:alert(1)'), null);
   assert.equal(sanitizeLinkUrl('data:text/html,<script>alert(1)</script>'), null);
   assert.equal(isValidHttpLink('https://otakuflqma.example.com'), true);
   assert.equal(isValidHttpLink('javascript:void(0)'), false);
 });
 
-test('passcode hashing and HMAC token verification enforce RBAC properly', () => {
+test('passcode hashing and HMAC token verification enforce RBAC properly and use persistent secret', () => {
+  const secret1 = getOrCreatePersistentSessionSecret();
+  const secret2 = getOrCreatePersistentSessionSecret();
+  assert.ok(secret1.length >= 32);
+  assert.equal(secret1, secret2);
+
   const hash = hashPasscode('secret-pass-99');
   assert.equal(verifyPasscodeHash('secret-pass-99', hash), true);
   assert.equal(verifyPasscodeHash('wrong-pass', hash), false);
@@ -121,6 +130,7 @@ test('SQLite DB CRUD for custom anime records and RBAC users cleans up cleanly',
     assert.equal(afterMark?.is_deleted, 1);
   } finally {
     db.prepare('DELETE FROM anime_records WHERE anime_id = ?').run(testAnimeId);
+    db.prepare('DELETE FROM anime_overrides WHERE anime_id = ?').run(testAnimeId);
   }
 
   const createdUser = createAdminUser({
@@ -135,3 +145,85 @@ test('SQLite DB CRUD for custom anime records and RBAC users cleans up cleanly',
     deleteAdminUserById(createdUser.id);
   }
 });
+
+test('applyOverrides persists arabicTitle edits and respects explicit clearedFields without reverting to base/override', () => {
+  const testAnimeId = 999_888_778;
+  const seasonKey = 'WINTER_2027';
+  const baseItem = {
+    id: testAnimeId,
+    title: {
+      romaji: 'Seeded Regression Anime',
+      english: 'Seeded Regression Anime EN',
+      native: '回帰テスト',
+    },
+    arabicTitle: 'عنوان مبدئي قديم',
+    arabicSynopsis: 'نبذة مبدئية قديمة',
+    description: 'Original description',
+    format: 'TV',
+    category: 'new' as const,
+    genres: ['Action'],
+    studios: ['Studio Test'],
+    startDate: { year: 2027, month: 1, day: 10 },
+    datePrecision: 'exact' as const,
+    weekday: 'sunday' as const,
+    episodes: 12,
+    episodesEstimated: false,
+    season: 'WINTER' as const,
+    seasonYear: 2027,
+    status: 'NOT_YET_RELEASED',
+    coverImage: 'https://example.com/cover.jpg',
+    bannerImage: 'https://example.com/banner.jpg',
+    popularity: 1000,
+    nextAiringAt: null,
+    hidden: false,
+    pinned: false,
+    broadcastOverride: null,
+  };
+
+  try {
+    upsertAnimeRecord({
+      seasonKey,
+      animeId: testAnimeId,
+      arabicTitle: 'الاسم العربي المعدل الجديد',
+      arabicSynopsis: 'نبذة عربية محدثة من لوحة الإدارة',
+      clearedFields: [],
+    });
+
+    const afterAdd = applyOverrides([baseItem], seasonKey, true).find((i) => i.id === testAnimeId);
+    assert.ok(afterAdd);
+    assert.equal(afterAdd.arabicTitle, 'الاسم العربي المعدل الجديد');
+    assert.equal(afterAdd.arabicSynopsis, 'نبذة عربية محدثة من لوحة الإدارة');
+
+    upsertAnimeOverride({
+      seasonKey,
+      animeId: testAnimeId,
+      arabicTitle: 'قيمة قديمة في overrides',
+    });
+    upsertAnimeRecord({
+      seasonKey,
+      animeId: testAnimeId,
+      arabicTitle: null,
+      clearedFields: ['arabicTitle'],
+    });
+
+    const afterClear = applyOverrides([baseItem], seasonKey, true).find((i) => i.id === testAnimeId);
+    assert.ok(afterClear);
+    assert.equal(afterClear.arabicTitle, null);
+    assert.equal(afterClear.arabicSynopsis, 'نبذة عربية محدثة من لوحة الإدارة');
+
+    upsertAnimeRecord({
+      seasonKey,
+      animeId: testAnimeId,
+      arabicTitle: 'الاسم العربي بعد الاستعادة',
+      clearedFields: [],
+    });
+
+    const afterRestore = applyOverrides([baseItem], seasonKey, true).find((i) => i.id === testAnimeId);
+    assert.ok(afterRestore);
+    assert.equal(afterRestore.arabicTitle, 'الاسم العربي بعد الاستعادة');
+  } finally {
+    db.prepare('DELETE FROM anime_records WHERE anime_id = ?').run(testAnimeId);
+    db.prepare('DELETE FROM anime_overrides WHERE anime_id = ?').run(testAnimeId);
+  }
+});
+

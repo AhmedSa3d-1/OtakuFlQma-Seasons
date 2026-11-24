@@ -1,4 +1,4 @@
-import { ArrowLeft, ExternalLink, Megaphone, X } from 'lucide-react';
+import { ArrowLeft, ExternalLink, Megaphone, Sparkles, X } from 'lucide-react';
 import { AnimatePresence, motion, MotionConfig } from 'motion/react';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { AboutSection } from './components/AboutSection';
@@ -85,7 +85,13 @@ export default function App() {
   const [communityStats, setCommunityStats] = useState<CommunityStats>(EMPTY_COMMUNITY);
   const [communityNotice, setCommunityNotice] = useState<string | null>(null);
 
-  const [adminToken, setAdminToken] = useState<string | null>(null);
+  const [adminToken, setAdminToken] = useState<string | null>(() => {
+    try {
+      return window.sessionStorage.getItem('otakuflqma_admin_token');
+    } catch {
+      return null;
+    }
+  });
   const [previewMode, setPreviewMode] = useState(false);
   const [seasonReloadTick, setSeasonReloadTick] = useState(0);
   const [theme, setTheme] = useState<ThemeMode>(() => loadThemePreference());
@@ -313,6 +319,15 @@ export default function App() {
 
   const handleAdminTokenChange = useCallback((tok: string | null) => {
     setAdminToken(tok);
+    try {
+      if (tok) {
+        window.sessionStorage.setItem('otakuflqma_admin_token', tok);
+      } else {
+        window.sessionStorage.removeItem('otakuflqma_admin_token');
+      }
+    } catch {
+      // Ignore storage access restrictions
+    }
     if (!tok) setPreviewMode(false);
   }, []);
 
@@ -496,31 +511,55 @@ export default function App() {
         </main>
 
         {/* Compact Sticky Selection Bar (<= 15% mobile height) */}
-        {showStickyWishlistBar && (
-          <div
-            data-testid="sticky-wishlist-bar"
-            className="sticky bottom-0 z-30 border-t border-[#E60066]/35 glass-surface"
-          >
-            <div className="mx-auto flex h-14 max-w-7xl items-center justify-between gap-4 px-4 sm:px-6 lg:px-8">
-              <p className="text-sm font-semibold text-[#101318] dark:text-[#F5F5F5] truncate">
-                تم اختيار{' '}
-                <span className="font-mono-nums font-bold text-[#C80058] dark:text-[#FF1A75] tabular-nums">
-                  {wishlistIds.length}
-                </span>{' '}
-                أنمي لموسم {currentSeasonOption.labelAr}
-              </p>
+        <AnimatePresence>
+          {showStickyWishlistBar && (
+            <motion.div
+              key="sticky-wishlist-bar"
+              data-testid="sticky-wishlist-bar"
+              initial={{ y: 20, opacity: 0 }}
+              animate={{ y: 0, opacity: 1 }}
+              exit={{ y: 20, opacity: 0 }}
+              transition={{ duration: 0.25, ease: 'easeOut' }}
+              className="sticky bottom-0 z-30 border-t border-[#E60066]/45 glass-surface wishlist-bar-pulse"
+            >
+              <div
+                aria-hidden="true"
+                className="pointer-events-none absolute inset-x-0 top-0 h-[1px] bg-gradient-to-r from-transparent via-[#FF1A75]/75 to-transparent"
+              />
+              <div className="mx-auto flex h-14 max-w-7xl items-center justify-between gap-3 sm:gap-4 px-4 sm:px-6 lg:px-8">
+                <div className="flex min-w-0 items-center gap-2.5">
+                  <span
+                    aria-hidden="true"
+                    className="relative flex h-2.5 w-2.5 shrink-0 items-center justify-center"
+                  >
+                    <span className="absolute inline-flex h-full w-full rounded-full bg-[#FF1A75]/65 motion-safe:animate-ping [animation-duration:2.6s]" />
+                    <span className="relative inline-flex h-2 w-2 rounded-full bg-[#E60066] dark:bg-[#FF1A75]" />
+                  </span>
+                  <p className="text-xs sm:text-sm font-semibold text-[#101318] dark:text-[#F5F5F5] truncate">
+                    تم اختيار{' '}
+                    <span className="font-mono-nums font-bold text-[#C80058] dark:text-[#FF1A75] tabular-nums">
+                      {wishlistIds.length}
+                    </span>{' '}
+                    أنمي لموسم {currentSeasonOption.labelAr}
+                  </p>
+                </div>
 
-              <button
-                type="button"
-                onClick={() => handleNavigate('wishlist')}
-                className="inline-flex items-center gap-2 rounded-lg bg-[#E60066] px-4 py-2 text-xs sm:text-sm font-bold text-white shadow-[inset_0_1px_0_0_rgba(255,255,255,0.2)] hover:bg-[#FF1A75] whitespace-nowrap shrink-0"
-              >
-                <span>عرض قائمتي</span>
-                <ArrowLeft className="h-4 w-4" />
-              </button>
-            </div>
-          </div>
-        )}
+                <button
+                  type="button"
+                  onClick={() => handleNavigate('wishlist')}
+                  className="group relative inline-flex items-center gap-2 overflow-hidden rounded-lg bg-gradient-to-l from-[#E60066] via-[#EE0C6E] to-[#FF1A75] px-4 py-2 text-xs sm:text-sm font-bold text-white ring-1 ring-[#D4AF65]/40 transition-all duration-200 hover:brightness-110 hover:-translate-y-0.5 active:translate-y-0 active:scale-[0.98] whitespace-nowrap shrink-0 wishlist-btn-pulse"
+                >
+                  <Sparkles className="h-3.5 w-3.5 text-[#FDE68A] transition-transform duration-200 group-hover:scale-110" />
+                  <span>عرض قائمتي</span>
+                  <span className="font-mono-nums rounded bg-black/25 px-1.5 py-0.5 text-[11px] leading-none text-white tabular-nums">
+                    {wishlistIds.length}
+                  </span>
+                  <ArrowLeft className="h-4 w-4 transition-transform duration-200 group-hover:-translate-x-0.5" />
+                </button>
+              </div>
+            </motion.div>
+          )}
+        </AnimatePresence>
 
         {/* Quiet Editorial Footer */}
         <footer className="bg-[#F6F7F9] dark:bg-[#101318] transition-colors duration-200">

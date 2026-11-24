@@ -6,19 +6,18 @@ import {
   createAdminUser,
   getAdminUserById,
   getAdminUserByUsername,
+  getOrCreatePersistentSessionSecret,
   getStoredPasscodeHash,
   saveAdminPasscodeHash,
   updateAdminUserRecord,
 } from './db';
-
-const EPHEMERAL_SECRET = crypto.randomBytes(32).toString('hex');
 
 export interface AuthenticatedRequest extends Request {
   adminUser?: AdminSessionUser;
 }
 
 function getSigningSecret(): string {
-  return process.env.SESSION_SECRET || EPHEMERAL_SECRET;
+  return process.env.SESSION_SECRET || getOrCreatePersistentSessionSecret();
 }
 
 export function hasEnvPasscode(): boolean {

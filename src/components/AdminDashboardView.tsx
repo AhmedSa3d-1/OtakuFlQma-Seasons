@@ -304,6 +304,7 @@ export function AdminDashboardView({
     return (
       <section className="mx-auto max-w-md px-4 py-14 sm:py-20">
         <form
+          noValidate
           onSubmit={handleAuthSubmit}
           className="rounded-2xl border border-[#101318]/12 bg-white dark:border-white/12 dark:bg-[#181B22] surface-elevated p-6 sm:p-8 space-y-5"
         >
@@ -674,26 +675,31 @@ export function AdminDashboardView({
             </div>
           </header>
 
-          {/* Global Toast */}
+          {/* Global Floating Toast (stays visible above z-50 modals) */}
           {toast && (
-            <div className="px-4 pt-3 sm:px-6">
+            <div className="fixed top-4 left-4 right-4 sm:right-auto sm:w-full sm:max-w-md z-[80]">
               <div
                 role="status"
-                className={`flex items-center justify-between gap-3 rounded-xl border px-4 py-2.5 text-xs font-semibold ${
+                className={`flex items-center justify-between gap-3 rounded-xl border px-4 py-3 text-xs font-semibold shadow-2xl backdrop-blur-md ${
                   toast.type === 'success'
-                    ? 'border-emerald-500/35 bg-emerald-500/10 text-emerald-800 dark:text-emerald-200'
-                    : 'border-rose-500/40 bg-rose-500/10 text-rose-800 dark:text-rose-200'
+                    ? 'border-emerald-500/45 bg-emerald-50/95 text-emerald-900 dark:bg-emerald-950/95 dark:text-emerald-100'
+                    : 'border-rose-500/50 bg-rose-50/95 text-rose-900 dark:bg-rose-950/95 dark:text-rose-100'
                 }`}
               >
                 <span className="flex items-center gap-2">
                   {toast.type === 'success' ? (
-                    <CheckCircle2 className="h-4 w-4 text-emerald-500" />
+                    <CheckCircle2 className="h-4 w-4 shrink-0 text-emerald-500" />
                   ) : (
-                    <AlertCircle className="h-4 w-4 text-rose-500" />
+                    <AlertCircle className="h-4 w-4 shrink-0 text-rose-500" />
                   )}
-                  {toast.text}
+                  <span>{toast.text}</span>
                 </span>
-                <button type="button" onClick={() => setToast(null)}>
+                <button
+                  type="button"
+                  onClick={() => setToast(null)}
+                  aria-label="إغلاق التنبيه"
+                  className="rounded p-0.5 hover:bg-black/10 dark:hover:bg-white/10"
+                >
                   <X className="h-3.5 w-3.5" />
                 </button>
               </div>
