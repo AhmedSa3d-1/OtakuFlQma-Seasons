@@ -9,6 +9,8 @@ import {
   parseSeasonKey,
 } from './season';
 import {
+  extractUniqueFormats,
+  extractUniqueStudios,
   filterAndSortAnime,
   getDisplayTitle,
   moveWishlistItem,
@@ -177,5 +179,62 @@ test('filterAndSortAnime supports releaseDate and title sorting while preserving
     sortBy: 'title',
   });
   assert.deepEqual(byTitle.map((i) => i.id), [3, 2, 1]);
+});
+
+test('filterAndSortAnime filters by studio, format, and releaseStatus and extracts unique lists', () => {
+  const items = [
+    makeAnime({ id: 1, studios: ['Madhouse'], format: 'TV', datePrecision: 'exact' }),
+    makeAnime({
+      id: 2,
+      studios: ['MAPPA'],
+      format: 'MOVIE',
+      startDate: { year: 2027, month: 4, day: null },
+      datePrecision: 'month',
+    }),
+    makeAnime({
+      id: 3,
+      studios: ['Bones'],
+      format: 'ONA',
+      startDate: { year: null, month: null, day: null },
+      datePrecision: 'tba',
+    }),
+    makeAnime({ id: 4, studios: ['Hidden Studio'], format: 'OVA', hidden: true }),
+  ];
+
+  assert.deepEqual(extractUniqueStudios(items), ['Bones', 'Madhouse', 'MAPPA']);
+  assert.deepEqual(extractUniqueFormats(items), ['MOVIE', 'ONA', 'TV']);
+
+  assert.deepEqual(
+    filterAndSortAnime(items, {
+      category: 'all',
+      genre: 'all',
+      weekday: 'all',
+      studio: 'MAPPA',
+      search: '',
+    }).map((i) => i.id),
+    [2]
+  );
+
+  assert.deepEqual(
+    filterAndSortAnime(items, {
+      category: 'all',
+      genre: 'all',
+      weekday: 'all',
+      format: 'ONA',
+      search: '',
+    }).map((i) => i.id),
+    [3]
+  );
+
+  assert.deepEqual(
+    filterAndSortAnime(items, {
+      category: 'all',
+      genre: 'all',
+      weekday: 'all',
+      releaseStatus: 'estimated',
+      search: '',
+    }).map((i) => i.id),
+    [2]
+  );
 });
 

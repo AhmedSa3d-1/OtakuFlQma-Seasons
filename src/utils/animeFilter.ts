@@ -1,11 +1,16 @@
 import type { AnimeCategory, AnimeItem, WeekdayKey } from '../types/anime';
+import { getReleaseStatusMeta } from './season';
 
 export type AnimeSortBy = 'popularity' | 'releaseDate' | 'title';
+export type ReleaseStatusFilter = 'all' | 'official' | 'estimated' | 'tba';
 
 export interface AnimeFilterCriteria {
   category: 'all' | AnimeCategory;
   genre: string;
   weekday: 'all' | WeekdayKey;
+  studio?: string;
+  format?: string;
+  releaseStatus?: ReleaseStatusFilter;
   search: string;
   includeHidden?: boolean;
   sortBy?: AnimeSortBy;
@@ -27,6 +32,9 @@ export function filterAndSortAnime(
   criteria: AnimeFilterCriteria
 ): AnimeItem[] {
   const q = criteria.search.trim().toLowerCase();
+  const studioFilter = criteria.studio ?? 'all';
+  const formatFilter = criteria.format ?? 'all';
+  const releaseStatusFilter = criteria.releaseStatus ?? 'all';
 
   const filtered = items.filter((item) => {
     if (!criteria.includeHidden && item.hidden) {
@@ -40,6 +48,22 @@ export function filterAndSortAnime(
     }
     if (criteria.weekday !== 'all' && item.weekday !== criteria.weekday) {
       return false;
+    }
+    if (studioFilter !== 'all' && !item.studios.includes(studioFilter)) {
+      return false;
+    }
+    if (formatFilter !== 'all' && (item.format || '') !== formatFilter) {
+      return false;
+    }
+    if (releaseStatusFilter !== 'all') {
+      const meta = getReleaseStatusMeta(
+        item.startDate,
+        item.datePrecision,
+        item.broadcastOverride
+      );
+      if (meta.statusKind !== releaseStatusFilter) {
+        return false;
+      }
     }
     if (q.length > 0) {
       const haystacks = [
@@ -86,6 +110,27 @@ export function extractUniqueGenres(items: AnimeItem[]): string[] {
     for (const g of item.genres) {
       set.add(g);
     }
+  }
+  return Array.from(set).sort((a, b) => a.localeCompare(b));
+}
+
+export function extractUniqueStudios(items: AnimeItem[]): string[] {
+  const set = new Set<string>();
+  for (const item of items) {
+    if (item.hidden) continue;
+    for (const s of item.studios) {
+      const trimmed = s.trim();
+      if (trimmed) set.add(trimmed);
+    }
+  }
+  return Array.from(set).sort((a, b) => a.localeCompare(b));
+}
+
+export function extractUniqueFormats(items: AnimeItem[]): string[] {
+  const set = new Set<string>();
+  for (const item of items) {
+    if (item.hidden) continue;
+    if (item.format) set.add(item.format);
   }
   return Array.from(set).sort((a, b) => a.localeCompare(b));
 }

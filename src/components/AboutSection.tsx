@@ -51,7 +51,7 @@ export function AboutSection({ siteContent, onStartSelecting }: AboutSectionProp
             <h2 className="font-display text-2xl font-bold leading-snug text-[#101318] dark:text-[#F5F5F5] sm:text-3xl text-balance">
               {title}
             </h2>
-            <p className="text-sm leading-relaxed text-[#4B5563] dark:text-[#BEBBB5] sm:text-base">
+            <p className="text-sm leading-relaxed text-[#4B5563] dark:text-[#A5A7AE] sm:text-base">
               {description}
             </p>
             <div className="pt-1">
@@ -80,7 +80,7 @@ export function AboutSection({ siteContent, onStartSelecting }: AboutSectionProp
                   <h3 className="font-display text-base font-bold text-[#101318] dark:text-[#F5F5F5] transition-colors duration-150 group-hover:text-[#E60066] dark:group-hover:text-[#FF1A75]">
                     {item.title}
                   </h3>
-                  <p className="text-sm leading-relaxed text-[#4B5563] dark:text-[#BEBBB5]">
+                  <p className="text-sm leading-relaxed text-[#4B5563] dark:text-[#A5A7AE]">
                     {item.description}
                   </p>
                 </div>

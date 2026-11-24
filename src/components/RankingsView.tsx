@@ -1,5 +1,5 @@
-import { Download, Image as ImageIcon, RefreshCw, Trophy } from 'lucide-react';
-import { useEffect, useState } from 'react';
+import { Download, Image as ImageIcon, RefreshCw, Search, Trophy } from 'lucide-react';
+import { useEffect, useMemo, useState } from 'react';
 import type { CommunityStats } from '../types/anime';
 import { fetchCommunityStats } from '../utils/api';
 import { renderCommunityRankingsCanvas } from '../utils/canvasRenderer';
@@ -19,6 +19,7 @@ export function RankingsView({
   const [seasonKey, setSeasonKey] = useState(initialSeasonKey);
   const [stats, setStats] = useState<CommunityStats | null>(null);
   const [loading, setLoading] = useState(true);
+  const [query, setQuery] = useState('');
   const [graphicFormat, setGraphicFormat] = useState<'post_1080x1350' | 'story_1080x1920'>(
     'post_1080x1350'
   );
@@ -79,8 +80,20 @@ export function RankingsView({
 
   const top3 = stats?.allRankings.slice(0, 3) ?? [];
 
+  const filteredRankings = useMemo(() => {
+    const list = stats?.allRankings ?? [];
+    const q = query.trim().toLowerCase();
+    if (!q) return list;
+    return list.filter((entry) => {
+      const title = (entry.anime?.title || '').toLowerCase();
+      const english = (entry.anime?.englishTitle || '').toLowerCase();
+      const studio = (entry.anime?.studios?.[0] || '').toLowerCase();
+      return title.includes(q) || english.includes(q) || studio.includes(q);
+    });
+  }, [stats, query]);
+
   return (
-    <section className="mx-auto max-w-7xl px-4 py-10 sm:px-6 lg:px-8 space-y-10">
+    <section className="mx-auto max-w-7xl px-4 py-10 sm:px-6 lg:px-8 space-y-8">
       {/* Header */}
       <div className="flex flex-col gap-4 border-b border-[#101318]/10 dark:border-white/[0.08] pb-6 md:flex-row md:items-end md:justify-between">
         <div className="space-y-1.5">
@@ -91,7 +104,7 @@ export function RankingsView({
           <h2 className="font-display text-2xl font-bold text-[#101318] dark:text-[#F5F5F5] sm:text-3xl">
             ترتيب الأنميات الأكثر انتظارًا
           </h2>
-          <p className="text-sm text-[#4B5563] dark:text-[#BEBBB5]">
+          <p className="text-sm text-[#4B5563] dark:text-[#A5A7AE]">
             تحديث تلقائي كل 15 ثانية · آخر تحديث:{' '}
             <span className="font-mono-nums text-[#101318] dark:text-[#F5F5F5]">
               {stats?.lastUpdatedAt
@@ -102,6 +115,11 @@ export function RankingsView({
                 : 'بانتظار مشاركات'}
             </span>
           </p>
+          {stats?.votingOpen === false && (
+            <p className="text-xs font-semibold text-amber-700 dark:text-amber-300">
+              التصويت لموسم {selectedSeason.labelAr} مغلق حاليًا وتُعرض النتائج النهائية.
+            </p>
+          )}
         </div>
 
         <div className="flex flex-wrap items-center gap-3">
@@ -112,7 +130,7 @@ export function RankingsView({
             id="rankings-season-select"
             value={seasonKey}
             onChange={(e) => setSeasonKey(e.target.value)}
-            className="rounded-lg border border-[#101318]/15 bg-white px-3.5 py-2.5 text-sm font-medium text-[#101318] dark:border-white/15 dark:bg-[#181B22] dark:text-[#F5F5F5] min-h-[44px]"
+            className="rounded-lg border border-[#101318]/15 bg-white px-3.5 py-2.5 text-sm font-medium text-[#101318] dark:border-white/[0.1] dark:bg-[#181B22] dark:text-[#F5F5F5] min-h-[44px]"
           >
             {seasons.map((s) => (
               <option key={s.key} value={s.key}>
@@ -124,7 +142,7 @@ export function RankingsView({
           <button
             type="button"
             onClick={() => loadStats(seasonKey)}
-            className="inline-flex items-center gap-2 rounded-lg border border-[#101318]/15 bg-white px-4 py-2.5 text-sm font-medium text-[#101318] hover:border-[#9A721E]/70 dark:border-white/15 dark:bg-[#181B22] dark:text-[#F5F5F5] dark:hover:border-[#D4AF65]/60 min-h-[44px]"
+            className="inline-flex items-center gap-2 rounded-lg border border-[#101318]/15 bg-white px-4 py-2.5 text-sm font-medium text-[#101318] hover:border-[#9A721E]/70 dark:border-white/[0.1] dark:bg-[#181B22] dark:text-[#F5F5F5] dark:hover:border-[#D4AF65]/60 min-h-[44px]"
           >
             <RefreshCw className="h-4 w-4" />
             <span>تحديث</span>
@@ -135,11 +153,11 @@ export function RankingsView({
       {loading ? (
         <div className="h-64 animate-pulse rounded-2xl bg-[#EFF1F5] dark:bg-[#181B22]" />
       ) : !stats || stats.allRankings.length === 0 ? (
-        <div className="rounded-2xl border border-[#101318]/10 bg-white dark:border-white/10 dark:bg-[#181B22] p-12 text-center space-y-2">
+        <div className="rounded-2xl border border-[#101318]/10 bg-white dark:border-white/[0.08] dark:bg-[#181B22] p-12 text-center space-y-2">
           <p className="font-display text-lg font-bold text-[#101318] dark:text-[#F5F5F5]">
             لا توجد بيانات تصويت مسجلة لموسم {selectedSeason.labelAr} بعد
           </p>
-          <p className="text-sm text-[#4B5563] dark:text-[#BEBBB5]">
+          <p className="text-sm text-[#4B5563] dark:text-[#A5A7AE]">
             تُحتسب النتائج فور قيام أي زائر بإضافة أنمي إلى قائمته الخاصة دون أي بيانات وهمية.
           </p>
         </div>
@@ -152,8 +170,8 @@ export function RankingsView({
                 key={entry.animeId}
                 className={`flex items-center gap-4 rounded-2xl border p-4 surface-elevated ${
                   entry.rank === 1
-                    ? 'border-[#9A721E]/60 bg-white dark:border-[#D4AF65]/70 dark:bg-[#1E222B]'
-                    : 'border-[#E60066]/35 bg-white dark:border-[#E60066]/45 dark:bg-[#181B22]'
+                    ? 'border-[#9A721E]/60 bg-white dark:border-[#D4AF65]/65 dark:bg-[#222630]'
+                    : 'border-[#E60066]/35 bg-white dark:border-[#E60066]/40 dark:bg-[#181B22]'
                 }`}
               >
                 <div className="relative h-28 w-20 shrink-0 overflow-hidden rounded-lg bg-[#EFF1F5] dark:bg-[#101318]">
@@ -174,7 +192,13 @@ export function RankingsView({
                   <h3 className="font-display text-base font-bold text-[#101318] dark:text-[#F5F5F5] line-clamp-2">
                     {entry.anime?.title || `عمل رقم ${entry.animeId}`}
                   </h3>
-                  <p className="font-mono-nums text-xs text-[#4B5563] dark:text-[#BEBBB5] tabular-nums">
+                  <div className="h-1.5 w-full overflow-hidden rounded-full bg-[#101318]/10 dark:bg-white/10">
+                    <div
+                      className="h-full rounded-full bg-gradient-to-l from-[#E60066] to-[#FF1A75]"
+                      style={{ width: `${Math.min(100, entry.percentage)}%` }}
+                    />
+                  </div>
+                  <p className="font-mono-nums text-xs text-[#4B5563] dark:text-[#A5A7AE] tabular-nums">
                     {entry.count} اختيار · {entry.percentage}% من المشاركين
                   </p>
                 </div>
@@ -183,48 +207,70 @@ export function RankingsView({
           </div>
 
           {/* Full Ranking List */}
-          <div className="overflow-hidden rounded-2xl border border-[#101318]/10 bg-white dark:border-white/[0.09] dark:bg-[#181B22] surface-elevated">
-            <div className="border-b border-[#101318]/10 dark:border-white/10 px-5 py-4 flex items-center justify-between text-xs text-[#4B5563] dark:text-[#BEBBB5]">
-              <span>الترتيب الكامل ({stats.allRankings.length} عمل)</span>
-              <span className="font-mono-nums tabular-nums">
-                {stats.totalParticipants} مشارك · {stats.totalSelections} اختيار
-              </span>
+          <div className="overflow-hidden rounded-2xl border border-[#101318]/10 bg-white dark:border-white/[0.08] dark:bg-[#181B22] surface-elevated">
+            <div className="border-b border-[#101318]/10 dark:border-white/[0.08] px-5 py-4 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between text-xs text-[#4B5563] dark:text-[#A5A7AE]">
+              <div className="flex flex-wrap items-center gap-3">
+                <span className="font-semibold text-[#101318] dark:text-[#F5F5F5]">
+                  الترتيب الكامل ({stats.allRankings.length} عمل)
+                </span>
+                <span className="font-mono-nums tabular-nums">
+                  {stats.totalParticipants} مشارك · {stats.totalSelections} اختيار
+                </span>
+              </div>
+
+              <div className="relative w-full sm:w-64">
+                <Search className="pointer-events-none absolute right-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-[#4B5563] dark:text-[#A5A7AE]" />
+                <input
+                  type="search"
+                  value={query}
+                  onChange={(e) => setQuery(e.target.value)}
+                  placeholder="ابحث في الترتيب..."
+                  aria-label="ابحث في ترتيب الأنميات"
+                  className="w-full rounded-lg border border-[#101318]/12 bg-[#F6F7F9] py-2 pr-9 pl-3 text-xs text-[#101318] placeholder-[#6B7280] dark:border-white/[0.1] dark:bg-[#101318] dark:text-[#F5F5F5] focus:border-[#E60066] focus:outline-none"
+                />
+              </div>
             </div>
 
-            <div className="divide-y divide-[#101318]/10 dark:divide-white/10">
-              {stats.allRankings.map((entry) => (
-                <div key={entry.animeId} className="flex items-center gap-4 px-5 py-3.5">
-                  <span className="font-mono-nums w-10 text-base font-bold text-[#9A721E] dark:text-[#D4AF65] tabular-nums">
-                    #{entry.rank}
-                  </span>
-                  <div className="h-14 w-10 shrink-0 overflow-hidden rounded bg-[#EFF1F5] dark:bg-[#101318]">
-                    {entry.anime?.coverImage && (
-                      <img
-                        src={entry.anime.coverImage}
-                        alt={entry.anime.title}
-                        referrerPolicy="no-referrer"
-                        className="h-full w-full object-cover object-top"
-                      />
-                    )}
+            <div className="divide-y divide-[#101318]/10 dark:divide-white/[0.08]">
+              {filteredRankings.length === 0 ? (
+                <p className="px-5 py-8 text-center text-sm text-[#4B5563] dark:text-[#A5A7AE]">
+                  لا توجد نتائج مطابقة للبحث في الترتيب.
+                </p>
+              ) : (
+                filteredRankings.map((entry) => (
+                  <div key={entry.animeId} className="flex items-center gap-4 px-5 py-3.5">
+                    <span className="font-mono-nums w-10 text-base font-bold text-[#9A721E] dark:text-[#D4AF65] tabular-nums">
+                      #{entry.rank}
+                    </span>
+                    <div className="h-14 w-10 shrink-0 overflow-hidden rounded bg-[#EFF1F5] dark:bg-[#101318]">
+                      {entry.anime?.coverImage && (
+                        <img
+                          src={entry.anime.coverImage}
+                          alt={entry.anime.title}
+                          referrerPolicy="no-referrer"
+                          className="h-full w-full object-cover object-top"
+                        />
+                      )}
+                    </div>
+                    <div className="min-w-0 flex-1 space-y-1">
+                      <p className="font-display text-sm font-bold text-[#101318] dark:text-[#F5F5F5] truncate">
+                        {entry.anime?.title || `عمل رقم ${entry.animeId}`}
+                      </p>
+                      <p className="text-xs text-[#4B5563] dark:text-[#A5A7AE] truncate">
+                        {entry.anime?.studios?.[0] || entry.anime?.format || 'أنمي موسمي'}
+                      </p>
+                    </div>
+                    <div className="text-left shrink-0">
+                      <p className="font-mono-nums text-sm font-bold text-[#101318] dark:text-[#F5F5F5] tabular-nums">
+                        {entry.percentage}%
+                      </p>
+                      <p className="font-mono-nums text-xs text-[#4B5563] dark:text-[#A5A7AE] tabular-nums">
+                        {entry.count} اختيار
+                      </p>
+                    </div>
                   </div>
-                  <div className="min-w-0 flex-1">
-                    <p className="font-display text-sm font-bold text-[#101318] dark:text-[#F5F5F5] truncate">
-                      {entry.anime?.title || `عمل رقم ${entry.animeId}`}
-                    </p>
-                    <p className="text-xs text-[#4B5563] dark:text-[#BEBBB5] truncate">
-                      {entry.anime?.studios?.[0] || entry.anime?.format || 'أنمي موسمي'}
-                    </p>
-                  </div>
-                  <div className="text-left shrink-0">
-                    <p className="font-mono-nums text-sm font-bold text-[#101318] dark:text-[#F5F5F5] tabular-nums">
-                      {entry.percentage}%
-                    </p>
-                    <p className="font-mono-nums text-xs text-[#4B5563] dark:text-[#BEBBB5] tabular-nums">
-                      {entry.count} اختيار
-                    </p>
-                  </div>
-                </div>
-              ))}
+                ))
+              )}
             </div>
           </div>
 
@@ -235,7 +281,7 @@ export function RankingsView({
                 <h3 className="font-display text-xl font-bold text-[#101318] dark:text-[#F5F5F5]">
                   اختيارات جمهور أوتاكو في القمة
                 </h3>
-                <p className="text-xs text-[#4B5563] dark:text-[#BEBBB5]">
+                <p className="text-xs text-[#4B5563] dark:text-[#A5A7AE]">
                   أنشئ صورة إحصائية احترافية لأكثر 10 أنميات انتظارًا جاهزة للنشر على صفحة @OtakuFlQma.
                 </p>
               </div>
@@ -247,7 +293,7 @@ export function RankingsView({
                   onChange={(e) =>
                     setGraphicFormat(e.target.value as 'post_1080x1350' | 'story_1080x1920')
                   }
-                  className="rounded-lg border border-[#101318]/15 bg-[#F6F7F9] px-3 py-2 text-sm text-[#101318] dark:border-white/15 dark:bg-[#101318] dark:text-[#F5F5F5] min-h-[42px]"
+                  className="rounded-lg border border-[#101318]/15 bg-[#F6F7F9] px-3 py-2 text-sm text-[#101318] dark:border-white/[0.1] dark:bg-[#101318] dark:text-[#F5F5F5] min-h-[42px]"
                 >
                   <option value="post_1080x1350">منشور (1080 × 1350)</option>
                   <option value="story_1080x1920">ستوري (1080 × 1920)</option>
@@ -266,7 +312,7 @@ export function RankingsView({
             </div>
 
             {graphicUrl && (
-              <div className="flex flex-col items-center gap-4 border-t border-[#101318]/10 dark:border-white/10 pt-5">
+              <div className="flex flex-col items-center gap-4 border-t border-[#101318]/10 dark:border-white/[0.08] pt-5">
                 <img
                   src={graphicUrl}
                   alt="صورة اختيارات جمهور أوتاكو في القمة"

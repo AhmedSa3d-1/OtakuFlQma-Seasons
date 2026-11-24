@@ -6,11 +6,13 @@
     --bg-canvas: #F6F7F9;
     --bg-section: #FFFFFF;
     --bg-card: #EFF1F5;
+    --bg-surface: #E5E8EF;
     --accent-primary: #E60066;
     --accent-hover: #FF1A75;
     --accent-gold: #9A721E;
     --text-primary: #101318;
     --text-secondary: #4B5563;
+    --border-subtle: rgba(16, 19, 24, 0.1);
     --hairline-gold: rgba(154, 114, 30, 0.32);
     color-scheme: light;
   }
@@ -18,12 +20,14 @@
   .dark {
     --bg-canvas: #101318;
     --bg-section: #181B22;
-    --bg-card: #1E222B;
+    --bg-card: #222630;
+    --bg-surface: #222630;
     --accent-primary: #E60066;
     --accent-hover: #FF1A75;
     --accent-gold: #D4AF65;
     --text-primary: #F5F5F5;
-    --text-secondary: #BEBBB5;
+    --text-secondary: #A5A7AE;
+    --border-subtle: rgba(255, 255, 255, 0.08);
     --hairline-gold: rgba(212, 175, 101, 0.38);
     color-scheme: dark;
   }
@@ -31,17 +35,17 @@
   html {
     background-color: var(--bg-canvas);
     color: var(--text-primary);
-    font-family: 'Tajawal', system-ui, -apple-system, sans-serif;
+    font-family: 'IBM Plex Sans Arabic', system-ui, -apple-system, sans-serif;
     scroll-behavior: smooth;
   }
 
   h1, h2, h3, h4, .font-display {
-    font-family: 'Cairo', 'Tajawal', system-ui, sans-serif;
-    letter-spacing: 0.01em;
+    font-family: 'Alexandria', 'IBM Plex Sans Arabic', system-ui, sans-serif;
+    letter-spacing: 0.005em;
   }
 
   .font-condensed {
-    font-family: 'Barlow Condensed', 'Cairo', system-ui, sans-serif;
+    font-family: 'Barlow Condensed', 'Alexandria', system-ui, sans-serif;
   }
 
   .font-mono-nums {

@@ -276,7 +276,7 @@ service cloud.firestore {
     // 5. Admin RBAC Directory (PII Protected)
     match /admins/{userId} {
       allow get: if isValidId(userId) && (isOwner(userId) || isAdmin());
-      allow list: if isAdmin() && existing().uid is string;
+      allow list: if isAdmin();
       allow create: if isValidId(userId)
         && isSuperAdmin()
         && isValidAdminMember(incoming())
@@ -445,7 +445,7 @@ service cloud.firestore {
     // 10. Immutable Admin Activity Audit Logs
     match /activity_logs/{logId} {
       allow get: if isValidId(logId) && isAdmin();
-      allow list: if isAdmin() && existing().actorUid is string;
+      allow list: if isAdmin();
       allow create: if isValidId(logId)
         && isAdmin()
         && isValidActivityLog(incoming())

@@ -1,5 +1,5 @@
 import { Check, Plus, Star } from 'lucide-react';
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { AnimeItem } from '../types/anime';
 import { getDisplayTitle } from '../utils/animeFilter';
 import { getPosterMood, usePosterExtractedColors } from '../utils/posterTheme';
@@ -7,13 +7,35 @@ import {
   CATEGORY_LABELS_AR,
   formatSeasonOption,
   getReleaseStatusMeta,
+  translateGenre,
 } from '../utils/season';
 
 interface AnimeCardProps {
   anime: AnimeItem;
   selected: boolean;
+  communityCount?: number;
+  priority?: boolean;
   onToggle: (animeId: number) => void;
   onInspect?: (anime: AnimeItem) => void;
+}
+
+const PROXY_ALLOWED_HOSTS = new Set([
+  's4.anilist.co',
+  'img.anili.st',
+  'anilist.co',
+  'media.kitsu.io',
+]);
+
+function canUseImageProxy(url: string): boolean {
+  try {
+    const parsed = new URL(url);
+    return (
+      parsed.protocol === 'https:' &&
+      PROXY_ALLOWED_HOSTS.has(parsed.hostname.toLowerCase())
+    );
+  } catch {
+    return false;
+  }
 }
 
 function getHeadlineSizeClass(text: string, isLatinOnly: boolean): string {
@@ -28,10 +50,56 @@ function getHeadlineSizeClass(text: string, isLatinOnly: boolean): string {
   return 'text-[12px] sm:text-[13.5px] leading-[1.3] line-clamp-2';
 }
 
-export function AnimeCard({ anime, selected, onToggle, onInspect }: AnimeCardProps) {
-  const [imgError, setImgError] = useState(false);
-  const [isVisible, setIsVisible] = useState(false);
+export function AnimeCard({
+  anime,
+  selected,
+  communityCount,
+  priority = false,
+  onToggle,
+  onInspect,
+}: AnimeCardProps) {
+  const rawCover = anime.coverImage?.trim() || null;
+  const [proxyFallbackFor, setProxyFallbackFor] = useState<string | null>(null);
+  const [loadedSrc, setLoadedSrc] = useState<string | null>(null);
+  const [erroredSrc, setErroredSrc] = useState<string | null>(null);
+  const [isVisible, setIsVisible] = useState(priority);
   const cardRef = useRef<HTMLElement>(null);
+  const imgRef = useRef<HTMLImageElement>(null);
+
+  const activeSrc = useMemo(() => {
+    if (!rawCover) return null;
+    if (proxyFallbackFor === rawCover && canUseImageProxy(rawCover)) {
+      return `/api/proxy-image?url=${encodeURIComponent(rawCover)}`;
+    }
+    return rawCover;
+  }, [rawCover, proxyFallbackFor]);
+
+  const imgLoaded = Boolean(activeSrc && loadedSrc === activeSrc);
+  const imgError = Boolean(activeSrc && erroredSrc === activeSrc);
+
+  const handleImageError = useCallback(
+    (failedSrc: string | null) => {
+      if (!failedSrc) return;
+      if (rawCover && failedSrc === rawCover && canUseImageProxy(rawCover)) {
+        setProxyFallbackFor(rawCover);
+        return;
+      }
+      setErroredSrc(failedSrc);
+    },
+    [rawCover]
+  );
+
+  useLayoutEffect(() => {
+    const img = imgRef.current;
+    if (!img || !activeSrc) return;
+    if (img.complete) {
+      if (img.naturalWidth > 0) {
+        setLoadedSrc(activeSrc);
+      } else {
+        handleImageError(activeSrc);
+      }
+    }
+  }, [activeSrc, handleImageError]);
 
   useEffect(() => {
     const el = cardRef.current;
@@ -97,6 +165,11 @@ export function AnimeCard({ anime, selected, onToggle, onInspect }: AnimeCardPro
     [anime.startDate, anime.datePrecision, anime.broadcastOverride]
   );
 
+  const genresLine = useMemo(() => {
+    if (!anime.genres.length) return '';
+    return anime.genres.slice(0, 2).map(translateGenre).join(' · ');
+  }, [anime.genres]);
+
   const studioLabel = anime.studios[0] || 'استوديو غير معلن';
   const headlineSizeClass = getHeadlineSizeClass(primary, !hasArabicTitle);
 
@@ -109,7 +182,7 @@ export function AnimeCard({ anime, selected, onToggle, onInspect }: AnimeCardPro
       className={`poster-card-root group relative aspect-[5/8] sm:aspect-[2/3] w-full overflow-hidden rounded-xl border bg-[#101318] transition-all duration-200 ease-out hover:-translate-y-1 surface-elevated ${
         selected
           ? 'border-[#E60066] ring-1 ring-[#E60066]/80 shadow-[0_16px_34px_-14px_rgba(230,0,102,0.7)]'
-          : 'border-[#101318]/20 hover:border-white/35 dark:border-white/[0.12] dark:hover:border-white/35'
+          : 'border-[#101318]/20 hover:border-white/35 dark:border-white/[0.08] dark:hover:border-white/30'
       } ${anime.hidden ? 'opacity-60' : ''}`}
     >
       {/* Full-Bleed Poster Artwork Trigger */}
@@ -119,18 +192,30 @@ export function AnimeCard({ anime, selected, onToggle, onInspect }: AnimeCardPro
         aria-label={`عرض تفاصيل ${primary}`}
         className="absolute inset-0 block h-full w-full text-right focus-visible:outline-2 focus-visible:outline-[#D4AF65]"
       >
-        {anime.coverImage && !imgError ? (
-          <img
-            src={anime.coverImage}
-            alt={primary}
-            loading="lazy"
-            decoding="async"
-            referrerPolicy="no-referrer"
-            onError={() => setImgError(true)}
-            className={`h-full w-full object-cover ${moodProfile.objectPositionClass} transition-transform duration-500 ease-out group-hover:scale-[1.06]`}
-          />
+        {activeSrc && !imgError ? (
+          <>
+            {!imgLoaded && (
+              <div
+                aria-hidden="true"
+                className="absolute inset-0 animate-pulse bg-[#222630]"
+              />
+            )}
+            <img
+              ref={imgRef}
+              src={activeSrc}
+              alt={primary}
+              loading={priority ? 'eager' : 'lazy'}
+              decoding={priority ? 'sync' : 'async'}
+              referrerPolicy="no-referrer"
+              onLoad={() => setLoadedSrc(activeSrc)}
+              onError={() => handleImageError(activeSrc)}
+              className={`h-full w-full object-cover ${moodProfile.objectPositionClass} transition-all duration-500 ease-out group-hover:scale-[1.06] ${
+                imgLoaded ? 'opacity-100' : 'opacity-0'
+              }`}
+            />
+          </>
         ) : (
-          <div className="flex h-full w-full flex-col items-center justify-center bg-gradient-to-br from-[#1E222B] via-[#171A23] to-[#2B1522] p-4 text-center">
+          <div className="flex h-full w-full flex-col items-center justify-center bg-gradient-to-br from-[#222630] via-[#181B22] to-[#2B1522] p-4 text-center">
             <span
               dir="auto"
               className="font-display text-sm sm:text-base font-bold text-[#F5F5F5] line-clamp-3"
@@ -180,7 +265,7 @@ export function AnimeCard({ anime, selected, onToggle, onInspect }: AnimeCardPro
       {/* Editorial Poster Composition Overlay */}
       <div className="pointer-events-none absolute inset-x-0 bottom-0 flex flex-col justify-end p-2.5 sm:p-3.5 gap-2">
         <div className="space-y-1.5">
-          {/* Primary Title: Bold Arabic Headline (or Bold Condensed Cinema Title when Arabic unavailable) */}
+          {/* Primary Title */}
           <h3
             dir={hasArabicTitle ? 'rtl' : 'ltr'}
             className={`${
@@ -192,13 +277,13 @@ export function AnimeCard({ anime, selected, onToggle, onInspect }: AnimeCardPro
             {primary}
           </h3>
 
-          {/* Signature Thin Gold Editorial Divider + Condensed English Title */}
+          {/* Signature Thin Gold Editorial Divider + Condensed Secondary Title */}
           {condensedSubtitle && (
             <>
               <div aria-hidden="true" className="poster-gold-divider w-full" />
               <p
                 dir="ltr"
-                className={`font-condensed text-[11px] sm:text-xs font-bold uppercase tracking-[0.04em] leading-[1.15] text-white/90 line-clamp-2 drop-shadow-[0_1px_3px_rgba(0,0,0,0.9)] ${
+                className={`font-condensed text-[11px] sm:text-xs font-bold uppercase tracking-[0.04em] leading-[1.15] text-white/90 line-clamp-1 drop-shadow-[0_1px_3px_rgba(0,0,0,0.9)] ${
                   hasArabicTitle ? 'text-right' : 'text-left'
                 }`}
               >
@@ -207,19 +292,9 @@ export function AnimeCard({ anime, selected, onToggle, onInspect }: AnimeCardPro
             </>
           )}
 
-          {/* Editorial Vertical Gold Timeline Metadata */}
-          <div className="relative pr-3 pt-0.5 space-y-1 text-[10px] sm:text-[11px] leading-tight">
-            <span
-              aria-hidden="true"
-              className="absolute top-1.5 bottom-1 right-[2.5px] w-px bg-gradient-to-b from-[#D4AF65] via-[#D4AF65]/50 to-transparent"
-            />
-
-            {/* Timeline Node 1: Release Date & Status */}
-            <div className="relative flex items-center gap-1.5 min-w-0">
-              <span
-                aria-hidden="true"
-                className="absolute -right-[11.5px] top-1/2 -translate-y-1/2 h-1.5 w-1.5 rotate-45 bg-[#D4AF65]"
-              />
+          {/* Clean Unboxed Metadata */}
+          <div className="space-y-1 pt-0.5 text-[10px] sm:text-[11px] leading-tight text-[#D6D3CD]">
+            <div className="flex items-center gap-1.5 min-w-0">
               <span className="truncate font-semibold text-[#F5F5F5]">
                 {releaseMeta.dateText}
               </span>
@@ -229,19 +304,14 @@ export function AnimeCard({ anime, selected, onToggle, onInspect }: AnimeCardPro
                     ? 'text-[#D4AF65]'
                     : releaseMeta.statusKind === 'estimated'
                       ? 'text-amber-300/95'
-                      : 'text-[#BEBBB5]'
+                      : 'text-[#A5A7AE]'
                 }`}
               >
                 · {releaseMeta.statusLabel}
               </span>
             </div>
 
-            {/* Timeline Node 2: Studio & Season Year */}
-            <div className="relative flex items-center gap-1.5 min-w-0 text-[#BEBBB5]">
-              <span
-                aria-hidden="true"
-                className="absolute -right-[11.5px] top-1/2 -translate-y-1/2 h-1.5 w-1.5 rotate-45 bg-[#D4AF65]/80"
-              />
+            <div className="flex items-center gap-1.5 min-w-0 text-[#A5A7AE]">
               <span className="truncate text-white/90">{studioLabel}</span>
               <span aria-hidden="true" className="text-white/35 shrink-0">
                 ·
@@ -250,6 +320,34 @@ export function AnimeCard({ anime, selected, onToggle, onInspect }: AnimeCardPro
                 {seasonLabelAr}
               </span>
             </div>
+
+            {(genresLine || anime.episodes || (communityCount && communityCount > 0)) && (
+              <div className="flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-[10px] text-[#A5A7AE]">
+                {genresLine && <span className="truncate max-w-[140px]">{genresLine}</span>}
+                {genresLine && anime.episodes && (
+                  <span aria-hidden="true" className="text-white/30">
+                    ·
+                  </span>
+                )}
+                {anime.episodes && (
+                  <span className="font-mono-nums tabular-nums text-white/85">
+                    {anime.episodes} ح
+                  </span>
+                )}
+                {typeof communityCount === 'number' && communityCount > 0 && (
+                  <>
+                    {(genresLine || anime.episodes) && (
+                      <span aria-hidden="true" className="text-white/30">
+                        ·
+                      </span>
+                    )}
+                    <span className="font-mono-nums font-semibold text-[#FF4D94] tabular-nums">
+                      {communityCount} اختيار
+                    </span>
+                  </>
+                )}
+              </div>
+            )}
           </div>
         </div>
 

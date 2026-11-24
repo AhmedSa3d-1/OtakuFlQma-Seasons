@@ -57,15 +57,9 @@ export function CountdownTimer({ seasonKey, seasonLabelAr }: CountdownTimerProps
 
       {parts.isLive ? (
         <div className="flex items-center justify-between gap-3 pt-3">
-          <div className="flex items-center gap-2.5">
-            <span className="relative flex h-2.5 w-2.5">
-              <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-[#E60066] opacity-75" />
-              <span className="relative inline-flex h-2.5 w-2.5 rounded-full bg-[#E60066]" />
-            </span>
-            <p className="text-sm font-bold text-[#101318] dark:text-[#F5F5F5]">
-              بدأ عرض موسم {seasonLabelAr} بالفعل!
-            </p>
-          </div>
+          <p className="text-sm font-bold text-[#101318] dark:text-[#F5F5F5]">
+            بدأ عرض موسم {seasonLabelAr} بالفعل!
+          </p>
           <span className="text-xs font-semibold text-[#E60066]">موسم جارٍ</span>
         </div>
       ) : (
@@ -81,7 +75,7 @@ export function CountdownTimer({ seasonKey, seasonLabelAr }: CountdownTimerProps
               className={`flex flex-col items-center justify-center rounded-xl border px-2 py-2.5 text-center transition-colors ${
                 unit.accent
                   ? 'border-[#E60066]/35 bg-[#E60066]/[0.07] dark:border-[#E60066]/40 dark:bg-[#E60066]/[0.12]'
-                  : 'border-[#101318]/10 bg-[#F6F7F9]/80 dark:border-white/[0.08] dark:bg-[#101318]/75'
+                  : 'border-[#101318]/10 bg-[#F6F7F9]/85 dark:border-white/[0.08] dark:bg-[#222630]/80'
               }`}
             >
               <span
@@ -94,7 +88,7 @@ export function CountdownTimer({ seasonKey, seasonLabelAr }: CountdownTimerProps
               >
                 {unit.value}
               </span>
-              <span className="mt-1.5 text-[11px] font-semibold text-[#4B5563] dark:text-[#BEBBB5]">
+              <span className="mt-1.5 text-[11px] font-semibold text-[#4B5563] dark:text-[#A5A7AE]">
                 {unit.label}
               </span>
             </div>

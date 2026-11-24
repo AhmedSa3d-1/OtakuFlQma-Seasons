@@ -1,7 +1,18 @@
-import { Calendar, Check, Film, Plus, Star, Tv, X } from 'lucide-react';
+import {
+  Calendar,
+  Check,
+  ExternalLink,
+  Film,
+  Globe,
+  Plus,
+  Star,
+  Tv,
+  Users,
+  X,
+} from 'lucide-react';
 import { motion } from 'motion/react';
 import { useEffect, useMemo, useRef, useState } from 'react';
-import type { AnimeItem } from '../types/anime';
+import type { AnimeItem, CommunityPickRank } from '../types/anime';
 import { getDisplayTitle } from '../utils/animeFilter';
 import { getPosterMood, usePosterExtractedColors } from '../utils/posterTheme';
 import {
@@ -16,18 +27,62 @@ import {
 interface AnimeDetailModalProps {
   anime: AnimeItem;
   selected: boolean;
+  communityPick?: CommunityPickRank | null;
+  relatedAnime?: AnimeItem[];
   onToggle: (animeId: number) => void;
+  onSelectAnime?: (anime: AnimeItem) => void;
   onClose: () => void;
+}
+
+const SOURCE_MATERIAL_AR: Record<string, string> = {
+  MANGA: 'مانجا',
+  LIGHT_NOVEL: 'رواية خفيفة',
+  WEB_NOVEL: 'رواية ويب',
+  VISUAL_NOVEL: 'رواية مرئية',
+  VIDEO_GAME: 'لعبة فيديو',
+  ORIGINAL: 'عمل أصلي',
+  OTHER: 'مصدر آخر',
+};
+
+const PRODUCTION_STATUS_AR: Record<string, string> = {
+  NOT_YET_RELEASED: 'لم يُعرض بعد',
+  RELEASING: 'يُعرض حاليًا',
+  FINISHED: 'مكتمل العرض',
+  CANCELLED: 'ملغي',
+  HIATUS: 'متوقف مؤقتًا',
+};
+
+function sanitizeExternalUrl(url: string | null | undefined): string | null {
+  if (!url) return null;
+  try {
+    const parsed = new URL(url.trim());
+    if (parsed.protocol === 'http:' || parsed.protocol === 'https:') {
+      return parsed.toString();
+    }
+    return null;
+  } catch {
+    return null;
+  }
 }
 
 export function AnimeDetailModal({
   anime,
   selected,
+  communityPick,
+  relatedAnime = [],
   onToggle,
+  onSelectAnime,
   onClose,
 }: AnimeDetailModalProps) {
   const [posterError, setPosterError] = useState(false);
   const modalRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    setPosterError(false);
+    if (modalRef.current) {
+      modalRef.current.scrollTop = 0;
+    }
+  }, [anime.id]);
 
   const moodProfile = useMemo(() => getPosterMood(anime), [anime]);
   const extractedColors = usePosterExtractedColors(anime.coverImage);
@@ -91,6 +146,27 @@ export function AnimeDetailModal({
     anime.arabicSynopsis?.trim() || anime.description || 'لا تتوفر نبذة قصة رسمية بعد.';
   const backdropUrl = anime.bannerImage || anime.coverImage;
 
+  const rawProdStatus = anime.productionStatus || anime.status;
+  const productionStatusLabel = rawProdStatus
+    ? PRODUCTION_STATUS_AR[rawProdStatus] || rawProdStatus
+    : null;
+  const sourceMaterialLabel = anime.sourceMaterial
+    ? SOURCE_MATERIAL_AR[anime.sourceMaterial] || anime.sourceMaterial
+    : null;
+
+  const safeOfficialUrl = sanitizeExternalUrl(anime.officialSiteUrl);
+  const validExternalLinks = useMemo(() => {
+    if (!anime.externalLinks?.length) return [];
+    return anime.externalLinks
+      .map((item) => ({
+        label: item.label.trim(),
+        url: sanitizeExternalUrl(item.url),
+      }))
+      .filter((item): item is { label: string; url: string } => Boolean(item.label && item.url));
+  }, [anime.externalLinks]);
+
+  const safeScore = typeof anime.score === 'number' && anime.score > 0 ? anime.score : null;
+
   return (
     <motion.div
       role="dialog"
@@ -111,7 +187,7 @@ export function AnimeDetailModal({
         exit={{ opacity: 0, scale: 0.97, y: 10 }}
         transition={{ duration: 0.2, ease: [0.16, 1, 0.3, 1] }}
         onClick={(e) => e.stopPropagation()}
-        className="poster-card-root relative w-full max-w-4xl max-h-[92vh] overflow-y-auto rounded-2xl border border-[#101318]/15 bg-white dark:border-white/15 dark:bg-[#181B22] surface-elevated"
+        className="poster-card-root relative w-full max-w-4xl max-h-[92vh] overflow-y-auto rounded-2xl border border-[#101318]/15 bg-white dark:border-white/[0.1] dark:bg-[#181B22] surface-elevated"
       >
         {/* Close Button */}
         <button
@@ -145,7 +221,7 @@ export function AnimeDetailModal({
 
           <div className="relative z-10 flex flex-col gap-5 sm:flex-row sm:items-end sm:gap-7">
             {/* Key-Art Poster Frame */}
-            <div className="mx-auto sm:mx-0 aspect-[2/3] w-40 sm:w-48 shrink-0 overflow-hidden rounded-xl border border-white/20 bg-[#181B22] shadow-[0_20px_50px_-15px_rgba(0,0,0,0.85)]">
+            <div className="mx-auto sm:mx-0 aspect-[2/3] w-40 sm:w-48 shrink-0 overflow-hidden rounded-xl border border-white/20 bg-[#222630] shadow-[0_20px_50px_-15px_rgba(0,0,0,0.85)]">
               {anime.coverImage && !posterError ? (
                 <img
                   src={anime.coverImage}
@@ -155,7 +231,7 @@ export function AnimeDetailModal({
                   className={`h-full w-full object-cover ${moodProfile.objectPositionClass}`}
                 />
               ) : (
-                <div className="flex h-full w-full items-center justify-center bg-gradient-to-br from-[#1E222B] to-[#2B1522] p-4 text-center">
+                <div className="flex h-full w-full items-center justify-center bg-gradient-to-br from-[#222630] to-[#2B1522] p-4 text-center">
                   <span className="font-display text-sm font-bold text-[#F5F5F5]">
                     {primary}
                   </span>
@@ -163,21 +239,31 @@ export function AnimeDetailModal({
               )}
             </div>
 
-            {/* Hero Titles & Badges */}
+            {/* Hero Titles & Unboxed Metadata */}
             <div className="min-w-0 flex-1 space-y-3 text-center sm:text-right">
-              <div className="flex flex-wrap items-center justify-center sm:justify-start gap-2">
-                <span className="poster-glass-badge inline-flex items-center gap-1.5 rounded-md px-2.5 py-1 text-xs font-bold text-[#F5F5F5]">
+              <div className="flex flex-wrap items-center justify-center sm:justify-start gap-2 text-xs font-semibold text-[#D4AF65]">
+                <span className="inline-flex items-center gap-1.5 text-[#F5F5F5]">
                   {anime.pinned && (
                     <Star className="h-3.5 w-3.5 fill-[#D4AF65] text-[#D4AF65]" />
                   )}
                   <span>{categoryLabel}</span>
                 </span>
-                <span className="rounded-md border border-white/15 bg-white/[0.07] px-2.5 py-1 text-xs font-medium text-[#BEBBB5]">
-                  {formatLabel}
+                <span aria-hidden="true" className="text-white/30">
+                  ·
                 </span>
-                <span className="rounded-md border border-[#D4AF65]/35 bg-[#D4AF65]/10 px-2.5 py-1 text-xs font-semibold text-[#D4AF65]">
-                  {seasonLabelAr}
+                <span className="text-[#A5A7AE]">{formatLabel}</span>
+                <span aria-hidden="true" className="text-white/30">
+                  ·
                 </span>
+                <span>{seasonLabelAr}</span>
+                {safeScore !== null && (
+                  <>
+                    <span aria-hidden="true" className="text-white/30">
+                      ·
+                    </span>
+                    <span className="font-mono-nums text-[#F5F5F5]">تقييم {safeScore}</span>
+                  </>
+                )}
               </div>
 
               <div className="space-y-2">
@@ -205,17 +291,18 @@ export function AnimeDetailModal({
                   </>
                 ) : null}
 
-                {/* Alternative Titles (Romaji & Japanese Native) */}
                 {(romajiDistinct || nativeTitle) && (
-                  <div className="flex flex-wrap items-center justify-center sm:justify-start gap-x-3 gap-y-1 pt-0.5 text-xs text-[#BEBBB5]">
+                  <div className="flex flex-wrap items-center justify-center sm:justify-start gap-x-3 gap-y-1 pt-0.5 text-xs text-[#A5A7AE]">
                     {hasArabicTitle && romajiDistinct && (
                       <span dir="ltr">
-                        <strong className="text-white/75 font-medium">Romaji:</strong> {romajiDistinct}
+                        <strong className="text-white/75 font-medium">Romaji:</strong>{' '}
+                        {romajiDistinct}
                       </span>
                     )}
                     {nativeTitle && (
                       <span dir="auto">
-                        <strong className="text-white/75 font-medium">الياباني:</strong> {nativeTitle}
+                        <strong className="text-white/75 font-medium">الياباني:</strong>{' '}
+                        {nativeTitle}
                       </span>
                     )}
                   </div>
@@ -227,10 +314,30 @@ export function AnimeDetailModal({
 
         {/* Structured Details Body */}
         <div className="p-5 sm:p-8 space-y-6">
+          {/* Community Statistics Highlight (only when real selections exist) */}
+          {communityPick && communityPick.count > 0 && (
+            <div className="flex flex-wrap items-center justify-between gap-4 rounded-xl border border-[#E60066]/35 bg-[#E60066]/[0.06] px-4 py-3.5 dark:bg-[#E60066]/[0.12]">
+              <div className="flex items-center gap-2.5">
+                <Users className="h-4 w-4 text-[#E60066] shrink-0" />
+                <p className="text-xs sm:text-sm font-bold text-[#101318] dark:text-[#F5F5F5]">
+                  ترتيب الأنمي في اختيارات مجتمع أوتاكو في القمة
+                </p>
+              </div>
+              <div className="flex items-center gap-4 text-xs font-semibold tabular-nums">
+                <span className="font-mono-nums text-[#9A721E] dark:text-[#D4AF65]">
+                  المركز #{communityPick.rank}
+                </span>
+                <span className="font-mono-nums text-[#C80058] dark:text-[#FF4D94]">
+                  {communityPick.count} اختيار ({communityPick.percentage}%)
+                </span>
+              </div>
+            </div>
+          )}
+
           {/* Structured Information Groups: Production + Broadcast */}
           <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
             {/* Group 1: معلومات الإنتاج */}
-            <div className="rounded-xl border border-[#101318]/10 bg-[#F6F7F9] p-4 dark:border-white/[0.08] dark:bg-[#101318]/75 space-y-3">
+            <div className="rounded-xl border border-[#101318]/10 bg-[#F6F7F9] p-4 dark:border-white/[0.08] dark:bg-[#222630]/65 space-y-3">
               <div className="flex items-center gap-2 text-xs font-bold text-[#9A721E] dark:text-[#D4AF65]">
                 <Film className="h-4 w-4 shrink-0" />
                 <span>معلومات الإنتاج</span>
@@ -238,28 +345,44 @@ export function AnimeDetailModal({
 
               <dl className="grid grid-cols-2 gap-3 text-xs">
                 <div className="col-span-2">
-                  <dt className="text-[#4B5563] dark:text-[#BEBBB5]">الاستوديو</dt>
+                  <dt className="text-[#4B5563] dark:text-[#A5A7AE]">الاستوديو</dt>
                   <dd className="mt-0.5 font-semibold text-[#101318] dark:text-[#F5F5F5]">
                     {studiosText}
                   </dd>
                 </div>
                 <div>
-                  <dt className="text-[#4B5563] dark:text-[#BEBBB5]">نوع العمل</dt>
+                  <dt className="text-[#4B5563] dark:text-[#A5A7AE]">نوع العمل</dt>
                   <dd className="mt-0.5 font-semibold text-[#101318] dark:text-[#F5F5F5]">
                     {formatLabel} · {categoryLabel}
                   </dd>
                 </div>
                 <div>
-                  <dt className="text-[#4B5563] dark:text-[#BEBBB5]">الموسم والسنة</dt>
+                  <dt className="text-[#4B5563] dark:text-[#A5A7AE]">الموسم والسنة</dt>
                   <dd className="mt-0.5 font-semibold text-[#101318] dark:text-[#F5F5F5]">
                     {seasonLabelAr}
                   </dd>
                 </div>
+                {productionStatusLabel && (
+                  <div>
+                    <dt className="text-[#4B5563] dark:text-[#A5A7AE]">حالة الإنتاج</dt>
+                    <dd className="mt-0.5 font-semibold text-[#101318] dark:text-[#F5F5F5]">
+                      {productionStatusLabel}
+                    </dd>
+                  </div>
+                )}
+                {sourceMaterialLabel && (
+                  <div>
+                    <dt className="text-[#4B5563] dark:text-[#A5A7AE]">المصدر الأصلي</dt>
+                    <dd className="mt-0.5 font-semibold text-[#101318] dark:text-[#F5F5F5]">
+                      {sourceMaterialLabel}
+                    </dd>
+                  </div>
+                )}
               </dl>
             </div>
 
             {/* Group 2: معلومات العرض */}
-            <div className="rounded-xl border border-[#101318]/10 bg-[#F6F7F9] p-4 dark:border-white/[0.08] dark:bg-[#101318]/75 space-y-3">
+            <div className="rounded-xl border border-[#101318]/10 bg-[#F6F7F9] p-4 dark:border-white/[0.08] dark:bg-[#222630]/65 space-y-3">
               <div className="flex items-center gap-2 text-xs font-bold text-[#9A721E] dark:text-[#D4AF65]">
                 <Calendar className="h-4 w-4 shrink-0" />
                 <span>معلومات العرض</span>
@@ -267,33 +390,33 @@ export function AnimeDetailModal({
 
               <dl className="grid grid-cols-2 gap-3 text-xs">
                 <div>
-                  <dt className="text-[#4B5563] dark:text-[#BEBBB5]">تاريخ بداية العرض</dt>
+                  <dt className="text-[#4B5563] dark:text-[#A5A7AE]">تاريخ بداية العرض</dt>
                   <dd className="mt-0.5 font-semibold text-[#101318] dark:text-[#F5F5F5]">
                     {releaseMeta.dateText}
                   </dd>
                 </div>
                 <div>
-                  <dt className="text-[#4B5563] dark:text-[#BEBBB5]">حالة موعد العرض</dt>
+                  <dt className="text-[#4B5563] dark:text-[#A5A7AE]">حالة موعد العرض</dt>
                   <dd
                     className={`mt-0.5 font-bold ${
                       releaseMeta.statusKind === 'official'
                         ? 'text-emerald-700 dark:text-[#D4AF65]'
                         : releaseMeta.statusKind === 'estimated'
                           ? 'text-amber-700 dark:text-amber-300'
-                          : 'text-[#4B5563] dark:text-[#BEBBB5]'
+                          : 'text-[#4B5563] dark:text-[#A5A7AE]'
                     }`}
                   >
                     {releaseMeta.statusLabel}
                   </dd>
                 </div>
                 <div>
-                  <dt className="text-[#4B5563] dark:text-[#BEBBB5]">يوم العرض</dt>
+                  <dt className="text-[#4B5563] dark:text-[#A5A7AE]">يوم العرض</dt>
                   <dd className="mt-0.5 font-semibold text-[#101318] dark:text-[#F5F5F5]">
                     {anime.weekday !== 'tba' ? weekdayLabel : 'غير محدد بعد'}
                   </dd>
                 </div>
                 <div>
-                  <dt className="text-[#4B5563] dark:text-[#BEBBB5]">عدد الحلقات المعلن</dt>
+                  <dt className="text-[#4B5563] dark:text-[#A5A7AE]">عدد الحلقات المعلن</dt>
                   <dd className="mt-0.5 inline-flex items-center gap-1 font-mono-nums font-semibold text-[#101318] dark:text-[#F5F5F5]">
                     <Tv className="h-3.5 w-3.5 text-[#9A721E] dark:text-[#D4AF65]" />
                     <span>{episodesText}</span>
@@ -303,27 +426,20 @@ export function AnimeDetailModal({
             </div>
           </div>
 
-          {/* All Genres as Cohesive Glass Tags */}
+          {/* Genres (Clean Typographic List) */}
           {anime.genres.length > 0 && (
-            <div className="space-y-2.5">
+            <div className="space-y-2 border-t border-[#101318]/10 pt-4 dark:border-white/[0.08]">
               <p className="text-xs font-bold text-[#9A721E] dark:text-[#D4AF65]">
                 التصنيفات
               </p>
-              <div className="flex flex-wrap gap-2">
-                {anime.genres.map((g) => (
-                  <span
-                    key={g}
-                    className="inline-flex items-center rounded-lg border border-[#101318]/12 bg-[#EFF1F5] px-3 py-1 text-xs font-semibold text-[#101318] dark:border-white/15 dark:bg-white/[0.06] dark:text-[#F5F5F5]"
-                  >
-                    {translateGenre(g)}
-                  </span>
-                ))}
-              </div>
+              <p className="text-sm font-medium text-[#101318] dark:text-[#F5F5F5]">
+                {anime.genres.map(translateGenre).join(' · ')}
+              </p>
             </div>
           )}
 
           {/* Full Unclipped Synopsis */}
-          <div className="space-y-2.5 border-t border-[#101318]/10 dark:border-white/10 pt-5">
+          <div className="space-y-2.5 border-t border-[#101318]/10 dark:border-white/[0.08] pt-5">
             <h4 className="font-display text-sm font-bold text-[#9A721E] dark:text-[#D4AF65]">
               نبذة القصة
             </h4>
@@ -334,6 +450,82 @@ export function AnimeDetailModal({
               {synopsis}
             </p>
           </div>
+
+          {/* Official & External Links (Only when present in DB) */}
+          {(safeOfficialUrl || validExternalLinks.length > 0) && (
+            <div className="space-y-2.5 border-t border-[#101318]/10 pt-5 dark:border-white/[0.08]">
+              <div className="flex items-center gap-2 text-xs font-bold text-[#9A721E] dark:text-[#D4AF65]">
+                <Globe className="h-4 w-4" />
+                <span>الروابط الرسمية</span>
+              </div>
+              <div className="flex flex-wrap gap-2.5">
+                {safeOfficialUrl && (
+                  <a
+                    href={safeOfficialUrl}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="inline-flex items-center gap-1.5 rounded-lg border border-[#101318]/15 bg-[#F6F7F9] px-3.5 py-2 text-xs font-semibold text-[#101318] transition-colors hover:border-[#E60066] hover:text-[#E60066] dark:border-white/12 dark:bg-[#222630] dark:text-[#F5F5F5] dark:hover:border-[#FF1A75] dark:hover:text-[#FF4D94]"
+                  >
+                    <span>الموقع الرسمي</span>
+                    <ExternalLink className="h-3.5 w-3.5" />
+                  </a>
+                )}
+                {validExternalLinks.map((link, idx) => (
+                  <a
+                    key={`${link.url}-${idx}`}
+                    href={link.url}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="inline-flex items-center gap-1.5 rounded-lg border border-[#101318]/15 bg-[#F6F7F9] px-3.5 py-2 text-xs font-semibold text-[#101318] transition-colors hover:border-[#9A721E] hover:text-[#9A721E] dark:border-white/12 dark:bg-[#222630] dark:text-[#F5F5F5] dark:hover:border-[#D4AF65] dark:hover:text-[#D4AF65]"
+                  >
+                    <span>{link.label}</span>
+                    <ExternalLink className="h-3.5 w-3.5" />
+                  </a>
+                ))}
+              </div>
+            </div>
+          )}
+
+          {/* Related Anime in Season (Only when matching items exist) */}
+          {relatedAnime.length > 0 && onSelectAnime && (
+            <div className="space-y-3 border-t border-[#101318]/10 pt-5 dark:border-white/[0.08]">
+              <h4 className="font-display text-sm font-bold text-[#9A721E] dark:text-[#D4AF65]">
+                أعمال ذات صلة في نفس الموسم
+              </h4>
+              <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-3">
+                {relatedAnime.slice(0, 3).map((rel) => {
+                  const relTitle = getDisplayTitle(rel);
+                  return (
+                    <button
+                      key={rel.id}
+                      type="button"
+                      onClick={() => onSelectAnime(rel)}
+                      className="flex items-center gap-3 rounded-xl border border-[#101318]/10 bg-[#F6F7F9] p-2.5 text-right transition-colors hover:border-[#E60066]/45 dark:border-white/[0.08] dark:bg-[#222630]/75 dark:hover:border-[#FF1A75]/50"
+                    >
+                      <div className="h-14 w-10 shrink-0 overflow-hidden rounded-lg bg-[#181B22]">
+                        {rel.coverImage && (
+                          <img
+                            src={rel.coverImage}
+                            alt={relTitle.primary}
+                            referrerPolicy="no-referrer"
+                            className="h-full w-full object-cover object-top"
+                          />
+                        )}
+                      </div>
+                      <div className="min-w-0 flex-1">
+                        <p className="font-display text-xs font-bold text-[#101318] dark:text-[#F5F5F5] line-clamp-2">
+                          {relTitle.primary}
+                        </p>
+                        <p className="mt-0.5 text-[11px] text-[#4B5563] dark:text-[#A5A7AE] truncate">
+                          {rel.studios[0] || formatSeasonOption(rel.season, rel.seasonYear).labelAr}
+                        </p>
+                      </div>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          )}
 
           {/* Prominent Action Button */}
           <div className="pt-2">

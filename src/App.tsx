@@ -3,6 +3,7 @@ import { AnimatePresence, motion, MotionConfig } from 'motion/react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { AboutSection } from './components/AboutSection';
 import { AdminDashboardView } from './components/AdminDashboardView';
+import { AnimeDetailModal } from './components/AnimeDetailModal';
 import { CommunitySection } from './components/CommunitySection';
 import { ExploreView } from './components/ExploreView';
 import { HeroSection } from './components/HeroSection';
@@ -116,6 +117,8 @@ export default function App() {
   const [theme, setTheme] = useState<ThemeMode>(() => loadThemePreference());
   const [announcementDismissed, setAnnouncementDismissed] = useState(false);
   const [activePublicDoc, setActivePublicDoc] = useState<PublicDocType | null>(null);
+  const [homeInspectedAnime, setHomeInspectedAnime] = useState<AnimeItem | null>(null);
+  const [focusSearchTrigger, setFocusSearchTrigger] = useState(0);
   const [shareMenuOpen, setShareMenuOpen] = useState(false);
   const [copiedShareMode, setCopiedShareMode] = useState<'summary' | 'link' | null>(null);
   const shareMenuRef = useRef<HTMLDivElement>(null);
@@ -365,6 +368,37 @@ export default function App() {
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
 
+  const handleOpenSearch = useCallback(() => {
+    setView('explore');
+    setFocusSearchTrigger((t) => t + 1);
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  }, []);
+
+  const homeInspectedPick = useMemo(() => {
+    if (!homeInspectedAnime) return null;
+    return (
+      communityStats.allRankings.find((r) => r.animeId === homeInspectedAnime.id) ?? null
+    );
+  }, [homeInspectedAnime, communityStats]);
+
+  const homeRelatedAnime = useMemo(() => {
+    if (!homeInspectedAnime) return [];
+    const studioSet = new Set(homeInspectedAnime.studios);
+    const genreSet = new Set(homeInspectedAnime.genres);
+    return seasonItems
+      .filter((c) => !c.hidden && c.id !== homeInspectedAnime.id)
+      .map((c) => ({
+        item: c,
+        score:
+          (c.studios.some((s) => studioSet.has(s)) ? 3 : 0) +
+          c.genres.filter((g) => genreSet.has(g)).length,
+      }))
+      .filter((x) => x.score > 0)
+      .sort((a, b) => b.score - a.score || b.item.popularity - a.item.popularity)
+      .slice(0, 3)
+      .map((x) => x.item);
+  }, [homeInspectedAnime, seasonItems]);
+
   const handleSettingsUpdated = useCallback(
     (updated: AdminSettings, updatedCfg?: SiteConfigSettings) => {
       setSettings(updated);
@@ -526,7 +560,9 @@ export default function App() {
         <Navbar
           currentView={view}
           onNavigate={handleNavigate}
+          onOpenSearch={handleOpenSearch}
           wishlistCount={wishlistIds.length}
+          activeSeasonLabelAr={currentSeasonOption.labelAr}
           customLogoUrl={settings.customLogoUrl}
           isPreviewMode={previewMode && hasAdminSession}
           theme={theme}
@@ -568,11 +604,16 @@ export default function App() {
                     onStartSelecting={() => handleNavigate('explore')}
                     onViewRankings={() => handleNavigate('rankings')}
                     onToggleWishlist={handleToggleWishlist}
+                    onInspectAnime={setHomeInspectedAnime}
                   />
 
                   <CommunitySection
                     seasonLabelAr={currentSeasonOption.labelAr}
                     stats={communityStats}
+                    seasonItems={seasonItems}
+                    wishlistIds={wishlistIds}
+                    onToggleWishlist={handleToggleWishlist}
+                    onInspectAnime={setHomeInspectedAnime}
                     onViewAllRankings={() => handleNavigate('rankings')}
                     onStartSelecting={() => handleNavigate('explore')}
                   />
@@ -588,6 +629,8 @@ export default function App() {
                 <ExploreView
                   seasons={seasons}
                   selectedSeasonKey={selectedSeasonKey}
+                  activeSeasonKey={settings.activeSeason}
+                  nextSeasonKey={settings.nextSeason}
                   onSelectSeason={handleSelectSeason}
                   items={seasonItems}
                   loading={seasonLoading}
@@ -597,6 +640,8 @@ export default function App() {
                   onRefreshSeason={handleRefreshSeason}
                   wishlistIds={wishlistIds}
                   onToggleWishlist={handleToggleWishlist}
+                  communityStats={communityStats}
+                  focusSearchTrigger={focusSearchTrigger}
                 />
               )}
 
@@ -914,6 +959,20 @@ export default function App() {
             onClose={() => setActivePublicDoc(null)}
           />
         )}
+
+        <AnimatePresence>
+          {homeInspectedAnime && (
+            <AnimeDetailModal
+              anime={homeInspectedAnime}
+              selected={wishlistIds.includes(homeInspectedAnime.id)}
+              communityPick={homeInspectedPick}
+              relatedAnime={homeRelatedAnime}
+              onToggle={handleToggleWishlist}
+              onSelectAnime={(nextAnime) => setHomeInspectedAnime(nextAnime)}
+              onClose={() => setHomeInspectedAnime(null)}
+            />
+          )}
+        </AnimatePresence>
       </div>
     </MotionConfig>
   );
