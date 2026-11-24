@@ -59,8 +59,30 @@ export interface AnimeOverride {
   updatedAt: string;
 }
 
+export interface SourcePlatformRatings {
+  anilistScore: number | null;
+  anilistPopularity: number | null;
+  malId: number | null;
+  malUrl: string | null;
+  malScore: number | null;
+  malScoredBy: number | null;
+  malRank: number | null;
+  malMembers: number | null;
+  malFavorites: number | null;
+  malBroadcast?: string | null;
+  malDuration?: string | null;
+  malRating?: string | null;
+  unifiedScore: number | null;
+  unifiedPopularity: number;
+  matchMethod: 'id_mal' | 'title_exact' | 'title_fuzzy' | 'anilist_only';
+  matchConfidence: number;
+  mergedFields: string[];
+  lastSyncedAt?: string | null;
+}
+
 export interface AnimeItem {
   id: number;
+  malId?: number | null;
   title: {
     romaji: string;
     english: string | null;
@@ -98,6 +120,7 @@ export interface AnimeItem {
   officialSiteUrl?: string | null;
   externalLinks?: ExternalLinkItem[];
   score?: number | null;
+  crossSource?: SourcePlatformRatings;
   reviewStatus?: ContentReviewStatus;
   dataSource?: 'anilist' | 'manual' | 'imported';
   lastVerifiedAt?: string | null;

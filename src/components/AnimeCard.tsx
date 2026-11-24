@@ -321,9 +321,9 @@ export function AnimeCard({
               </span>
             </div>
 
-            {(genresLine || anime.episodes || (communityCount && communityCount > 0)) && (
+            {(genresLine || anime.episodes || (communityCount && communityCount > 0) || (anime.score && anime.score > 0)) && (
               <div className="flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-[10px] text-[#A5A7AE]">
-                {genresLine && <span className="truncate max-w-[140px]">{genresLine}</span>}
+                {genresLine && <span className="truncate max-w-[130px]">{genresLine}</span>}
                 {genresLine && anime.episodes && (
                   <span aria-hidden="true" className="text-white/30">
                     ·
@@ -334,9 +334,21 @@ export function AnimeCard({
                     {anime.episodes} ح
                   </span>
                 )}
-                {typeof communityCount === 'number' && communityCount > 0 && (
+                {typeof anime.score === 'number' && anime.score > 0 && (
                   <>
                     {(genresLine || anime.episodes) && (
+                      <span aria-hidden="true" className="text-white/30">
+                        ·
+                      </span>
+                    )}
+                    <span className="font-mono-nums font-semibold text-[#D4AF65] tabular-nums">
+                      ★ {anime.score}%
+                    </span>
+                  </>
+                )}
+                {typeof communityCount === 'number' && communityCount > 0 && (
+                  <>
+                    {(genresLine || anime.episodes || (anime.score && anime.score > 0)) && (
                       <span aria-hidden="true" className="text-white/30">
                         ·
                       </span>

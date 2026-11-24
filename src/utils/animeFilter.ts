@@ -1,7 +1,7 @@
 import type { AnimeCategory, AnimeItem, WeekdayKey } from '../types/anime';
 import { getReleaseStatusMeta } from './season';
 
-export type AnimeSortBy = 'popularity' | 'releaseDate' | 'title';
+export type AnimeSortBy = 'popularity' | 'releaseDate' | 'title' | 'score';
 export type ReleaseStatusFilter = 'all' | 'official' | 'estimated' | 'tba';
 
 export interface AnimeFilterCriteria {
@@ -98,6 +98,10 @@ export function filterAndSortAnime(
       const aTitle = getDisplayTitle(a).primary;
       const bTitle = getDisplayTitle(b).primary;
       return aTitle.localeCompare(bTitle, 'ar');
+    } else if (criteria.sortBy === 'score') {
+      const aScore = a.crossSource?.unifiedScore ?? a.score ?? 0;
+      const bScore = b.crossSource?.unifiedScore ?? b.score ?? 0;
+      if (aScore !== bScore) return bScore - aScore;
     }
     return b.popularity - a.popularity;
   });

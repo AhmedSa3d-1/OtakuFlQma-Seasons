@@ -27,6 +27,7 @@ import {
   fetchBootstrap,
   fetchCommunityStats,
   fetchSeasonData,
+  mergeSeasonWithMal,
   refreshSeasonData,
   syncCommunityPicks,
 } from './utils/api';
@@ -49,10 +50,10 @@ import {
 } from './utils/wishlistShare';
 import { sanitizeMediaUrl } from './utils/urlSanitize';
 
-const DEFAULT_SEASONS = buildAvailableSeasons(2027, 3);
+const DEFAULT_SEASONS = [formatSeasonOption('WINTER', 2027)];
 const DEFAULT_SETTINGS: AdminSettings = {
   activeSeason: 'WINTER_2027',
-  nextSeason: 'SPRING_2027',
+  nextSeason: 'WINTER_2027',
   customLogoUrl: null,
   updatedAt: new Date().toISOString(),
 };
@@ -98,7 +99,6 @@ export default function App() {
   const [seasonLoading, setSeasonLoading] = useState(true);
   const [seasonError, setSeasonError] = useState<string | null>(null);
   const [fetchedAt, setFetchedAt] = useState<string | null>(null);
-  const [isRefreshing, setIsRefreshing] = useState(false);
 
   const [wishlistIds, setWishlistIds] = useState<number[]>(() =>
     initialShared ? initialShared.picks : loadSeasonWishlist('WINTER_2027')
@@ -119,6 +119,49 @@ export default function App() {
   const shareMenuRef = useRef<HTMLDivElement>(null);
 
   const participantId = useMemo(() => getOrCreateParticipantId(), []);
+  const [votedSeasons, setVotedSeasons] = useState<Record<string, boolean>>(() => {
+    try {
+      const saved = localStorage.getItem('otakuflqma_voted_seasons');
+      return saved ? JSON.parse(saved) : {};
+    } catch {
+      return {};
+    }
+  });
+
+  const handleRegisterCommunityVote = useCallback(
+    (seasonKey: string, animeIds: number[]) => {
+      if (votedSeasons[seasonKey]) {
+        setCommunityNotice('تم تثبيت وتسيجلك مسبقاً لهذا الموسم بأمان تام (لا يمكن التصويت أكثر من مرة).');
+        return;
+      }
+      if (animeIds.length === 0) {
+        setCommunityNotice('قائمتك فارغة. أضف أنمي واحد على الأقل لتسجيل وتثبيت التصويت.');
+        return;
+      }
+
+      syncCommunityPicks({
+        participantId,
+        seasonKey,
+        animeIds,
+      })
+        .then((updatedStats) => {
+          setCommunityStats(updatedStats);
+          const nextVoted = { ...votedSeasons, [seasonKey]: true };
+          setVotedSeasons(nextVoted);
+          try {
+            localStorage.setItem('otakuflqma_voted_seasons', JSON.stringify(nextVoted));
+          } catch {}
+          setCommunityNotice('تم تثبيت وتسجيل تصويتك رسمياً في إحصائيات المجتمع بنجاح! ✓');
+        })
+        .catch((err: Error) => {
+          if (err.message) {
+            setCommunityNotice(err.message);
+          }
+        });
+    },
+    [participantId, votedSeasons]
+  );
+
   const { user: firebaseUser, isAdmin: firebaseIsAdmin } = useFirebaseAuth();
   const hasAdminSession = Boolean(adminToken) || firebaseIsAdmin;
 
@@ -298,12 +341,11 @@ export default function App() {
       setWishlistIds((prev) => {
         const next = toggleWishlistId(prev, animeId);
         saveSeasonWishlist(selectedSeasonKey, next);
-        syncToCommunity(selectedSeasonKey, next);
         void syncUserWishlistToFirestore(selectedSeasonKey, next);
         return next;
       });
     },
-    [selectedSeasonKey, syncToCommunity]
+    [selectedSeasonKey]
   );
 
   const handleMoveWishlistItem = useCallback(
@@ -321,26 +363,16 @@ export default function App() {
   const handleClearWishlist = useCallback(() => {
     setWishlistIds([]);
     saveSeasonWishlist(selectedSeasonKey, []);
-    syncToCommunity(selectedSeasonKey, []);
     void syncUserWishlistToFirestore(selectedSeasonKey, []);
-  }, [selectedSeasonKey, syncToCommunity]);
+  }, [selectedSeasonKey]);
 
-  const handleRefreshSeason = useCallback(async () => {
-    setIsRefreshing(true);
-    setSeasonError(null);
-    try {
-      const res = await refreshSeasonData(selectedSeasonKey, {
-        includeHidden: previewMode && hasAdminSession,
-        token: adminToken,
-      });
-      setSeasonItems(res.items);
-      setFetchedAt(res.fetchedAt);
-    } catch (err) {
-      setSeasonError((err as Error).message || 'تعذر تحديث بيانات الموسم.');
-    } finally {
-      setIsRefreshing(false);
-    }
-  }, [selectedSeasonKey, previewMode, adminToken, hasAdminSession]);
+
+
+  const handleItemEnriched = useCallback((enriched: AnimeItem) => {
+    setSeasonItems((prev) =>
+      prev.map((item) => (item.id === enriched.id ? enriched : item))
+    );
+  }, []);
 
   const wishlistItems = useMemo(() => {
     const map = new Map<number, AnimeItem>();
@@ -622,8 +654,7 @@ export default function App() {
                   loading={seasonLoading}
                   error={seasonError}
                   fetchedAt={fetchedAt}
-                  isRefreshing={isRefreshing}
-                  onRefreshSeason={handleRefreshSeason}
+                  onItemEnriched={handleItemEnriched}
                   wishlistIds={wishlistIds}
                   onToggleWishlist={handleToggleWishlist}
                   communityStats={communityStats}
@@ -642,6 +673,8 @@ export default function App() {
                   onClearAll={handleClearWishlist}
                   onExploreClick={() => handleNavigate('explore')}
                   customLogoUrl={settings.customLogoUrl}
+                  onRegisterVote={() => handleRegisterCommunityVote(selectedSeasonKey, wishlistIds)}
+                  hasVoted={Boolean(votedSeasons[selectedSeasonKey])}
                 />
               )}
 
@@ -955,6 +988,10 @@ export default function App() {
               relatedAnime={homeRelatedAnime}
               onToggle={handleToggleWishlist}
               onSelectAnime={(nextAnime) => setHomeInspectedAnime(nextAnime)}
+              onAnimeEnriched={(enriched) => {
+                setHomeInspectedAnime((curr) => (curr && curr.id === enriched.id ? enriched : curr));
+                handleItemEnriched(enriched);
+              }}
               onClose={() => setHomeInspectedAnime(null)}
             />
           )}

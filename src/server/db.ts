@@ -54,6 +54,12 @@ db.exec(`
     fetched_at TEXT NOT NULL
   );
 
+  CREATE TABLE IF NOT EXISTS mal_cache (
+    cache_key TEXT PRIMARY KEY,
+    data_json TEXT NOT NULL,
+    fetched_at TEXT NOT NULL
+  );
+
   CREATE TABLE IF NOT EXISTS anime_overrides (
     season_key TEXT NOT NULL,
     anime_id INTEGER NOT NULL,
@@ -370,6 +376,22 @@ export function saveSeasonCache(seasonKey: string, dataJson: string, fetchedAt: 
      VALUES (?, ?, ?)
      ON CONFLICT(season_key) DO UPDATE SET data_json = excluded.data_json, fetched_at = excluded.fetched_at`
   ).run(seasonKey, dataJson, fetchedAt);
+}
+
+export function getMalCache(cacheKey: string): { dataJson: string; fetchedAt: string } | null {
+  const row = db
+    .prepare('SELECT data_json, fetched_at FROM mal_cache WHERE cache_key = ?')
+    .get(cacheKey) as { data_json: string; fetched_at: string } | undefined;
+  if (!row) return null;
+  return { dataJson: row.data_json, fetchedAt: row.fetched_at };
+}
+
+export function saveMalCache(cacheKey: string, dataJson: string, fetchedAt: string): void {
+  db.prepare(
+    `INSERT INTO mal_cache (cache_key, data_json, fetched_at)
+     VALUES (?, ?, ?)
+     ON CONFLICT(cache_key) DO UPDATE SET data_json = excluded.data_json, fetched_at = excluded.fetched_at`
+  ).run(cacheKey, dataJson, fetchedAt);
 }
 
 export function getOverridesForSeason(seasonKey: string): Map<number, AnimeOverride> {

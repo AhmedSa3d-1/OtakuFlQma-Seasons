@@ -248,6 +248,36 @@ export async function refreshSeasonData(
   return mergeSeasonResponseWithFirestore(baseRes, fsRecords, includeHidden);
 }
 
+export async function fetchCombinedSeasonData(
+  seasonKey: string,
+  token?: string | null
+): Promise<{ success: boolean; seasonKey: string; totalItems: number; mergedCount: number; fetchedAt: string; items: AnimeItem[] }> {
+  const { season, year } = parseSeasonKey(seasonKey);
+  const normalizedKey = `${season}_${year}`;
+  const hasRealServerToken = Boolean(token && !isCloudOnlyToken(token));
+  const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+  if (hasRealServerToken && token) {
+    headers.Authorization = `Bearer ${token}`;
+  }
+
+  return requestJson<{ success: boolean; seasonKey: string; totalItems: number; mergedCount: number; fetchedAt: string; items: AnimeItem[] }>(
+    `/api/admin/season/${encodeURIComponent(normalizedKey)}/fetch-combined`,
+    { method: 'POST', headers }
+  );
+}
+
+export async function mergeSeasonWithMal(
+  seasonKey: string,
+  token?: string | null
+): Promise<{ success: boolean; seasonKey: string; totalItems: number; mergedCount: number; fetchedAt: string; items: AnimeItem[] }> {
+  return fetchCombinedSeasonData(seasonKey, token);
+}
+
+export async function enrichAnimeWithMal(seasonKey: string, animeId: number): Promise<AnimeItem | null> {
+  const res = await fetchSeasonData(seasonKey, { includeHidden: true });
+  return res.items.find((i) => i.id === animeId) || null;
+}
+
 export async function fetchCommunityStats(seasonKey: string): Promise<CommunityStats> {
   const { season, year } = parseSeasonKey(seasonKey);
   const normalizedKey = `${season}_${year}`;

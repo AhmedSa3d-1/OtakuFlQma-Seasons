@@ -4,6 +4,7 @@ import {
   ExternalLink,
   Film,
   Globe,
+  Layers,
   Plus,
   Star,
   Tv,
@@ -14,6 +15,7 @@ import { motion } from 'motion/react';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import type { AnimeItem, CommunityPickRank } from '../types/anime';
 import { getDisplayTitle } from '../utils/animeFilter';
+import { enrichAnimeWithMal } from '../utils/api';
 import { getPosterMood, usePosterExtractedColors } from '../utils/posterTheme';
 import {
   CATEGORY_LABELS_AR,
@@ -31,6 +33,7 @@ interface AnimeDetailModalProps {
   relatedAnime?: AnimeItem[];
   onToggle: (animeId: number) => void;
   onSelectAnime?: (anime: AnimeItem) => void;
+  onAnimeEnriched?: (enriched: AnimeItem) => void;
   onClose: () => void;
 }
 
@@ -65,24 +68,60 @@ function sanitizeExternalUrl(url: string | null | undefined): string | null {
   }
 }
 
+const MERGED_FIELD_LABELS_AR: Record<string, string> = {
+  episodes: 'عدد الحلقات',
+  studios: 'الاستوديو',
+  genres: 'التصنيفات',
+  startDate: 'تاريخ العرض',
+  weekday: 'يوم العرض',
+  description: 'النبذة',
+  coverImage: 'صورة الغلاف',
+  externalLinks: 'الروابط الرسمية',
+};
+
 export function AnimeDetailModal({
-  anime,
+  anime: propAnime,
   selected,
   communityPick,
   relatedAnime = [],
   onToggle,
   onSelectAnime,
+  onAnimeEnriched,
   onClose,
 }: AnimeDetailModalProps) {
+  const [liveAnime, setLiveAnime] = useState<AnimeItem>(propAnime);
+  const [malSyncing, setMalSyncing] = useState(false);
   const [posterError, setPosterError] = useState(false);
   const modalRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
+    setLiveAnime(propAnime);
     setPosterError(false);
     if (modalRef.current) {
       modalRef.current.scrollTop = 0;
     }
-  }, [anime.id]);
+  }, [propAnime]);
+
+  useEffect(() => {
+    if (propAnime.isCustom || propAnime.crossSource?.lastSyncedAt) return;
+    let cancelled = false;
+    setMalSyncing(true);
+    const seasonKey = `${propAnime.season}_${propAnime.seasonYear}`;
+    enrichAnimeWithMal(seasonKey, propAnime.id)
+      .then((enriched) => {
+        if (cancelled || !enriched) return;
+        setLiveAnime(enriched);
+        onAnimeEnriched?.(enriched);
+      })
+      .finally(() => {
+        if (!cancelled) setMalSyncing(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [propAnime.id, propAnime.season, propAnime.seasonYear, propAnime.isCustom, propAnime.crossSource?.lastSyncedAt, onAnimeEnriched]);
+
+  const anime = liveAnime;
 
   const moodProfile = useMemo(() => getPosterMood(anime), [anime]);
   const extractedColors = usePosterExtractedColors(anime.coverImage);
@@ -156,16 +195,25 @@ export function AnimeDetailModal({
 
   const safeOfficialUrl = sanitizeExternalUrl(anime.officialSiteUrl);
   const validExternalLinks = useMemo(() => {
-    if (!anime.externalLinks?.length) return [];
-    return anime.externalLinks
+    const baseLinks = [...(anime.externalLinks ?? [])];
+    if (
+      anime.crossSource?.malUrl &&
+      !baseLinks.some((l) => l.url.toLowerCase().includes('myanimelist.net'))
+    ) {
+      baseLinks.unshift({ label: 'MyAnimeList', url: anime.crossSource.malUrl });
+    }
+    return baseLinks
       .map((item) => ({
         label: item.label.trim(),
         url: sanitizeExternalUrl(item.url),
       }))
       .filter((item): item is { label: string; url: string } => Boolean(item.label && item.url));
-  }, [anime.externalLinks]);
+  }, [anime.externalLinks, anime.crossSource?.malUrl]);
 
-  const safeScore = typeof anime.score === 'number' && anime.score > 0 ? anime.score : null;
+  const safeScore =
+    anime.crossSource?.unifiedScore ??
+    (typeof anime.score === 'number' && anime.score > 0 ? anime.score : null);
+  const cross = anime.crossSource;
 
   return (
     <motion.div
@@ -314,6 +362,71 @@ export function AnimeDetailModal({
 
         {/* Structured Details Body */}
         <div className="p-5 sm:p-8 space-y-6">
+          {/* Dual-Source Unified Intelligence Card (AniList + MyAnimeList) */}
+          {(cross || malSyncing) && !anime.isCustom && (
+            <div className="rounded-xl border border-[#D4AF65]/30 bg-[#F6F7F9] p-4 dark:border-[#D4AF65]/25 dark:bg-[#222630]/75 space-y-3">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex items-center gap-2 text-xs font-bold text-[#9A721E] dark:text-[#D4AF65]">
+                  <Layers className="h-4 w-4 shrink-0" />
+                  <span>الدمج الذكي للمصادر (AniList + MyAnimeList)</span>
+                </div>
+                {malSyncing ? (
+                  <span className="text-[11px] font-medium text-[#4B5563] dark:text-[#A5A7AE] animate-pulse">
+                    جارٍ مطابقة بيانات MyAnimeList...
+                  </span>
+                ) : cross?.malId ? (
+                  <span className="font-mono-nums text-[11px] font-semibold text-emerald-700 dark:text-emerald-400">
+                    مطابقة {cross.matchConfidence}%
+                  </span>
+                ) : null}
+              </div>
+
+              <div className="grid grid-cols-2 gap-3 sm:grid-cols-4 text-xs">
+                <div className="rounded-lg border border-[#101318]/8 bg-white/80 p-2.5 dark:border-white/[0.06] dark:bg-[#181B22]">
+                  <p className="text-[11px] text-[#4B5563] dark:text-[#A5A7AE]">التقييم الموحد</p>
+                  <p className="mt-1 font-mono-nums text-sm font-bold text-[#C80058] dark:text-[#FF4D94]">
+                    {safeScore !== null ? `${safeScore}%` : '—'}
+                  </p>
+                </div>
+
+                <div className="rounded-lg border border-[#101318]/8 bg-white/80 p-2.5 dark:border-white/[0.06] dark:bg-[#181B22]">
+                  <p className="text-[11px] text-[#4B5563] dark:text-[#A5A7AE]">AniList</p>
+                  <p className="mt-1 font-mono-nums text-sm font-bold text-[#101318] dark:text-[#F5F5F5]">
+                    {cross?.anilistScore ? `${cross.anilistScore}/100` : '—'}
+                  </p>
+                </div>
+
+                <div className="rounded-lg border border-[#101318]/8 bg-white/80 p-2.5 dark:border-white/[0.06] dark:bg-[#181B22]">
+                  <p className="text-[11px] text-[#4B5563] dark:text-[#A5A7AE]">MyAnimeList</p>
+                  <p className="mt-1 font-mono-nums text-sm font-bold text-[#101318] dark:text-[#F5F5F5]">
+                    {cross?.malScore ? `${cross.malScore.toFixed(2)}/10` : '—'}
+                  </p>
+                </div>
+
+                <div className="rounded-lg border border-[#101318]/8 bg-white/80 p-2.5 dark:border-white/[0.06] dark:bg-[#181B22]">
+                  <p className="text-[11px] text-[#4B5563] dark:text-[#A5A7AE]">ترتيب / جمهور MAL</p>
+                  <p className="mt-1 font-mono-nums text-xs font-bold text-[#101318] dark:text-[#F5F5F5] truncate">
+                    {cross?.malRank ? `#${cross.malRank}` : '—'}
+                    {cross?.malMembers
+                      ? ` · ${(cross.malMembers / 1000).toFixed(1)}k`
+                      : ''}
+                  </p>
+                </div>
+              </div>
+
+              {cross?.mergedFields && cross.mergedFields.length > 0 && (
+                <p className="text-[11px] text-[#4B5563] dark:text-[#BEBBB5]">
+                  تم استكمال تلقائيًا من MyAnimeList:{' '}
+                  <span className="font-semibold text-[#101318] dark:text-[#F5F5F5]">
+                    {cross.mergedFields
+                      .map((f) => MERGED_FIELD_LABELS_AR[f] || f)
+                      .join(' · ')}
+                  </span>
+                </p>
+              )}
+            </div>
+          )}
+
           {/* Community Statistics Highlight (only when real selections exist) */}
           {communityPick && communityPick.count > 0 && (
             <div className="flex flex-wrap items-center justify-between gap-4 rounded-xl border border-[#E60066]/35 bg-[#E60066]/[0.06] px-4 py-3.5 dark:bg-[#E60066]/[0.12]">

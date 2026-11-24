@@ -6,6 +6,7 @@ import {
   Download,
   Image as ImageIcon,
   Share2,
+  ShieldCheck,
   Trash2,
 } from 'lucide-react';
 import { useEffect, useMemo, useState } from 'react';
@@ -28,6 +29,8 @@ interface WishlistAndStoryViewProps {
   onClearAll: () => void;
   onExploreClick: () => void;
   customLogoUrl?: string | null;
+  onRegisterVote?: () => void;
+  hasVoted?: boolean;
 }
 
 const DEFAULT_SHARE_TEXT = `دي الأنميات اللي مستنيها الموسم الجديد! 🍿
@@ -74,6 +77,8 @@ export function WishlistAndStoryView({
   onClearAll,
   onExploreClick,
   customLogoUrl,
+  onRegisterVote,
+  hasVoted,
 }: WishlistAndStoryViewProps) {
   const [layoutMode, setLayoutMode] = useState<StoryLayoutMode>('auto');
   const [backgroundTheme, setBackgroundTheme] = useState<StoryBackgroundTheme>('crimson');
@@ -457,6 +462,40 @@ export function WishlistAndStoryView({
                 </select>
               </div>
             )}
+
+            <div className="rounded-xl border border-[#9A721E]/30 bg-[#9A721E]/5 p-4 space-y-3">
+              <div className="space-y-0.5">
+                <h4 className="font-display text-sm font-bold text-[#101318] dark:text-[#F5F5F5]">
+                  تسجيل وتثبيت تصويتك للمجتمع
+                </h4>
+                <p className="text-[11px] text-[#4B5563] dark:text-[#BEBBB5]">
+                  سجل اختياراتك رسمياً في إحصائيات موسم {seasonOption.labelAr} (تصويت آمن وموثق مرة واحدة لكل موسم).
+                </p>
+              </div>
+
+              <button
+                type="button"
+                onClick={onRegisterVote}
+                disabled={hasVoted || wishlistItems.length === 0}
+                className={`flex w-full items-center justify-center gap-2 rounded-lg px-4 py-2.5 text-xs sm:text-sm font-bold transition-all duration-150 min-h-[42px] ${
+                  hasVoted
+                    ? 'bg-emerald-600/20 text-emerald-700 dark:text-emerald-400 border border-emerald-500/40 cursor-default'
+                    : 'bg-[#9A721E] text-white hover:bg-[#B38524] shadow-md active:scale-[0.98]'
+                }`}
+              >
+                {hasVoted ? (
+                  <>
+                    <Check className="h-4 w-4 text-emerald-600 dark:text-emerald-400" />
+                    <span>تم تثبيت وتوثيق تصويتك بنجاح ✓</span>
+                  </>
+                ) : (
+                  <>
+                    <ShieldCheck className="h-4 w-4" />
+                    <span>تثبيت وتسجيل التصويت رسمياً</span>
+                  </>
+                )}
+              </button>
+            </div>
 
             <button
               type="button"

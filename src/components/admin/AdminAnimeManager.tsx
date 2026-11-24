@@ -28,6 +28,7 @@ import {
   bulkAnimeAction,
   createAdminAnime,
   deleteAdminAnime,
+  fetchCombinedSeasonData,
   fetchSeasonData,
   resetAnimeOverrideApi,
   updateAdminAnime,
@@ -269,6 +270,28 @@ export function AdminAnimeManager({
       setLoading(false);
     }
   }, [seasonKey, token]);
+
+  const [isMergingMal, setIsMergingMal] = useState(false);
+
+  const handleFetchCombined = async () => {
+    if (!token) {
+      onNotify('يرجى تسجيل الدخول كمسؤول أولاً لتنفيذ الجلب والدمج.', 'error');
+      return;
+    }
+    try {
+      setIsMergingMal(true);
+      const res = await fetchCombinedSeasonData(seasonKey, token);
+      if (res.success) {
+        onNotify(`تم جلب ودمج بيانات AniList و MyAnimeList بنجاح. تم تحديث وتكملة ${res.mergedCount} عمل.`, 'success');
+        await loadSeason();
+        onDataChanged();
+      }
+    } catch (err) {
+      onNotify((err as Error).message || 'تعذر جلب ودمج البيانات من AniList و MAL.', 'error');
+    } finally {
+      setIsMergingMal(false);
+    }
+  };
 
   useEffect(() => {
     setSeasonKey(initialSeasonKey);
@@ -733,6 +756,18 @@ export function AdminAnimeManager({
             <Download className="h-3.5 w-3.5" />
             <span>JSON</span>
           </button>
+
+          {allowEdit && (
+            <button
+              type="button"
+              disabled={isMergingMal}
+              onClick={() => void handleFetchCombined()}
+              className="inline-flex items-center gap-1.5 rounded-lg border border-[#E60066]/40 bg-[#E60066]/10 px-3 py-2 text-xs font-bold text-[#E60066] hover:bg-[#E60066]/20 disabled:opacity-50 dark:text-[#FF4D94] min-h-[38px]"
+            >
+              <RotateCcw className={`h-3.5 w-3.5 ${isMergingMal ? 'animate-spin' : ''}`} />
+              <span>{isMergingMal ? 'جاري الجلب والدمج...' : 'جلب ودمج (AniList + MAL)'}</span>
+            </button>
+          )}
 
           {allowEdit && (
             <button

@@ -1,4 +1,4 @@
-import { RefreshCw, RotateCcw, Search, SlidersHorizontal } from 'lucide-react';
+import { Layers, RefreshCw, RotateCcw, Search, SlidersHorizontal } from 'lucide-react';
 import { AnimatePresence } from 'motion/react';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import type { AnimeCategory, AnimeItem, CommunityStats, WeekdayKey } from '../types/anime';
@@ -30,12 +30,12 @@ interface ExploreViewProps {
   loading: boolean;
   error: string | null;
   fetchedAt: string | null;
-  isRefreshing: boolean;
-  onRefreshSeason: () => void;
+  onItemEnriched?: (enriched: AnimeItem) => void;
   wishlistIds: number[];
   onToggleWishlist: (animeId: number) => void;
   communityStats?: CommunityStats;
   focusSearchTrigger?: number;
+  onRefreshSeason?: () => void;
 }
 
 const CATEGORY_TABS: Array<{ id: 'all' | AnimeCategory; label: string }> = [
@@ -56,12 +56,12 @@ export function ExploreView({
   loading,
   error,
   fetchedAt,
-  isRefreshing,
-  onRefreshSeason,
+  onItemEnriched,
   wishlistIds,
   onToggleWishlist,
   communityStats,
   focusSearchTrigger,
+  onRefreshSeason,
 }: ExploreViewProps) {
   const [category, setCategory] = useState<'all' | AnimeCategory>('all');
   const [genre, setGenre] = useState<string>('all');
@@ -160,6 +160,11 @@ export function ExploreView({
       })
     : '—';
 
+  const malLinkedCount = useMemo(
+    () => items.filter((i) => Boolean(i.malId || i.crossSource?.malId)).length,
+    [items]
+  );
+
   return (
     <section className="mx-auto max-w-7xl px-4 py-10 sm:px-6 lg:px-8 space-y-6">
       {/* Header */}
@@ -173,22 +178,21 @@ export function ExploreView({
             استكشف أنميات الموسم
           </h2>
           <p className="text-sm text-[#4B5563] dark:text-[#A5A7AE]">
-            بيانات مباشرة من AniList · آخر تحديث:{' '}
+            بيانات مدمجة من AniList + MyAnimeList
+            {malLinkedCount > 0 ? (
+              <>
+                {' '}· ربط مؤكد:{' '}
+                <span className="font-mono-nums font-semibold text-[#9A721E] dark:text-[#D4AF65]">
+                  {malLinkedCount}/{items.length}
+                </span>
+              </>
+            ) : null}{' '}
+            · آخر تحديث:{' '}
             <span className="font-mono-nums text-[#101318] dark:text-[#F5F5F5]">
               {formattedUpdated}
             </span>
           </p>
         </div>
-
-        <button
-          type="button"
-          onClick={onRefreshSeason}
-          disabled={isRefreshing || loading}
-          className="inline-flex items-center justify-center gap-2 rounded-lg border border-[#101318]/12 bg-white px-4 py-2.5 text-sm font-medium text-[#101318] transition-colors hover:border-[#9A721E]/70 hover:text-[#9A721E] dark:border-white/[0.1] dark:bg-[#181B22] dark:text-[#F5F5F5] dark:hover:border-[#D4AF65]/60 dark:hover:text-[#D4AF65] disabled:opacity-50 min-h-[44px] whitespace-nowrap self-start md:self-auto"
-        >
-          <RefreshCw className={`h-4 w-4 ${isRefreshing ? 'animate-spin' : ''}`} />
-          <span>{isRefreshing ? 'جاري التحديث...' : 'تحديث بيانات الموسم'}</span>
-        </button>
       </div>
 
       {/* Central Seasonal Navigation System */}
@@ -366,6 +370,7 @@ export function ExploreView({
               className="w-full rounded-lg border border-[#101318]/15 bg-[#F6F7F9] px-3 py-2.5 text-xs sm:text-sm text-[#101318] dark:border-white/[0.1] dark:bg-[#101318] dark:text-[#F5F5F5] min-h-[42px] focus:border-[#D4AF65] focus:outline-none"
             >
               <option value="popularity">الأشهر أولًا</option>
+              <option value="score">الأعلى تقييمًا (موحد)</option>
               <option value="releaseDate">تاريخ العرض</option>
               <option value="title">الترتيب الأبجدي</option>
             </select>
@@ -408,7 +413,7 @@ export function ExploreView({
           <p className="text-base font-semibold text-[#101318] dark:text-[#F5F5F5]">{error}</p>
           <button
             type="button"
-            onClick={onRefreshSeason}
+            onClick={() => (onRefreshSeason ? onRefreshSeason() : window.location.reload())}
             className="rounded-lg bg-[#E60066] px-5 py-2.5 text-sm font-semibold text-white hover:bg-[#FF1A75]"
           >
             إعادة المحاولة
@@ -458,6 +463,10 @@ export function ExploreView({
             relatedAnime={relatedForInspected}
             onToggle={onToggleWishlist}
             onSelectAnime={(nextAnime) => setInspectedAnime(nextAnime)}
+            onAnimeEnriched={(enriched) => {
+              setInspectedAnime((curr) => (curr && curr.id === enriched.id ? enriched : curr));
+              onItemEnriched?.(enriched);
+            }}
             onClose={() => setInspectedAnime(null)}
           />
         )}

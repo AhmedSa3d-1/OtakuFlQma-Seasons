@@ -14,6 +14,7 @@ import {
   getDatePrecision,
   parseSeasonKey,
 } from '../utils/season';
+import { sanitizeExternalLinkUrl } from '../utils/urlSanitize';
 import {
   getAnimeRecordsForSeason,
   getOverridesForSeason,
@@ -21,12 +22,19 @@ import {
   saveSeasonCache,
   storedRowToAnimeItem,
 } from './db';
+import {
+  buildBaseCrossSource,
+  enrichSeasonItemsWithMal,
+  fetchMalAnimeDetail,
+  reconcileAniListAndMal,
+} from './malMerge';
 
 const ANILIST_ENDPOINT = 'https://graphql.anilist.co';
 const CACHE_TTL_MS = 6 * 60 * 60 * 1000; // 6 hours
 
 interface AniListMediaRaw {
   id: number;
+  idMal?: number | null;
   title: {
     romaji: string;
     english: string | null;
@@ -47,6 +55,11 @@ interface AniListMediaRaw {
   source?: string | null;
   averageScore?: number | null;
   siteUrl?: string | null;
+  externalLinks?: Array<{
+    url?: string | null;
+    site?: string | null;
+    type?: string | null;
+  }>;
   isAdult: boolean;
   popularity: number | null;
   studios: {
@@ -84,6 +97,7 @@ query ($page: Int!, $perPage: Int!, $season: MediaSeason!, $seasonYear: Int!) {
       sort: [POPULARITY_DESC, ID]
     ) {
       id
+      idMal
       title {
         romaji
         english
@@ -104,6 +118,11 @@ query ($page: Int!, $perPage: Int!, $season: MediaSeason!, $seasonYear: Int!) {
       source
       averageScore
       siteUrl
+      externalLinks {
+        url
+        site
+        type
+      }
       isAdult
       popularity
       studios(isMain: true) {
@@ -157,8 +176,18 @@ function normalizeMedia(raw: AniListMediaRaw, season: SeasonName, year: number):
   const nextAiringAt = raw.nextAiringEpisode?.airingAt ?? null;
   const weekday = deriveWeekday(startDate, nextAiringAt);
 
-  return {
+  const sanitizedLinks = (raw.externalLinks ?? [])
+    .map((ext) => {
+      const safeUrl = sanitizeExternalLinkUrl(ext?.url, 500);
+      if (!safeUrl || !ext?.site) return null;
+      return { label: ext.site.trim().slice(0, 50), url: safeUrl };
+    })
+    .filter((x): x is { label: string; url: string } => Boolean(x))
+    .slice(0, 10);
+
+  const baseItem: AnimeItem = {
     id: raw.id,
+    malId: raw.idMal ?? null,
     title: {
       romaji: raw.title.romaji || raw.title.english || 'Untitled Anime',
       english: raw.title.english ?? null,
@@ -193,14 +222,17 @@ function normalizeMedia(raw: AniListMediaRaw, season: SeasonName, year: number):
     broadcastOverride: null,
     sourceMaterial: raw.source ?? null,
     productionStatus: raw.status ?? null,
-    officialSiteUrl: raw.siteUrl ?? null,
-    externalLinks: [],
+    officialSiteUrl: sanitizeExternalLinkUrl(raw.siteUrl, 500),
+    externalLinks: sanitizedLinks,
     score: raw.averageScore ?? null,
     reviewStatus: 'published',
     dataSource: 'anilist',
     lastVerifiedAt: null,
     isCustom: false,
   };
+
+  baseItem.crossSource = buildBaseCrossSource(baseItem);
+  return baseItem;
 }
 
 async function fetchPageFromAniList(
@@ -263,7 +295,12 @@ async function fetchAllSeasonMedia(seasonKey: string): Promise<AnimeItem[]> {
     if (!hasNextPage) break;
   }
 
-  return items;
+  try {
+    const merged = await enrichSeasonItemsWithMal(items, season, year, false);
+    return merged.items;
+  } catch {
+    return items;
+  }
 }
 
 const SEED_DIR = path.resolve(process.cwd(), 'src', 'server', 'seed');
@@ -589,3 +626,97 @@ export function getCachedAnimeLookup(seasonKey: string): Map<number, AnimeItem> 
   }
   return map;
 }
+
+export async function mergeSeasonWithMyAnimeList(
+  seasonKey: string,
+  options: { forceRefresh?: boolean; includeHidden?: boolean } = {}
+): Promise<{
+  seasonKey: string;
+  season: SeasonName;
+  year: number;
+  items: AnimeItem[];
+  fetchedAt: string;
+  matchedCount: number;
+  totalBeforeOverrides: number;
+}> {
+  const { season, year } = parseSeasonKey(seasonKey);
+  const normalizedKey = `${season}_${year}`;
+  const baseSnap = await getSeasonAnime(normalizedKey, {
+    forceRefresh: false,
+    includeHidden: true,
+  });
+
+  const cached = getSeasonCache(normalizedKey);
+  const seedSnapshot = readSeedSeasonDataFile(normalizedKey);
+  const rawBaseItems: AnimeItem[] = cached
+    ? (JSON.parse(cached.dataJson) as AnimeItem[])
+    : seedSnapshot?.items?.length
+      ? seedSnapshot.items
+      : baseSnap.items;
+
+  const { items: enrichedBase, matchedCount } = await enrichSeasonItemsWithMal(
+    rawBaseItems,
+    season,
+    year,
+    Boolean(options.forceRefresh)
+  );
+
+  const fetchedAt = new Date().toISOString();
+  if (enrichedBase.length > 0) {
+    saveSeasonCache(normalizedKey, JSON.stringify(enrichedBase), fetchedAt);
+  }
+
+  return {
+    seasonKey: normalizedKey,
+    season,
+    year,
+    items: applyOverrides(enrichedBase, normalizedKey, Boolean(options.includeHidden)),
+    fetchedAt,
+    matchedCount,
+    totalBeforeOverrides: enrichedBase.length,
+  };
+}
+
+export async function enrichSingleAnimeWithMal(
+  seasonKey: string,
+  animeId: number,
+  includeHidden = false
+): Promise<AnimeItem | null> {
+  const { season, year } = parseSeasonKey(seasonKey);
+  const normalizedKey = `${season}_${year}`;
+  const snapshot = getLocalSeasonSnapshot(normalizedKey, includeHidden);
+  const target = snapshot.items.find((i) => i.id === animeId);
+  if (!target) return null;
+
+  const match = await fetchMalAnimeDetail(target, false);
+  if (!match) {
+    return {
+      ...target,
+      crossSource: target.crossSource ?? buildBaseCrossSource(target),
+    };
+  }
+
+  const reconciled = reconcileAniListAndMal(target, match.mal, {
+    method: match.method,
+    confidence: match.confidence,
+  });
+
+  // Persist enriched cross-source snapshot into seasons_cache if cached
+  const cached = getSeasonCache(normalizedKey);
+  if (cached) {
+    try {
+      const parsed = JSON.parse(cached.dataJson) as AnimeItem[];
+      const updated = parsed.map((entry) =>
+        entry.id === animeId ? reconcileAniListAndMal(entry, match.mal, match) : entry
+      );
+      saveSeasonCache(normalizedKey, JSON.stringify(updated), cached.fetchedAt);
+    } catch {
+      // Ignore cache update error
+    }
+  }
+
+  // Re-apply admin overrides so admin Arabic titles/synopses/dates remain authoritative
+  const finalMerged = applyOverrides([reconciled], normalizedKey, includeHidden);
+  return finalMerged[0] ?? reconciled;
+}
+

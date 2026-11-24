@@ -18,6 +18,7 @@ import { getDisplayTitle } from './src/utils/animeFilter';
 import { deriveWeekday, formatSeasonOption, parseSeasonKey } from './src/utils/season';
 import { isSafeRasterDataImage } from './src/utils/urlSanitize';
 import { getCachedAnimeLookup, getLocalSeasonSnapshot, getSeasonAnime } from './src/server/anilist';
+import { fetchJikanSeasonMedia, mergeAniListAndJikan } from './src/server/jikan';
 import {
   authenticateAdminLogin,
   type AuthenticatedRequest,
@@ -71,6 +72,7 @@ import {
   upsertAnimeOverride,
   upsertAnimeRecord,
   upsertSeasonMeta,
+  saveSeasonCache,
 } from './src/server/db';
 
 const ALLOWED_IMAGE_HOSTS = new Set([
@@ -217,7 +219,7 @@ async function startServer() {
         updatedAt: stored.updatedAt,
       };
 
-      const seasonsMeta = listSeasonsMeta().filter((s) => !s.isArchived);
+      const seasonsMeta = listSeasonsMeta().filter((s) => !s.isArchived && s.seasonKey === 'WINTER_2027');
       const availableSeasons = seasonsMeta.map((s) => ({
         key: s.seasonKey,
         season: s.seasonName,
@@ -304,6 +306,74 @@ async function startServer() {
     } catch (err) {
       res.status(502).json({
         error: 'تعذر تحديث بيانات الموسم من AniList.',
+        detail: (err as Error).message,
+      });
+    }
+  });
+
+  app.post('/api/admin/season/:seasonKey/fetch-combined', requireAdminAuth, async (req: AuthenticatedRequest, res) => {
+    try {
+      const parsedKey = parseSeasonKey(req.params.seasonKey);
+      const normalizedKey = `${parsedKey.season}_${parsedKey.year}`;
+
+      const anilistResult = await getSeasonAnime(normalizedKey, { forceRefresh: true, includeHidden: true });
+      const jikanMedia = await fetchJikanSeasonMedia(parsedKey.season, parsedKey.year);
+      const { items: mergedItems, mergedCount } = mergeAniListAndJikan(anilistResult.items, jikanMedia);
+
+      saveSeasonCache(normalizedKey, JSON.stringify(mergedItems), new Date().toISOString());
+
+      for (const item of mergedItems) {
+        upsertAnimeRecord({
+          seasonKey: normalizedKey,
+          animeId: item.id,
+          titleRomaji: item.title.romaji,
+          titleEnglish: item.title.english,
+          titleNative: item.title.native,
+          arabicTitle: item.arabicTitle,
+          arabicSynopsis: item.arabicSynopsis,
+          description: item.description,
+          format: item.format,
+          category: item.category,
+          genres: item.genres,
+          studios: item.studios,
+          startDate: item.startDate,
+          datePrecision: item.datePrecision,
+          weekday: item.weekday,
+          episodes: item.episodes,
+          episodesEstimated: item.episodesEstimated,
+          sourceMaterial: item.sourceMaterial,
+          productionStatus: item.productionStatus,
+          popularity: item.popularity,
+          score: item.score,
+          officialSiteUrl: item.officialSiteUrl,
+          externalLinks: item.externalLinks,
+          reviewStatus: item.reviewStatus,
+          dataSource: item.dataSource,
+          hidden: item.hidden,
+          pinned: item.pinned,
+        });
+      }
+
+      recordActivityLog({
+        actorUsername: req.adminUser!.username,
+        actorRole: req.adminUser!.role,
+        actionType: 'import_data',
+        entityType: 'season',
+        entityId: normalizedKey,
+        summary: `جلب ودمج بيانات AniList + MAL لموسم ${normalizedKey}: تكملة وتحديث ${mergedCount} عمل`,
+      });
+
+      res.json({
+        success: true,
+        seasonKey: normalizedKey,
+        totalItems: mergedItems.length,
+        mergedCount,
+        fetchedAt: new Date().toISOString(),
+        items: mergedItems,
+      });
+    } catch (err) {
+      res.status(502).json({
+        error: 'تعذر جلب ودمج البيانات من AniList و MyAnimeList.',
         detail: (err as Error).message,
       });
     }
