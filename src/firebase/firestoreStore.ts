@@ -407,17 +407,46 @@ function buildStrictAnimePayload(
       ? Math.min(100, Math.max(0, Number(input.score)))
       : null;
 
+  const titleRomaji = clampStr(input.titleRomaji, 250);
+  const titleEnglish = clampStr(input.titleEnglish, 250);
+  const titleNative = clampStr(input.titleNative, 250);
+  const arabicTitle = clampStr(input.arabicTitle, 250);
+  const arabicSynopsis = clampStr(input.arabicSynopsis, 2500);
+  const description = clampStr(input.description, 2500);
+  const coverImage = sanitizeMediaUrl(input.coverImage, 1000);
+  const bannerImage = sanitizeMediaUrl(input.bannerImage, 1000);
+  const episodes = toNullableInt(input.episodes);
+  const officialSiteUrl = sanitizeExternalLinkUrl(input.officialSiteUrl, 500);
+  const broadcastOverride = clampStr(input.broadcastOverride, 120);
+
+  const nonNullClearedRemovals = new Set<string>();
+  if (titleEnglish !== null) nonNullClearedRemovals.add('titleEnglish');
+  if (titleNative !== null) nonNullClearedRemovals.add('titleNative');
+  if (arabicTitle !== null) nonNullClearedRemovals.add('arabicTitle');
+  if (arabicSynopsis !== null) nonNullClearedRemovals.add('arabicSynopsis');
+  if (description !== null) nonNullClearedRemovals.add('description');
+  if (coverImage !== null) nonNullClearedRemovals.add('coverImage');
+  if (bannerImage !== null) nonNullClearedRemovals.add('bannerImage');
+  if (episodes !== null) nonNullClearedRemovals.add('episodes');
+  if (scoreVal !== null) nonNullClearedRemovals.add('score');
+  if (officialSiteUrl !== null) nonNullClearedRemovals.add('officialSiteUrl');
+  if (broadcastOverride !== null) nonNullClearedRemovals.add('broadcastOverride');
+
+  const finalClearedFields = Array.from(
+    new Set(clearedFields.filter((f) => !nonNullClearedRemovals.has(f)))
+  ).slice(0, 20);
+
   return {
     seasonKey: normalizedKey,
     animeId: Math.round(animeId),
-    titleRomaji: clampStr(input.titleRomaji, 250),
-    titleEnglish: clampStr(input.titleEnglish, 250),
-    titleNative: clampStr(input.titleNative, 250),
-    arabicTitle: clampStr(input.arabicTitle, 250),
-    arabicSynopsis: clampStr(input.arabicSynopsis, 2500),
-    description: clampStr(input.description, 2500),
-    coverImage: sanitizeMediaUrl(input.coverImage, 1000),
-    bannerImage: sanitizeMediaUrl(input.bannerImage, 1000),
+    titleRomaji,
+    titleEnglish,
+    titleNative,
+    arabicTitle,
+    arabicSynopsis,
+    description,
+    coverImage,
+    bannerImage,
     format: clampStr(input.format, 40) ?? 'TV',
     category,
     genres,
@@ -427,15 +456,15 @@ function buildStrictAnimePayload(
     startDay: toNullableInt(input.startDay),
     datePrecision,
     weekday,
-    episodes: toNullableInt(input.episodes),
+    episodes,
     episodesEstimated: Boolean(input.episodesEstimated ?? input.episodes == null),
     sourceMaterial: clampStr(input.sourceMaterial, 40),
     productionStatus: clampStr(input.productionStatus, 40),
     popularity: toNullableInt(input.popularity),
     score: scoreVal,
-    officialSiteUrl: sanitizeExternalLinkUrl(input.officialSiteUrl, 500),
+    officialSiteUrl,
     externalLinks,
-    broadcastOverride: clampStr(input.broadcastOverride, 120),
+    broadcastOverride,
     hidden,
     pinned: Boolean(input.pinned),
     reviewStatus,
@@ -446,7 +475,7 @@ function buildStrictAnimePayload(
     lastVerifiedAt: clampStr(input.lastVerifiedAt, 40),
     isCustom: Boolean(input.isCustom),
     isDeleted,
-    clearedFields,
+    clearedFields: finalClearedFields,
     updatedAt: serverTimestamp(),
   };
 }
@@ -811,18 +840,22 @@ export async function clearFirestoreSeasonAnimeRecords(seasonKey: string): Promi
   try {
     const snap = await getDocs(collection(db, 'seasons_meta', normalizedKey, 'anime'));
     if (snap.empty) return 0;
-    const batch = writeBatch(db);
+    const docs = snap.docs;
     let count = 0;
-    snap.forEach((docSnap) => {
-      batch.update(docSnap.ref, {
-        isDeleted: true,
-        hidden: true,
-        reviewStatus: 'archived',
-        updatedAt: serverTimestamp(),
-      });
-      count++;
-    });
-    await batch.commit();
+    for (let i = 0; i < docs.length; i += 350) {
+      const chunk = docs.slice(i, i + 350);
+      const batch = writeBatch(db);
+      for (const docSnap of chunk) {
+        batch.update(docSnap.ref, {
+          isDeleted: true,
+          hidden: true,
+          reviewStatus: 'archived',
+          updatedAt: serverTimestamp(),
+        });
+        count++;
+      }
+      await batch.commit();
+    }
     await logActivityToFirestore({
       actionType: 'anime_clear',
       entityType: 'anime',
@@ -1124,14 +1157,139 @@ export async function exportFirestoreSnapshot(): Promise<Record<string, unknown>
   };
 }
 
-export async function restoreFirestoreSnapshot(snapshot: {
-  adminSettings?: Partial<AdminSettings>;
-  seasonsMeta?: SeasonMetaRecord[];
-  siteContent?: Partial<SiteContentData>;
-  siteConfig?: Partial<SiteConfigSettings>;
-  animeRecords?: Array<Record<string, unknown>>;
-}): Promise<{ restoredRecords: number; restoredSeasons: number }> {
+export function normalizeImportedAnimeForFirestore(
+  rec: Record<string, unknown>,
+  fallbackSeasonKey?: string
+): {
+  seasonKey: string;
+  animeId: number;
+  patch: Partial<FirestoreAnimeDoc>;
+} | null {
+  const seasonFromPair =
+    typeof rec.season === 'string' && rec.seasonYear
+      ? `${rec.season}_${rec.seasonYear}`
+      : '';
+  const rawSeasonKey = String(
+    rec.seasonKey || rec.season_key || seasonFromPair || fallbackSeasonKey || ''
+  ).trim();
+  if (!rawSeasonKey) return null;
+
+  const seasonKey = normalizeSeasonKeyStrict(rawSeasonKey);
+  const animeId = Number(rec.animeId ?? rec.anime_id ?? rec.id);
+  if (!Number.isInteger(animeId) || animeId <= 0) return null;
+
+  const titleObj =
+    rec.title && typeof rec.title === 'object'
+      ? (rec.title as { romaji?: unknown; english?: unknown; native?: unknown })
+      : null;
+  const startDateObj =
+    rec.startDate && typeof rec.startDate === 'object'
+      ? (rec.startDate as { year?: unknown; month?: unknown; day?: unknown })
+      : null;
+
+  let genres: string[] = [];
+  let studios: string[] = [];
+  let externalLinks: ExternalLinkItem[] = [];
+  let clearedFields: string[] = [];
+
+  if (Array.isArray(rec.genres)) genres = rec.genres as string[];
+  else if (typeof rec.genres_json === 'string') {
+    try { genres = JSON.parse(rec.genres_json); } catch { genres = []; }
+  }
+
+  if (Array.isArray(rec.studios)) studios = rec.studios as string[];
+  else if (typeof rec.studios_json === 'string') {
+    try { studios = JSON.parse(rec.studios_json); } catch { studios = []; }
+  }
+
+  if (Array.isArray(rec.externalLinks)) externalLinks = rec.externalLinks as ExternalLinkItem[];
+  else if (typeof rec.external_links_json === 'string') {
+    try { externalLinks = JSON.parse(rec.external_links_json); } catch { externalLinks = []; }
+  }
+
+  if (Array.isArray(rec.clearedFields)) clearedFields = rec.clearedFields as string[];
+  else if (typeof rec.cleared_fields_json === 'string') {
+    try { clearedFields = JSON.parse(rec.cleared_fields_json); } catch { clearedFields = []; }
+  }
+
+  const titleRomaji =
+    (rec.titleRomaji ?? rec.title_romaji ?? titleObj?.romaji ?? null) as string | null;
+  const titleEnglish =
+    (rec.titleEnglish ?? rec.title_english ?? titleObj?.english ?? null) as string | null;
+  const titleNative =
+    (rec.titleNative ?? rec.title_native ?? titleObj?.native ?? null) as string | null;
+  const arabicTitle =
+    (rec.arabicTitle ?? rec.arabic_title ?? null) as string | null;
+  const arabicSynopsis =
+    (rec.arabicSynopsis ?? rec.arabic_synopsis ?? null) as string | null;
+
+  const startYear = (rec.startYear ?? rec.start_year ?? startDateObj?.year ?? null) as number | null;
+  const startMonth = (rec.startMonth ?? rec.start_month ?? startDateObj?.month ?? null) as number | null;
+  const startDay = (rec.startDay ?? rec.start_day ?? startDateObj?.day ?? null) as number | null;
+
+  const isCustomVal =
+    rec.isCustom !== undefined || rec.is_custom !== undefined
+      ? Boolean(rec.isCustom ?? rec.is_custom)
+      : animeId >= 9_000_000;
+
+  return {
+    seasonKey,
+    animeId,
+    patch: {
+      titleRomaji: titleRomaji ?? titleEnglish ?? arabicTitle ?? null,
+      titleEnglish,
+      titleNative,
+      arabicTitle,
+      arabicSynopsis,
+      description: (rec.description ?? null) as string | null,
+      coverImage: (rec.coverImage ?? rec.cover_image ?? null) as string | null,
+      bannerImage: (rec.bannerImage ?? rec.banner_image ?? null) as string | null,
+      format: (rec.format ?? 'TV') as string | null,
+      category: (rec.category ?? 'new') as AnimeCategory,
+      genres,
+      studios,
+      startYear,
+      startMonth,
+      startDay,
+      datePrecision: (rec.datePrecision ?? rec.date_precision ?? 'tba') as DatePrecision,
+      weekday: (rec.weekday ?? 'tba') as WeekdayKey,
+      episodes: (rec.episodes ?? null) as number | null,
+      episodesEstimated: Boolean(rec.episodesEstimated ?? rec.episodes_estimated ?? rec.episodes == null),
+      sourceMaterial: (rec.sourceMaterial ?? rec.source_material ?? null) as string | null,
+      productionStatus: (rec.productionStatus ?? rec.production_status ?? null) as string | null,
+      popularity: (rec.popularity ?? null) as number | null,
+      score: (rec.score ?? null) as number | null,
+      officialSiteUrl: (rec.officialSiteUrl ?? rec.official_site_url ?? null) as string | null,
+      externalLinks,
+      broadcastOverride: (rec.broadcastOverride ?? rec.broadcast_override ?? null) as string | null,
+      hidden: Boolean(rec.hidden),
+      pinned: Boolean(rec.pinned),
+      reviewStatus: (rec.reviewStatus ?? rec.review_status ?? 'published') as ContentReviewStatus,
+      dataSource: (rec.dataSource ?? rec.data_source ?? 'imported') as 'anilist' | 'manual' | 'imported',
+      lastVerifiedAt: (rec.lastVerifiedAt ?? rec.last_verified_at ?? null) as string | null,
+      isCustom: isCustomVal,
+      isDeleted: Boolean(rec.isDeleted ?? rec.is_deleted),
+      clearedFields,
+    },
+  };
+}
+
+export async function restoreFirestoreSnapshot(
+  snapshot: {
+    adminSettings?: Partial<AdminSettings>;
+    seasonsMeta?: SeasonMetaRecord[];
+    siteContent?: Partial<SiteContentData>;
+    siteConfig?: Partial<SiteConfigSettings>;
+    animeRecords?: Array<Record<string, unknown>>;
+  },
+  options?: {
+    skipDuplicates?: boolean;
+    replaceSeasonData?: boolean;
+    defaultSeasonKey?: string;
+  }
+): Promise<{ restoredRecords: number; skippedRecords: number; restoredSeasons: number }> {
   let restoredRecords = 0;
+  let skippedRecords = 0;
   let restoredSeasons = 0;
 
   if (snapshot.adminSettings) {
@@ -1151,83 +1309,78 @@ export async function restoreFirestoreSnapshot(snapshot: {
     }
   }
   if (Array.isArray(snapshot.animeRecords)) {
+    const bySeason = new Map<
+      string,
+      Array<{ animeId: number; patch: Partial<FirestoreAnimeDoc> }>
+    >();
+    const seenBatchIds = new Set<string>();
+
     for (const rec of snapshot.animeRecords) {
-      const seasonKey = String(rec.seasonKey || rec.season_key || '');
-      const animeId = Number(rec.animeId || rec.anime_id);
-      if (!seasonKey || !Number.isInteger(animeId) || animeId <= 0) continue;
-
-      let genres: string[] = [];
-      let studios: string[] = [];
-      let externalLinks: ExternalLinkItem[] = [];
-      let clearedFields: string[] = [];
-
-      if (Array.isArray(rec.genres)) genres = rec.genres as string[];
-      else if (typeof rec.genres_json === 'string') {
-        try { genres = JSON.parse(rec.genres_json); } catch { genres = []; }
+      const normalized = normalizeImportedAnimeForFirestore(rec, options?.defaultSeasonKey);
+      if (!normalized) {
+        skippedRecords++;
+        continue;
       }
 
-      if (Array.isArray(rec.studios)) studios = rec.studios as string[];
-      else if (typeof rec.studios_json === 'string') {
-        try { studios = JSON.parse(rec.studios_json); } catch { studios = []; }
+      const batchKey = `${normalized.seasonKey}:${normalized.animeId}`;
+      if (seenBatchIds.has(batchKey) && options?.skipDuplicates) {
+        skippedRecords++;
+        continue;
+      }
+      seenBatchIds.add(batchKey);
+
+      const list = bySeason.get(normalized.seasonKey) || [];
+      list.push({ animeId: normalized.animeId, patch: normalized.patch });
+      bySeason.set(normalized.seasonKey, list);
+    }
+
+    for (const [seasonKey, entries] of bySeason.entries()) {
+      await ensureFirestoreSeasonMeta(seasonKey);
+      const existingMap = await fetchFirestoreSeasonRecords(seasonKey, true);
+      const path = `seasons_meta/${seasonKey}/anime`;
+
+      const toWrite: Array<{ animeId: number; payload: Record<string, unknown> }> = [];
+      for (const entry of entries) {
+        const existingData = existingMap.get(entry.animeId);
+        if (
+          existingData &&
+          !existingData.isDeleted &&
+          options?.skipDuplicates &&
+          !options?.replaceSeasonData
+        ) {
+          skippedRecords++;
+          continue;
+        }
+        const payload = buildStrictAnimePayload(seasonKey, entry.animeId, {
+          ...(existingData || {}),
+          ...entry.patch,
+        });
+        toWrite.push({ animeId: entry.animeId, payload });
       }
 
-      if (Array.isArray(rec.externalLinks)) externalLinks = rec.externalLinks as ExternalLinkItem[];
-      else if (typeof rec.external_links_json === 'string') {
-        try { externalLinks = JSON.parse(rec.external_links_json); } catch { externalLinks = []; }
+      try {
+        for (let i = 0; i < toWrite.length; i += 350) {
+          const chunk = toWrite.slice(i, i + 350);
+          const batch = writeBatch(db);
+          for (const item of chunk) {
+            batch.set(doc(db, 'seasons_meta', seasonKey, 'anime', String(item.animeId)), item.payload);
+          }
+          await batch.commit();
+          restoredRecords += chunk.length;
+        }
+      } catch (err) {
+        handleFirestoreError(err, OperationType.WRITE, path);
       }
-
-      if (Array.isArray(rec.clearedFields)) clearedFields = rec.clearedFields as string[];
-      else if (typeof rec.cleared_fields_json === 'string') {
-        try { clearedFields = JSON.parse(rec.cleared_fields_json); } catch { clearedFields = []; }
-      }
-
-      await saveAnimeRecordToFirestore(seasonKey, animeId, {
-        titleRomaji: (rec.titleRomaji ?? rec.title_romaji ?? null) as string | null,
-        titleEnglish: (rec.titleEnglish ?? rec.title_english ?? null) as string | null,
-        titleNative: (rec.titleNative ?? rec.title_native ?? null) as string | null,
-        arabicTitle: (rec.arabicTitle ?? rec.arabic_title ?? null) as string | null,
-        arabicSynopsis: (rec.arabicSynopsis ?? rec.arabic_synopsis ?? null) as string | null,
-        description: (rec.description ?? null) as string | null,
-        coverImage: (rec.coverImage ?? rec.cover_image ?? null) as string | null,
-        bannerImage: (rec.bannerImage ?? rec.banner_image ?? null) as string | null,
-        format: (rec.format ?? 'TV') as string | null,
-        category: (rec.category ?? 'new') as AnimeCategory,
-        genres,
-        studios,
-        startYear: (rec.startYear ?? rec.start_year ?? null) as number | null,
-        startMonth: (rec.startMonth ?? rec.start_month ?? null) as number | null,
-        startDay: (rec.startDay ?? rec.start_day ?? null) as number | null,
-        datePrecision: (rec.datePrecision ?? rec.date_precision ?? 'tba') as DatePrecision,
-        weekday: (rec.weekday ?? 'tba') as WeekdayKey,
-        episodes: (rec.episodes ?? null) as number | null,
-        episodesEstimated: Boolean(rec.episodesEstimated ?? rec.episodes_estimated),
-        sourceMaterial: (rec.sourceMaterial ?? rec.source_material ?? null) as string | null,
-        productionStatus: (rec.productionStatus ?? rec.production_status ?? null) as string | null,
-        popularity: (rec.popularity ?? null) as number | null,
-        score: (rec.score ?? null) as number | null,
-        officialSiteUrl: (rec.officialSiteUrl ?? rec.official_site_url ?? null) as string | null,
-        externalLinks,
-        broadcastOverride: (rec.broadcastOverride ?? rec.broadcast_override ?? null) as string | null,
-        hidden: Boolean(rec.hidden),
-        pinned: Boolean(rec.pinned),
-        reviewStatus: (rec.reviewStatus ?? rec.review_status ?? 'published') as ContentReviewStatus,
-        dataSource: (rec.dataSource ?? rec.data_source ?? 'imported') as 'anilist' | 'manual' | 'imported',
-        lastVerifiedAt: (rec.lastVerifiedAt ?? rec.last_verified_at ?? null) as string | null,
-        isCustom: Boolean(rec.isCustom ?? rec.is_custom),
-        isDeleted: Boolean(rec.isDeleted ?? rec.is_deleted),
-        clearedFields,
-      });
-      restoredRecords++;
     }
   }
 
   await logActivityToFirestore({
-    actionType: 'backup_restore',
+    actionType: options?.replaceSeasonData ? 'anime_replace' : 'backup_restore',
     entityType: 'database',
-    summary: `استعادة نسخة إلى Firestore (${restoredRecords} سجل أنمي، ${restoredSeasons} موسم)`,
+    summary: `استعادة/استيراد إلى Firestore (${restoredRecords} سجل أنمي، تخطي ${skippedRecords}، ${restoredSeasons} موسم)`,
   });
 
-  return { restoredRecords, restoredSeasons };
+  return { restoredRecords, skippedRecords, restoredSeasons };
 }
 
 export async function buildFirestoreOverviewAnalytics(

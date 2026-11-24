@@ -751,12 +751,40 @@ export function upsertAnimeRecord(input: {
       input.isCustom !== undefined ? (input.isCustom ? 1 : 0) : (existing?.is_custom ?? 0),
     is_deleted:
       input.isDeleted !== undefined ? (input.isDeleted ? 1 : 0) : (existing?.is_deleted ?? 0),
-    cleared_fields_json:
-      input.clearedFields !== undefined
-        ? input.clearedFields.length > 0
-          ? JSON.stringify(Array.from(new Set(input.clearedFields)))
-          : null
-        : (existing?.cleared_fields_json ?? null),
+    cleared_fields_json: (() => {
+      const baseCleared = (() => {
+        if (input.clearedFields !== undefined) return input.clearedFields;
+        if (!existing?.cleared_fields_json) return [] as string[];
+        try {
+          const parsed = JSON.parse(existing.cleared_fields_json);
+          return Array.isArray(parsed)
+            ? parsed.filter((v): v is string => typeof v === 'string')
+            : [];
+        } catch {
+          return [] as string[];
+        }
+      })();
+
+      if (baseCleared.length === 0) return null;
+
+      const blockedRemovals = new Set<string>();
+      if (input.titleEnglish !== undefined && input.titleEnglish !== null) blockedRemovals.add('titleEnglish');
+      if (input.titleNative !== undefined && input.titleNative !== null) blockedRemovals.add('titleNative');
+      if (input.arabicTitle !== undefined && input.arabicTitle !== null) blockedRemovals.add('arabicTitle');
+      if (input.arabicSynopsis !== undefined && input.arabicSynopsis !== null) blockedRemovals.add('arabicSynopsis');
+      if (input.description !== undefined && input.description !== null) blockedRemovals.add('description');
+      if (input.coverImage !== undefined && input.coverImage !== null) blockedRemovals.add('coverImage');
+      if (input.bannerImage !== undefined && input.bannerImage !== null) blockedRemovals.add('bannerImage');
+      if (input.episodes !== undefined && input.episodes !== null) blockedRemovals.add('episodes');
+      if (input.score !== undefined && input.score !== null) blockedRemovals.add('score');
+      if (input.officialSiteUrl !== undefined && input.officialSiteUrl !== null) blockedRemovals.add('officialSiteUrl');
+      if (input.broadcastOverride !== undefined && input.broadcastOverride !== null) blockedRemovals.add('broadcastOverride');
+
+      const finalCleared = Array.from(
+        new Set(baseCleared.filter((f) => !blockedRemovals.has(f)))
+      );
+      return finalCleared.length > 0 ? JSON.stringify(finalCleared) : null;
+    })(),
     updated_at: now,
   };
 
@@ -1573,7 +1601,7 @@ export function restoreDatabaseSnapshot(snapshot: {
   seasonsMeta?: SeasonMetaRecord[];
   siteContent?: Partial<SiteContentData>;
   siteConfig?: Partial<SiteConfigSettings>;
-  animeRecords?: StoredAnimeRecordRow[];
+  animeRecords?: Array<StoredAnimeRecordRow | Record<string, unknown>>;
 }): { restoredRecords: number; restoredSeasons: number } {
   let restoredRecords = 0;
   let restoredSeasons = 0;
@@ -1644,23 +1672,57 @@ export function restoreDatabaseSnapshot(snapshot: {
       }
     }
     if (Array.isArray(snapshot.animeRecords)) {
-      for (const rec of snapshot.animeRecords) {
-        if (!rec?.season_key || !rec?.anime_id) continue;
+      for (const rawRec of snapshot.animeRecords) {
+        const rec = (rawRec || {}) as unknown as Record<string, unknown>;
+        const seasonFromPair =
+          typeof rec.season === 'string' && rec.seasonYear
+            ? `${rec.season}_${rec.seasonYear}`
+            : '';
+        const rawSeasonKey = String(
+          rec.season_key || rec.seasonKey || seasonFromPair || ''
+        ).trim();
+        const animeId = Number(rec.anime_id ?? rec.animeId ?? rec.id);
+        if (!rawSeasonKey || !Number.isInteger(animeId) || animeId <= 0) continue;
+
+        const parsedSeason = parseSeasonKey(rawSeasonKey);
+        const seasonKey = `${parsedSeason.season}_${parsedSeason.year}`;
+
+        const titleObj =
+          rec.title && typeof rec.title === 'object'
+            ? (rec.title as { romaji?: unknown; english?: unknown; native?: unknown })
+            : null;
+        const startDateObj =
+          rec.startDate && typeof rec.startDate === 'object'
+            ? (rec.startDate as { year?: unknown; month?: unknown; day?: unknown })
+            : null;
+
         let genres: string[] = [];
         let studios: string[] = [];
         let links: ExternalLinkItem[] = [];
-        try {
-          genres = rec.genres_json ? JSON.parse(rec.genres_json) : [];
-        } catch {
-          genres = [];
+        if (Array.isArray(rec.genres)) {
+          genres = rec.genres.filter((g): g is string => typeof g === 'string');
+        } else if (typeof rec.genres_json === 'string') {
+          try {
+            genres = JSON.parse(rec.genres_json);
+          } catch {
+            genres = [];
+          }
+        }
+        if (Array.isArray(rec.studios)) {
+          studios = rec.studios.filter((s): s is string => typeof s === 'string');
+        } else if (typeof rec.studios_json === 'string') {
+          try {
+            studios = JSON.parse(rec.studios_json);
+          } catch {
+            studios = [];
+          }
         }
         try {
-          studios = rec.studios_json ? JSON.parse(rec.studios_json) : [];
-        } catch {
-          studios = [];
-        }
-        try {
-          const parsedLinks = rec.external_links_json ? JSON.parse(rec.external_links_json) : [];
+          const parsedLinks = Array.isArray(rec.externalLinks)
+            ? rec.externalLinks
+            : typeof rec.external_links_json === 'string'
+              ? JSON.parse(rec.external_links_json)
+              : [];
           links = Array.isArray(parsedLinks)
             ? parsedLinks
                 .map((item) => {
@@ -1675,58 +1737,101 @@ export function restoreDatabaseSnapshot(snapshot: {
         }
 
         let clearedFields: string[] | undefined;
-        try {
-          const parsedCleared = rec.cleared_fields_json ? JSON.parse(rec.cleared_fields_json) : null;
-          if (Array.isArray(parsedCleared)) {
-            clearedFields = parsedCleared.filter((v): v is string => typeof v === 'string');
+        if (Array.isArray(rec.clearedFields)) {
+          clearedFields = rec.clearedFields.filter((v): v is string => typeof v === 'string');
+        } else if (typeof rec.cleared_fields_json === 'string') {
+          try {
+            const parsedCleared = JSON.parse(rec.cleared_fields_json);
+            if (Array.isArray(parsedCleared)) {
+              clearedFields = parsedCleared.filter((v): v is string => typeof v === 'string');
+            }
+          } catch {
+            clearedFields = undefined;
           }
-        } catch {
-          clearedFields = undefined;
         }
 
+        const rawCover = (rec.cover_image !== undefined ? rec.cover_image : rec.coverImage) as
+          | string
+          | null
+          | undefined;
+        const rawBanner = (rec.banner_image !== undefined ? rec.banner_image : rec.bannerImage) as
+          | string
+          | null
+          | undefined;
+        const rawOfficial = (
+          rec.official_site_url !== undefined ? rec.official_site_url : rec.officialSiteUrl
+        ) as string | null | undefined;
+
+        const startYearRaw = rec.start_year ?? rec.startYear ?? startDateObj?.year ?? null;
+        const startMonthRaw = rec.start_month ?? rec.startMonth ?? startDateObj?.month ?? null;
+        const startDayRaw = rec.start_day ?? rec.startDay ?? startDateObj?.day ?? null;
+
         upsertAnimeRecord({
-          seasonKey: rec.season_key,
-          animeId: Number(rec.anime_id),
-          titleRomaji: rec.title_romaji,
-          titleEnglish: rec.title_english,
-          titleNative: rec.title_native,
-          arabicTitle: rec.arabic_title,
-          arabicSynopsis: rec.arabic_synopsis,
-          description: rec.description,
-          coverImage:
-            rec.cover_image === undefined ? undefined : sanitizeMediaUrl(rec.cover_image, 1000),
-          bannerImage:
-            rec.banner_image === undefined ? undefined : sanitizeMediaUrl(rec.banner_image, 1000),
-          format: rec.format,
-          category: (rec.category as AnimeCategory) || undefined,
+          seasonKey,
+          animeId,
+          titleRomaji: (rec.title_romaji ?? rec.titleRomaji ?? titleObj?.romaji ?? null) as
+            | string
+            | null,
+          titleEnglish: (rec.title_english ?? rec.titleEnglish ?? titleObj?.english ?? null) as
+            | string
+            | null,
+          titleNative: (rec.title_native ?? rec.titleNative ?? titleObj?.native ?? null) as
+            | string
+            | null,
+          arabicTitle: (rec.arabic_title ?? rec.arabicTitle ?? null) as string | null,
+          arabicSynopsis: (rec.arabic_synopsis ?? rec.arabicSynopsis ?? null) as string | null,
+          description: (rec.description ?? null) as string | null,
+          coverImage: rawCover === undefined ? undefined : sanitizeMediaUrl(rawCover, 1000),
+          bannerImage: rawBanner === undefined ? undefined : sanitizeMediaUrl(rawBanner, 1000),
+          format: (rec.format ?? null) as string | null,
+          category: ((rec.category as AnimeCategory) || undefined),
           genres,
           studios,
           startDate: {
-            year: rec.start_year,
-            month: rec.start_month,
-            day: rec.start_day,
+            year: startYearRaw !== null && Number.isFinite(Number(startYearRaw)) ? Number(startYearRaw) : null,
+            month: startMonthRaw !== null && Number.isFinite(Number(startMonthRaw)) ? Number(startMonthRaw) : null,
+            day: startDayRaw !== null && Number.isFinite(Number(startDayRaw)) ? Number(startDayRaw) : null,
           },
-          datePrecision: (rec.date_precision as DatePrecision) || undefined,
-          weekday: (rec.weekday as WeekdayKey) || undefined,
-          episodes: rec.episodes,
-          episodesEstimated: Boolean(rec.episodes_estimated),
-          sourceMaterial: rec.source_material,
-          productionStatus: rec.production_status,
-          popularity: rec.popularity ?? undefined,
-          score: rec.score,
+          datePrecision: ((rec.date_precision ?? rec.datePrecision) as DatePrecision) || undefined,
+          weekday: ((rec.weekday as WeekdayKey) || undefined),
+          episodes:
+            rec.episodes !== null && rec.episodes !== undefined && Number.isFinite(Number(rec.episodes))
+              ? Number(rec.episodes)
+              : null,
+          episodesEstimated: Boolean(
+            rec.episodes_estimated ?? rec.episodesEstimated ?? rec.episodes == null
+          ),
+          sourceMaterial: (rec.source_material ?? rec.sourceMaterial ?? null) as string | null,
+          productionStatus: (rec.production_status ?? rec.productionStatus ?? null) as
+            | string
+            | null,
+          popularity:
+            rec.popularity !== null && rec.popularity !== undefined && Number.isFinite(Number(rec.popularity))
+              ? Number(rec.popularity)
+              : undefined,
+          score:
+            rec.score !== null && rec.score !== undefined && Number.isFinite(Number(rec.score))
+              ? Number(rec.score)
+              : null,
           officialSiteUrl:
-            rec.official_site_url === undefined
-              ? undefined
-              : sanitizeExternalLinkUrl(rec.official_site_url, 500),
+            rawOfficial === undefined ? undefined : sanitizeExternalLinkUrl(rawOfficial, 500),
           externalLinks: links,
-          broadcastOverride: rec.broadcast_override,
+          broadcastOverride: (rec.broadcast_override ?? rec.broadcastOverride ?? null) as
+            | string
+            | null,
           hidden: Boolean(rec.hidden),
           pinned: Boolean(rec.pinned),
-          reviewStatus: (rec.review_status as ContentReviewStatus) || 'published',
-          dataSource: (rec.data_source as 'anilist' | 'manual' | 'imported') || 'imported',
-          lastVerifiedAt: rec.last_verified_at,
-          isCustom: Boolean(rec.is_custom),
-          isDeleted: Boolean(rec.is_deleted),
+          reviewStatus:
+            ((rec.review_status ?? rec.reviewStatus) as ContentReviewStatus) || 'published',
+          dataSource:
+            ((rec.data_source ?? rec.dataSource) as 'anilist' | 'manual' | 'imported') ||
+            'imported',
+          lastVerifiedAt: (rec.last_verified_at ?? rec.lastVerifiedAt ?? null) as string | null,
+          isCustom:
+            rec.is_custom !== undefined || rec.isCustom !== undefined
+              ? Boolean(rec.is_custom ?? rec.isCustom)
+              : animeId >= 9_000_000,
+          isDeleted: Boolean(rec.is_deleted ?? rec.isDeleted),
           clearedFields,
         });
         restoredRecords++;

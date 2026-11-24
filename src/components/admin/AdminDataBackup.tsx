@@ -55,7 +55,7 @@ export function AdminDataBackup({
   // Smart JSON Import
   const [importSeasonKey, setImportSeasonKey] = useState(activeSeasonKey);
   const [importText, setImportText] = useState('');
-  const [skipDuplicates, setSkipDuplicates] = useState(true);
+  const [skipDuplicates, setSkipDuplicates] = useState(false);
   const [replaceSeasonData, setReplaceSeasonData] = useState(false);
   const [confirmReplaceOpen, setConfirmReplaceOpen] = useState(false);
   const [previewResult, setPreviewResult] = useState<{
@@ -103,13 +103,50 @@ export function AdminDataBackup({
     loadStats();
   }, [loadStats]);
 
+  const detectSeasonKeyFromItems = useCallback(
+    (items: unknown[]): string | null => {
+      for (const entry of items) {
+        if (!entry || typeof entry !== 'object') continue;
+        const obj = entry as Record<string, unknown>;
+        const rawKey =
+          (typeof obj.seasonKey === 'string' && obj.seasonKey.trim()) ||
+          (typeof obj.season_key === 'string' && obj.season_key.trim()) ||
+          (typeof obj.season === 'string' && obj.seasonYear
+            ? `${obj.season}_${obj.seasonYear}`
+            : '');
+        if (!rawKey) continue;
+        const upper = rawKey.toUpperCase();
+        if (seasons.some((s) => s.key === upper)) return upper;
+      }
+      return null;
+    },
+    [seasons]
+  );
+
   const handleImportFileUpload = (file: File | undefined) => {
     if (!file) return;
     const reader = new FileReader();
     reader.onload = () => {
       if (typeof reader.result === 'string') {
-        setImportText(reader.result);
+        const text = reader.result;
+        setImportText(text);
         setPreviewResult(null);
+        try {
+          const parsed = JSON.parse(text);
+          const arr = Array.isArray(parsed)
+            ? parsed
+            : Array.isArray(parsed?.items)
+              ? parsed.items
+              : Array.isArray(parsed?.animeRecords)
+                ? parsed.animeRecords
+                : null;
+          if (arr) {
+            const detected = detectSeasonKeyFromItems(arr);
+            if (detected) setImportSeasonKey(detected);
+          }
+        } catch {
+          // Will be validated cleanly when preview runs
+        }
       }
     };
     reader.readAsText(file);
@@ -123,7 +160,9 @@ export function AdminDataBackup({
         ? parsed
         : Array.isArray(parsed?.items)
           ? parsed.items
-          : null;
+          : Array.isArray(parsed?.animeRecords)
+            ? parsed.animeRecords
+            : null;
       if (!arr) {
         onToast('error', 'يجب أن يحتوي ملف JSON على مصفوفة أنميات أو كائن يضم items.');
         return;
@@ -134,7 +173,8 @@ export function AdminDataBackup({
         token,
         importSeasonKey,
         arr,
-        replaceSeasonData
+        replaceSeasonData,
+        skipDuplicates
       );
       setPreviewResult(res);
     } catch (err) {
@@ -201,9 +241,43 @@ export function AdminDataBackup({
   const handleBackupFileSelected = (file: File | undefined) => {
     if (!file) return;
     const reader = new FileReader();
-    reader.onload = () => {
+    reader.onload = async () => {
       try {
-        const parsed = JSON.parse(String(reader.result || '{}'));
+        const text = String(reader.result || '{}');
+        const parsed = JSON.parse(text);
+        const seasonArray = Array.isArray(parsed)
+          ? parsed
+          : parsed && typeof parsed === 'object' && Array.isArray(parsed.items) && !Array.isArray(parsed.animeRecords)
+            ? parsed.items
+            : null;
+
+        if (seasonArray) {
+          const detected = detectSeasonKeyFromItems(seasonArray) || importSeasonKey;
+          setImportSeasonKey(detected);
+          setImportText(text);
+          setParsedImportItems(seasonArray);
+          setReplaceSeasonData(false);
+          setSkipDuplicates(false);
+          setPreviewing(true);
+          try {
+            const res = await previewImportDatabaseApi(
+              token,
+              detected,
+              seasonArray,
+              false,
+              false
+            );
+            setPreviewResult(res);
+          } finally {
+            setPreviewing(false);
+          }
+          onToast(
+            'success',
+            'تم التعرف على ملف قائمة أنميات موسمية وتحميله في «الاستيراد الذكي» مع تفعيل التحديث — اضغط «اعتماد وحفظ الاستيراد» للتطبيق.'
+          );
+          return;
+        }
+
         if (!parsed || typeof parsed !== 'object' || !Array.isArray(parsed.animeRecords)) {
           onToast('error', 'ملف النسخة الاحتياطية غير صالح أو تالف.');
           return;
@@ -421,14 +495,17 @@ export function AdminDataBackup({
           </div>
 
           {!replaceSeasonData ? (
-            <label className="inline-flex items-center gap-2 text-xs font-semibold text-[#101318] dark:text-[#F5F5F5] pt-1">
+            <label className="inline-flex items-center gap-2 text-xs font-semibold text-[#101318] dark:text-[#F5F5F5] pt-1 cursor-pointer">
               <input
                 type="checkbox"
-                checked={skipDuplicates}
-                onChange={(e) => setSkipDuplicates(e.target.checked)}
+                checked={!skipDuplicates}
+                onChange={(e) => {
+                  setSkipDuplicates(!e.target.checked);
+                  setPreviewResult(null);
+                }}
                 className="accent-[#E60066]"
               />
-              تخطي السجلات المكررة تلقائيًا عند الاستيراد (عدم الكتابة فوق الموجود)
+              تحديث بيانات الأعمال المطابقة والموجودة مسبقًا (مثل الاسم العربي والنبذة) عند الاستيراد
             </label>
           ) : (
             <div className="flex items-center gap-2 rounded-lg bg-rose-500/15 border border-rose-500/30 px-3 py-2 text-xs text-rose-700 dark:text-rose-300 font-medium">
@@ -513,7 +590,7 @@ export function AdminDataBackup({
               {previewResult.previewRows.map((row) => (
                 <div key={row.index} className="flex items-center justify-between py-2 gap-3">
                   <span className="font-semibold text-[#101318] dark:text-[#F5F5F5] truncate">
-                    #{row.index + 1} · {row.title}
+                    #{row.index} · {row.title}
                   </span>
                   <span
                     className={`shrink-0 rounded px-2 py-0.5 text-[10px] font-bold ${

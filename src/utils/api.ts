@@ -1375,7 +1375,8 @@ export async function previewImportDatabaseApi(
   token: string,
   seasonKey: string,
   items: unknown[],
-  replaceSeasonData = false
+  replaceSeasonData = false,
+  skipDuplicates = false
 ): Promise<{
   seasonKey: string;
   totalRows: number;
@@ -1396,9 +1397,11 @@ export async function previewImportDatabaseApi(
     const normalizedKey = `${parsed.season}_${parsed.year}`;
     const snap = await fetchSeasonData(normalizedKey, { includeHidden: true, token });
     const existingById = new Map(snap.items.map((i) => [i.id, i]));
-    const existingByTitle = new Map(
-      snap.items.map((i) => [(i.title.english || i.title.romaji).trim().toLowerCase(), i])
-    );
+    const existingByTitle = new Map<string, AnimeItem>();
+    for (const item of snap.items) {
+      if (item.title.romaji) existingByTitle.set(item.title.romaji.trim().toLowerCase(), item);
+      if (item.title.english) existingByTitle.set(item.title.english.trim().toLowerCase(), item);
+    }
 
     let validCount = 0;
     let duplicateCount = 0;
@@ -1413,15 +1416,18 @@ export async function previewImportDatabaseApi(
     const seenBatchIds = new Set<number>();
     const seenBatchTitles = new Set<string>();
 
-    items.slice(0, 300).forEach((entry: unknown, idx: number) => {
+    items.slice(0, 500).forEach((entry: unknown, idx: number) => {
       const obj = (entry || {}) as Record<string, unknown>;
       const titleObj = obj.title as { romaji?: unknown; english?: unknown } | undefined;
       const romaji =
         (typeof obj.titleRomaji === 'string' && obj.titleRomaji.trim()) ||
+        (typeof obj.title_romaji === 'string' && obj.title_romaji.trim()) ||
         (typeof titleObj?.romaji === 'string' && titleObj.romaji.trim()) ||
         (typeof obj.titleEnglish === 'string' && obj.titleEnglish.trim()) ||
+        (typeof obj.title_english === 'string' && obj.title_english.trim()) ||
         (typeof titleObj?.english === 'string' && titleObj.english.trim()) ||
         (typeof obj.arabicTitle === 'string' && obj.arabicTitle.trim()) ||
+        (typeof obj.arabic_title === 'string' && obj.arabic_title.trim()) ||
         '';
 
       if (!romaji) {
@@ -1435,7 +1441,7 @@ export async function previewImportDatabaseApi(
         return;
       }
 
-      const candidateId = Number(obj.id);
+      const candidateId = Number(obj.id ?? obj.animeId ?? obj.anime_id);
       const dupInBatch =
         (Number.isInteger(candidateId) && candidateId > 0 && seenBatchIds.has(candidateId)) ||
         seenBatchTitles.has(romaji.toLowerCase());
@@ -1459,7 +1465,9 @@ export async function previewImportDatabaseApi(
           index: idx + 1,
           title: romaji,
           status: 'duplicate',
-          reason: 'سجل مطابق موجود بالفعل في الموسم (سيُحدّث عند التأكيد).',
+          reason: skipDuplicates
+            ? 'سجل مطابق موجود بالفعل في الموسم (سيُتخطى حسب خيار تخطي المكرر).'
+            : 'سجل مطابق موجود بالفعل في الموسم (سيُحدّث بالبيانات الجديدة عند التأكيد).',
         });
       } else {
         if (Number.isInteger(candidateId) && candidateId > 0) seenBatchIds.add(candidateId);
@@ -1488,7 +1496,7 @@ export async function previewImportDatabaseApi(
   return requestJson('/api/admin/database/import-preview', {
     method: 'POST',
     headers: authHeaders(token, true),
-    body: JSON.stringify({ seasonKey, items, replaceSeasonData }),
+    body: JSON.stringify({ seasonKey, items, replaceSeasonData, skipDuplicates }),
   });
 }
 
@@ -1505,6 +1513,9 @@ export async function applyImportDatabaseApi(
   replaced?: boolean;
   deletedCount?: number;
 }> {
+  const parsed = parseSeasonKey(seasonKey);
+  const normalizedKey = `${parsed.season}_${parsed.year}`;
+
   let res: {
     ok: boolean;
     importedCount: number;
@@ -1520,26 +1531,71 @@ export async function applyImportDatabaseApi(
     res = await requestJson('/api/admin/database/import-apply', {
       method: 'POST',
       headers: authHeaders(token, true),
-      body: JSON.stringify({ seasonKey, items, skipDuplicates, replaceSeasonData }),
+      body: JSON.stringify({ seasonKey: normalizedKey, items, skipDuplicates, replaceSeasonData }),
     });
   }
   if (isFirebaseAdminSignedIn()) {
+    let deletedCloudCount = 0;
     if (replaceSeasonData) {
-      await clearFirestoreSeasonAnimeRecords(seasonKey);
+      deletedCloudCount = await clearFirestoreSeasonAnimeRecords(normalizedKey);
     }
-    const normalized = items.slice(0, 300).map((entry) => ({
-      ...(entry as Record<string, unknown>),
-      seasonKey,
-    }));
-    const restored = await restoreFirestoreSnapshot({
-      animeRecords: normalized,
+
+    // Resolve IDs for title-only records if needed
+    let existingByTitle: Map<string, number> | null = null;
+    const needsLookup = items.slice(0, 500).some((entry) => {
+      const obj = (entry || {}) as Record<string, unknown>;
+      const cid = Number(obj.id ?? obj.animeId ?? obj.anime_id);
+      return !(Number.isInteger(cid) && cid > 0);
     });
+    if (needsLookup && !replaceSeasonData) {
+      const snap = await fetchSeasonData(normalizedKey, { includeHidden: true, token });
+      existingByTitle = new Map<string, number>();
+      for (const item of snap.items) {
+        if (item.title.romaji) existingByTitle.set(item.title.romaji.trim().toLowerCase(), item.id);
+        if (item.title.english) existingByTitle.set(item.title.english.trim().toLowerCase(), item.id);
+      }
+    }
+
+    const normalized = items.slice(0, 500).map((entry) => {
+      const obj = { ...(entry as Record<string, unknown>) };
+      const existingCid = Number(obj.id ?? obj.animeId ?? obj.anime_id);
+      if (!(Number.isInteger(existingCid) && existingCid > 0)) {
+        const titleObj = obj.title as { romaji?: unknown; english?: unknown } | undefined;
+        const candidateTitle = String(
+          obj.titleRomaji ||
+            obj.title_romaji ||
+            titleObj?.romaji ||
+            obj.titleEnglish ||
+            obj.title_english ||
+            titleObj?.english ||
+            ''
+        )
+          .trim()
+          .toLowerCase();
+        const matchedId = candidateTitle && existingByTitle ? existingByTitle.get(candidateTitle) : undefined;
+        obj.id = matchedId ?? allocateCloudAnimeId();
+      }
+      return {
+        ...obj,
+        seasonKey: normalizedKey,
+      };
+    });
+
+    const restored = await restoreFirestoreSnapshot(
+      { animeRecords: normalized },
+      {
+        skipDuplicates,
+        replaceSeasonData,
+        defaultSeasonKey: normalizedKey,
+      }
+    );
     if (isCloudOnlyToken(token)) {
       res = {
         ok: true,
         importedCount: restored.restoredRecords,
-        skippedCount: 0,
+        skippedCount: restored.skippedRecords,
         replaced: replaceSeasonData,
+        deletedCount: deletedCloudCount,
       };
     }
   }
@@ -1568,7 +1624,7 @@ export async function restoreDatabaseBackupApi(
       snapshot as Parameters<typeof restoreFirestoreSnapshot>[0]
     );
     if (isCloudOnlyToken(token)) {
-      return { ok: true, ...fsResult };
+      return { ok: true, restoredRecords: fsResult.restoredRecords, restoredSeasons: fsResult.restoredSeasons };
     }
   }
 

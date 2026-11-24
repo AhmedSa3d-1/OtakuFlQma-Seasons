@@ -1,6 +1,9 @@
+import fs from 'node:fs';
+import path from 'node:path';
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { escapeCsvCell } from '../components/admin/adminTypes';
+import { normalizeImportedAnimeForFirestore } from '../firebase/firestoreStore';
 import {
   hashPasscode,
   issueAdminToken,
@@ -359,6 +362,87 @@ test('clearSeasonAnimeData completely removes records, overrides, and resets cac
     clearSeasonAnimeData(testSeason);
   }
 });
+
+test('upsertAnimeRecord unblocks cleared arabicTitle when a non-null arabicTitle is imported and restoreDatabaseSnapshot supports AnimeItem schema', () => {
+  const testSeason = 'FALL_2099';
+  const testId = 999903;
+  try {
+    upsertAnimeRecord({
+      seasonKey: testSeason,
+      animeId: testId,
+      titleRomaji: 'Cleared Field Anime',
+      arabicTitle: null,
+      clearedFields: ['arabicTitle'],
+    });
+
+    // Re-upserting without clearedFields arg must automatically remove 'arabicTitle' from clearedFields
+    upsertAnimeRecord({
+      seasonKey: testSeason,
+      animeId: testId,
+      arabicTitle: 'اسم عربي بعد التحديث',
+    });
+
+    const applied = applyOverrides([], testSeason, true).find((i) => i.id === testId);
+    assert.ok(applied);
+    assert.equal(applied.arabicTitle, 'اسم عربي بعد التحديث');
+
+    // Now test AnimeItem-shaped payload in restoreDatabaseSnapshot
+    clearSeasonAnimeData(testSeason);
+    const restoreRes = restoreDatabaseSnapshot({
+      animeRecords: [
+        {
+          id: testId,
+          season: 'FALL',
+          seasonYear: 2099,
+          title: {
+            romaji: 'Imported Romaji',
+            english: 'Imported English',
+            native: 'インポート',
+          },
+          arabicTitle: 'الاسم العربي المستورد',
+          arabicSynopsis: 'نبذة عربية مستوردة',
+          startDate: { year: 2099, month: 10, day: 5 },
+          genres: ['Action'],
+          studios: ['Test Studio'],
+        } as never,
+      ],
+    });
+    assert.equal(restoreRes.restoredRecords, 1);
+    const restoredItem = applyOverrides([], testSeason, true).find((i) => i.id === testId);
+    assert.ok(restoredItem);
+    assert.equal(restoredItem.arabicTitle, 'الاسم العربي المستورد');
+    assert.equal(restoredItem.arabicSynopsis, 'نبذة عربية مستوردة');
+    assert.equal(restoredItem.title.english, 'Imported English');
+  } finally {
+    clearSeasonAnimeData(testSeason);
+  }
+});
+
+test('normalizeImportedAnimeForFirestore parses exported AnimeItem season JSON with arabicTitle intact', () => {
+  const filledPath = path.resolve(
+    process.cwd(),
+    'public/assets/aistudio/otakuflqma-winter_2027-anime_filled_8634f91c.json'
+  );
+  const sampleItems = JSON.parse(fs.readFileSync(filledPath, 'utf8')) as Array<
+    Record<string, unknown>
+  >;
+  assert.ok(sampleItems.length > 0);
+
+  const normalized = normalizeImportedAnimeForFirestore(sampleItems[0]);
+  assert.ok(normalized);
+  assert.equal(normalized.seasonKey, 'WINTER_2027');
+  assert.equal(normalized.animeId, 177704);
+  assert.equal(normalized.patch.arabicTitle, 'ماشل: السحر والعضلات – الموسم الثالث');
+  assert.equal(
+    normalized.patch.titleEnglish,
+    'MASHLE: MAGIC AND MUSCLES The Tri-Magicathlon Divine Visionary Final Exam Arc'
+  );
+  assert.equal(normalized.patch.startYear, 2027);
+  assert.equal(normalized.patch.startMonth, 1);
+  assert.equal(normalized.patch.startDay, 9);
+  assert.equal(normalized.patch.isDeleted, false);
+});
+
 
 
 

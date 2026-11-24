@@ -108,6 +108,16 @@ const VALID_REVIEW_STATUSES: ContentReviewStatus[] = [
   'needs_update',
   'archived',
 ];
+const VALID_WEEKDAYS: WeekdayKey[] = [
+  'saturday',
+  'sunday',
+  'monday',
+  'tuesday',
+  'wednesday',
+  'thursday',
+  'friday',
+  'tba',
+];
 
 async function buildCommunityStats(seasonKey: string): Promise<CommunityStats> {
   const { season, year } = parseSeasonKey(seasonKey);
@@ -1869,11 +1879,14 @@ async function startServer() {
           : parseSeasonKey(getAdminSettings().activeSeason);
       const seasonKey = `${seasonRaw.season}_${seasonRaw.year}`;
       const replaceSeasonData = Boolean(req.body?.replaceSeasonData);
+      const skipDuplicates = Boolean(req.body?.skipDuplicates);
       const existing = getLocalSeasonSnapshot(seasonKey, true).items;
       const existingById = new Map(existing.map((i) => [i.id, i]));
-      const existingByTitle = new Map(
-        existing.map((i) => [(i.title.english || i.title.romaji).trim().toLowerCase(), i])
-      );
+      const existingByTitle = new Map<string, AnimeItem>();
+      for (const item of existing) {
+        if (item.title.romaji) existingByTitle.set(item.title.romaji.trim().toLowerCase(), item);
+        if (item.title.english) existingByTitle.set(item.title.english.trim().toLowerCase(), item);
+      }
 
       let validCount = 0;
       let duplicateCount = 0;
@@ -1888,15 +1901,18 @@ async function startServer() {
       const seenBatchIds = new Set<number>();
       const seenBatchTitles = new Set<string>();
 
-      rawItems.slice(0, 300).forEach((entry: unknown, idx: number) => {
+      rawItems.slice(0, 500).forEach((entry: unknown, idx: number) => {
         const obj = (entry || {}) as Record<string, unknown>;
         const titleObj = obj.title as { romaji?: unknown; english?: unknown } | undefined;
         const romaji =
           (typeof obj.titleRomaji === 'string' && obj.titleRomaji.trim()) ||
+          (typeof obj.title_romaji === 'string' && obj.title_romaji.trim()) ||
           (typeof titleObj?.romaji === 'string' && titleObj.romaji.trim()) ||
           (typeof obj.titleEnglish === 'string' && obj.titleEnglish.trim()) ||
+          (typeof obj.title_english === 'string' && obj.title_english.trim()) ||
           (typeof titleObj?.english === 'string' && titleObj.english.trim()) ||
           (typeof obj.arabicTitle === 'string' && obj.arabicTitle.trim()) ||
+          (typeof obj.arabic_title === 'string' && obj.arabic_title.trim()) ||
           '';
 
         if (!romaji) {
@@ -1910,7 +1926,7 @@ async function startServer() {
           return;
         }
 
-        const candidateId = Number(obj.id);
+        const candidateId = Number(obj.id ?? obj.animeId ?? obj.anime_id);
         const dupInBatch =
           (Number.isInteger(candidateId) && candidateId > 0 && seenBatchIds.has(candidateId)) ||
           seenBatchTitles.has(romaji.toLowerCase());
@@ -1934,7 +1950,9 @@ async function startServer() {
             index: idx + 1,
             title: romaji,
             status: 'duplicate',
-            reason: 'سجل مطابق موجود بالفعل في الموسم (سيُحدّث عند التأكيد).',
+            reason: skipDuplicates
+              ? 'سجل مطابق موجود بالفعل في الموسم (سيُتخطى حسب خيار تخطي المكرر).'
+              : 'سجل مطابق موجود بالفعل في الموسم (سيُحدّث بالبيانات الجديدة عند التأكيد).',
           });
         } else {
           if (Number.isInteger(candidateId) && candidateId > 0) seenBatchIds.add(candidateId);
@@ -1963,7 +1981,7 @@ async function startServer() {
 
   app.post(
     '/api/admin/database/import-apply',
-    requireRole(['super_admin', 'admin']),
+    requireRole(['super_admin', 'admin', 'editor']),
     (req: AuthenticatedRequest, res) => {
       const rawItems = Array.isArray(req.body?.items) ? req.body.items : null;
       if (!rawItems) {
@@ -1979,6 +1997,11 @@ async function startServer() {
       const skipDuplicates = Boolean(req.body?.skipDuplicates);
       const replaceSeasonData = Boolean(req.body?.replaceSeasonData);
 
+      if (replaceSeasonData && req.adminUser!.role === 'editor') {
+        res.status(403).json({ error: 'لا يملك المحرر صلاحية استبدال بيانات الموسم بالكامل.' });
+        return;
+      }
+
       let replacedCount = 0;
       if (replaceSeasonData) {
         const cleared = clearSeasonAnimeData(seasonKey);
@@ -1986,32 +2009,40 @@ async function startServer() {
       }
 
       const existing = replaceSeasonData ? [] : getLocalSeasonSnapshot(seasonKey, true).items;
-      const existingIds = new Set(existing.map((i) => i.id));
+      const existingById = new Map(existing.map((i) => [i.id, i]));
+      const existingByTitle = new Map<string, AnimeItem>();
+      for (const item of existing) {
+        if (item.title.romaji) existingByTitle.set(item.title.romaji.trim().toLowerCase(), item);
+        if (item.title.english) existingByTitle.set(item.title.english.trim().toLowerCase(), item);
+      }
       const seenBatchIds = new Set<number>();
       const seenBatchTitles = new Set<string>();
 
       let importedCount = 0;
       let skippedCount = 0;
 
-      for (const entry of rawItems.slice(0, 300)) {
+      for (const entry of rawItems.slice(0, 500)) {
         const obj = (entry || {}) as Record<string, unknown>;
         const titleObj = obj.title as
           | { romaji?: unknown; english?: unknown; native?: unknown }
           | undefined;
         const romaji =
-          cleanOptionalText(obj.titleRomaji, 250) ||
+          cleanOptionalText(obj.titleRomaji ?? obj.title_romaji, 250) ||
           cleanOptionalText(titleObj?.romaji, 250) ||
-          cleanOptionalText(obj.titleEnglish, 250) ||
+          cleanOptionalText(obj.titleEnglish ?? obj.title_english, 250) ||
           cleanOptionalText(titleObj?.english, 250) ||
-          cleanOptionalText(obj.arabicTitle, 250);
+          cleanOptionalText(obj.arabicTitle ?? obj.arabic_title, 250);
 
         if (!romaji) {
           skippedCount++;
           continue;
         }
 
-        const suppliedId = Number(obj.id);
-        const isExisting = Number.isInteger(suppliedId) && existingIds.has(suppliedId);
+        const suppliedId = Number(obj.id ?? obj.animeId ?? obj.anime_id);
+        const existingMatch =
+          (Number.isInteger(suppliedId) && suppliedId > 0 ? existingById.get(suppliedId) : undefined) ||
+          existingByTitle.get(romaji.toLowerCase());
+        const isExisting = Boolean(existingMatch);
         const isDuplicateInBatch =
           (Number.isInteger(suppliedId) && suppliedId > 0 && seenBatchIds.has(suppliedId)) ||
           seenBatchTitles.has(romaji.toLowerCase());
@@ -2027,36 +2058,62 @@ async function startServer() {
         const animeId =
           Number.isInteger(suppliedId) && suppliedId > 0
             ? suppliedId
-            : allocateNextCustomAnimeId();
+            : existingMatch
+              ? existingMatch.id
+              : allocateNextCustomAnimeId();
 
         const startDateObj = (obj.startDate || {}) as {
           year?: number | null;
           month?: number | null;
           day?: number | null;
         };
+        const rawYear = startDateObj.year ?? obj.startYear ?? obj.start_year ?? seasonRaw.year;
+        const rawMonth = startDateObj.month ?? obj.startMonth ?? obj.start_month ?? null;
+        const rawDay = startDateObj.day ?? obj.startDay ?? obj.start_day ?? null;
         const { startDate, datePrecision } = normalizeStartDateAndPrecision({
-          year: startDateObj.year ?? (obj.startYear ? Number(obj.startYear) : seasonRaw.year),
-          month: startDateObj.month ?? (obj.startMonth ? Number(obj.startMonth) : null),
-          day: startDateObj.day ?? (obj.startDay ? Number(obj.startDay) : null),
+          year: rawYear !== null && rawYear !== undefined ? Number(rawYear) : null,
+          month: rawMonth !== null && rawMonth !== undefined ? Number(rawMonth) : null,
+          day: rawDay !== null && rawDay !== undefined ? Number(rawDay) : null,
         });
+
+        const parsedEpisodes =
+          obj.episodes !== null && obj.episodes !== undefined && Number(obj.episodes) > 0
+            ? Math.round(Number(obj.episodes))
+            : null;
+        const rawWeekday = (obj.weekday as WeekdayKey) || undefined;
+        const weekday: WeekdayKey =
+          rawWeekday && VALID_WEEKDAYS.includes(rawWeekday)
+            ? rawWeekday
+            : deriveWeekday(startDate, null);
+        const rawReview = (obj.reviewStatus ?? obj.review_status) as ContentReviewStatus | undefined;
+        const reviewStatus: ContentReviewStatus =
+          rawReview && VALID_REVIEW_STATUSES.includes(rawReview)
+            ? rawReview
+            : (existingMatch?.reviewStatus ?? 'published');
+
+        const titleEnglish =
+          cleanOptionalText(obj.titleEnglish ?? obj.title_english, 250) ??
+          cleanOptionalText(titleObj?.english, 250) ??
+          null;
+        const titleNative =
+          cleanOptionalText(obj.titleNative ?? obj.title_native, 250) ??
+          cleanOptionalText(titleObj?.native, 250) ??
+          null;
+        const arabicTitle = cleanOptionalText(obj.arabicTitle ?? obj.arabic_title, 250) ?? null;
+        const arabicSynopsis =
+          cleanOptionalText(obj.arabicSynopsis ?? obj.arabic_synopsis, 2500) ?? null;
 
         upsertAnimeRecord({
           seasonKey,
           animeId,
           titleRomaji: romaji,
-          titleEnglish:
-            cleanOptionalText(obj.titleEnglish, 250) ??
-            cleanOptionalText(titleObj?.english, 250) ??
-            romaji,
-          titleNative:
-            cleanOptionalText(obj.titleNative, 250) ??
-            cleanOptionalText(titleObj?.native, 250) ??
-            null,
-          arabicTitle: cleanOptionalText(obj.arabicTitle, 250) ?? null,
-          arabicSynopsis: cleanOptionalText(obj.arabicSynopsis, 2500) ?? null,
+          titleEnglish,
+          titleNative,
+          arabicTitle,
+          arabicSynopsis,
           description: cleanOptionalText(obj.description, 2500) ?? null,
-          coverImage: sanitizeHttpUrl(obj.coverImage),
-          bannerImage: sanitizeHttpUrl(obj.bannerImage),
+          coverImage: sanitizeHttpUrl(obj.coverImage ?? obj.cover_image),
+          bannerImage: sanitizeHttpUrl(obj.bannerImage ?? obj.banner_image),
           format: cleanOptionalText(obj.format, 40) ?? 'TV',
           category: VALID_CATEGORIES.includes(obj.category as AnimeCategory)
             ? (obj.category as AnimeCategory)
@@ -2065,19 +2122,44 @@ async function startServer() {
           studios: cleanStringArray(obj.studios) ?? [],
           startDate,
           datePrecision,
-          weekday: deriveWeekday(startDate, null),
-          episodes: obj.episodes ? Math.max(1, Number(obj.episodes) || 1) : null,
-          episodesEstimated: obj.episodes == null,
-          sourceMaterial: cleanOptionalText(obj.sourceMaterial, 40) ?? 'OTHER',
-          productionStatus: cleanOptionalText(obj.productionStatus, 40) ?? 'NOT_YET_RELEASED',
-          officialSiteUrl: sanitizeLinkUrl(obj.officialSiteUrl),
-          reviewStatus: VALID_REVIEW_STATUSES.includes(obj.reviewStatus as ContentReviewStatus)
-            ? (obj.reviewStatus as ContentReviewStatus)
-            : 'in_review',
-          dataSource: 'imported',
-          lastVerifiedAt: new Date().toISOString(),
-          isCustom: true,
+          weekday,
+          episodes: parsedEpisodes,
+          episodesEstimated:
+            typeof obj.episodesEstimated === 'boolean'
+              ? obj.episodesEstimated
+              : parsedEpisodes === null,
+          sourceMaterial: cleanOptionalText(obj.sourceMaterial ?? obj.source_material, 40) ?? 'OTHER',
+          productionStatus:
+            cleanOptionalText(obj.productionStatus ?? obj.production_status, 40) ?? 'NOT_YET_RELEASED',
+          popularity:
+            obj.popularity !== null && obj.popularity !== undefined && Number.isFinite(Number(obj.popularity))
+              ? Math.max(0, Math.round(Number(obj.popularity)))
+              : undefined,
+          score:
+            obj.score !== null && obj.score !== undefined && Number.isFinite(Number(obj.score))
+              ? Math.min(100, Math.max(0, Number(obj.score)))
+              : null,
+          officialSiteUrl: sanitizeLinkUrl(obj.officialSiteUrl ?? obj.official_site_url),
+          externalLinks:
+            obj.externalLinks !== undefined ? cleanExternalLinks(obj.externalLinks) : undefined,
+          broadcastOverride:
+            cleanOptionalText(obj.broadcastOverride ?? obj.broadcast_override, 120) ?? null,
+          hidden: typeof obj.hidden === 'boolean' ? obj.hidden : existingMatch?.hidden ?? false,
+          pinned: typeof obj.pinned === 'boolean' ? obj.pinned : existingMatch?.pinned ?? false,
+          reviewStatus,
+          dataSource:
+            obj.dataSource === 'anilist' || obj.dataSource === 'manual' || obj.dataSource === 'imported'
+              ? obj.dataSource
+              : 'imported',
+          lastVerifiedAt:
+            cleanOptionalText(obj.lastVerifiedAt ?? obj.last_verified_at, 40) ??
+            new Date().toISOString(),
+          isCustom:
+            typeof obj.isCustom === 'boolean'
+              ? obj.isCustom
+              : !(Number.isInteger(suppliedId) && suppliedId > 0 && suppliedId < 9_000_000),
           isDeleted: false,
+          clearedFields: [],
         });
         importedCount++;
       }
