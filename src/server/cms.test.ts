@@ -14,10 +14,13 @@ import {
   createAdminUser,
   db,
   deleteAdminUserById,
+  getAdminSettings,
   getAnimeRecordsForSeason,
   getOrCreatePersistentSessionSecret,
   isSeasonVotingOpenNow,
   markAnimeDeleted,
+  restoreDatabaseSnapshot,
+  updateAdminSettings,
   upsertAnimeOverride,
   upsertAnimeRecord,
 } from './db';
@@ -30,10 +33,12 @@ test('escapeCsvCell neutralizes spreadsheet formula prefixes and escapes quotes'
   assert.equal(escapeCsvCell('Frieren "Season 2"'), '"Frieren ""Season 2"""');
 });
 
-test('sanitizeHttpUrl & sanitizeLinkUrl block dangerous schemes and validate HTTP/HTTPS', () => {
+test('sanitizeHttpUrl & sanitizeLinkUrl block dangerous schemes, SVG data URIs, and validate HTTP/HTTPS', () => {
   assert.equal(sanitizeLinkUrl('https://anilist.co/anime/123'), 'https://anilist.co/anime/123');
   assert.equal(sanitizeHttpUrl('http://example.com'), 'http://example.com/');
   assert.equal(sanitizeHttpUrl('/images/custom-poster.jpg'), '/images/custom-poster.jpg');
+  assert.equal(sanitizeHttpUrl('data:image/png;base64,iVBORw0KGgo='), 'data:image/png;base64,iVBORw0KGgo=');
+  assert.equal(sanitizeHttpUrl('data:image/svg+xml;base64,PHN2Zz48c2NyaXB0Lz48L3N2Zz4='), null);
   assert.equal(sanitizeLinkUrl('javascript:alert(1)'), null);
   assert.equal(sanitizeLinkUrl('data:text/html,<script>alert(1)</script>'), null);
   assert.equal(isValidHttpLink('https://otakuflqma.example.com'), true);
@@ -226,4 +231,84 @@ test('applyOverrides persists arabicTitle edits and respects explicit clearedFie
     db.prepare('DELETE FROM anime_overrides WHERE anime_id = ?').run(testAnimeId);
   }
 });
+
+test('restoreDatabaseSnapshot strips unsafe URL schemes and SVG data URIs', () => {
+  const testAnimeId = 999_888_779;
+  const previousSettings = getAdminSettings();
+  try {
+    restoreDatabaseSnapshot({
+      adminSettings: {
+        activeSeason: previousSettings.activeSeason,
+        nextSeason: previousSettings.nextSeason,
+        customLogoUrl: 'data:image/svg+xml;base64,PHN2Zz48L3N2Zz4=',
+      },
+      animeRecords: [
+        {
+          season_key: 'WINTER_2027',
+          anime_id: testAnimeId,
+          title_romaji: 'Sanitized Restore Test',
+          title_english: null,
+          title_native: null,
+          arabic_title: null,
+          arabic_synopsis: null,
+          description: null,
+          cover_image: 'javascript:alert(1)',
+          banner_image: 'data:image/svg+xml;base64,PHN2Zz48L3N2Zz4=',
+          format: 'TV',
+          category: 'new',
+          genres_json: '[]',
+          studios_json: '[]',
+          start_year: 2027,
+          start_month: 1,
+          start_day: 1,
+          date_precision: 'exact',
+          weekday: 'friday',
+          episodes: 12,
+          episodes_estimated: 0,
+          source_material: 'MANGA',
+          production_status: 'NOT_YET_RELEASED',
+          popularity: 100,
+          score: null,
+          official_site_url: 'javascript:void(0)',
+          external_links_json: JSON.stringify([
+            { label: 'Bad', url: 'javascript:alert(1)' },
+            { label: 'Good', url: 'https://anilist.co/anime/1' },
+          ]),
+          broadcast_override: null,
+          hidden: 0,
+          pinned: 0,
+          review_status: 'published',
+          data_source: 'imported',
+          last_verified_at: null,
+          is_custom: 1,
+          is_deleted: 0,
+          cleared_fields_json: '[]',
+          updated_at: new Date().toISOString(),
+        },
+      ],
+    });
+
+    const updatedSettings = getAdminSettings();
+    assert.equal(updatedSettings.customLogoUrl, null);
+
+    const restoredRow = getAnimeRecordsForSeason('WINTER_2027').get(testAnimeId);
+    assert.ok(restoredRow);
+    assert.equal(restoredRow.cover_image, null);
+    assert.equal(restoredRow.banner_image, null);
+    assert.equal(restoredRow.official_site_url, null);
+    const parsedLinks = JSON.parse(restoredRow.external_links_json || '[]') as Array<{
+      label: string;
+      url: string;
+    }>;
+    assert.deepEqual(parsedLinks, [{ label: 'Good', url: 'https://anilist.co/anime/1' }]);
+  } finally {
+    db.prepare('DELETE FROM anime_records WHERE anime_id = ?').run(testAnimeId);
+    updateAdminSettings({
+      activeSeason: previousSettings.activeSeason,
+      nextSeason: previousSettings.nextSeason,
+      customLogoUrl: previousSettings.customLogoUrl,
+    });
+  }
+});
+
 

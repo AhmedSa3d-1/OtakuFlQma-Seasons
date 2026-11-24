@@ -2,6 +2,7 @@ import { Menu, Moon, Search, Sun, X } from 'lucide-react';
 import { AnimatePresence, motion } from 'motion/react';
 import { useState } from 'react';
 import type { ThemeMode } from '../utils/storage';
+import { sanitizeMediaUrl } from '../utils/urlSanitize';
 
 export type AppView = 'home' | 'explore' | 'wishlist' | 'rankings' | 'about' | 'admin';
 
@@ -55,7 +56,7 @@ export function Navbar({
     }
   };
 
-  const logoSrc = customLogoUrl || OFFICIAL_LOGO_URL;
+  const logoSrc = sanitizeMediaUrl(customLogoUrl) || OFFICIAL_LOGO_URL;
   const isDark = theme === 'dark';
 
   return (

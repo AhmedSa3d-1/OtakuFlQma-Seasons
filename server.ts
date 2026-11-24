@@ -16,6 +16,7 @@ import type {
 } from './src/types/anime';
 import { getDisplayTitle } from './src/utils/animeFilter';
 import { deriveWeekday, formatSeasonOption, parseSeasonKey } from './src/utils/season';
+import { isSafeRasterDataImage } from './src/utils/urlSanitize';
 import { getCachedAnimeLookup, getLocalSeasonSnapshot, getSeasonAnime } from './src/server/anilist';
 import {
   authenticateAdminLogin,
@@ -77,6 +78,22 @@ const ALLOWED_IMAGE_HOSTS = new Set([
   'img.anili.st',
   'anilist.co',
   'media.kitsu.io',
+]);
+const MAX_PROXY_IMAGE_BYTES = 5 * 1024 * 1024;
+const UNAUTH_REFRESH_COOLDOWN_MS = 60_000;
+const unauthRefreshCooldown = new Map<string, number>();
+
+const ALLOWED_BULK_ACTIONS = new Set([
+  'publish',
+  'in_review',
+  'needs_update',
+  'archive',
+  'pin',
+  'unpin',
+  'hide',
+  'show',
+  'delete',
+  'move',
 ]);
 
 const VALID_ROLES: AdminRole[] = ['super_admin', 'admin', 'editor', 'viewer'];
@@ -252,8 +269,22 @@ async function startServer() {
       const token = extractBearerToken(req);
       const session = token ? verifyAdminTokenSession(token) : null;
       const includeHidden = req.query.includeHidden === '1' && Boolean(session);
+      const parsedKey = parseSeasonKey(req.params.seasonKey);
+      const normalizedKey = `${parsedKey.season}_${parsedKey.year}`;
 
-      const data = await getSeasonAnime(req.params.seasonKey, {
+      if (!session) {
+        const now = Date.now();
+        const lastRefreshAt = unauthRefreshCooldown.get(normalizedKey) ?? 0;
+        if (now - lastRefreshAt < UNAUTH_REFRESH_COOLDOWN_MS) {
+          res.status(429).json({
+            error: 'تم تحديث بيانات هذا الموسم للتو. يرجى الانتظار دقيقة قبل إعادة المحاولة.',
+          });
+          return;
+        }
+        unauthRefreshCooldown.set(normalizedKey, now);
+      }
+
+      const data = await getSeasonAnime(normalizedKey, {
         forceRefresh: true,
         includeHidden,
       });
@@ -359,20 +390,31 @@ async function startServer() {
     try {
       const imgRes = await fetch(parsed.toString(), {
         signal: AbortSignal.timeout(10000),
+        redirect: 'error',
       });
       if (!imgRes.ok) {
         res.status(imgRes.status).send('Upstream error');
         return;
       }
-      const contentType = imgRes.headers.get('content-type') || 'image/jpeg';
-      if (!contentType.startsWith('image/')) {
+      const rawContentType = imgRes.headers.get('content-type') || 'image/jpeg';
+      const contentType = rawContentType.split(';')[0].trim().toLowerCase();
+      if (!contentType.startsWith('image/') || contentType.includes('svg')) {
         res.status(415).send('Unsupported content type');
         return;
       }
+      const contentLengthHeader = Number(imgRes.headers.get('content-length'));
+      if (Number.isFinite(contentLengthHeader) && contentLengthHeader > MAX_PROXY_IMAGE_BYTES) {
+        res.status(413).send('Image too large');
+        return;
+      }
       const arrayBuf = await imgRes.arrayBuffer();
+      if (arrayBuf.byteLength > MAX_PROXY_IMAGE_BYTES) {
+        res.status(413).send('Image too large');
+        return;
+      }
       res.setHeader('Content-Type', contentType);
       res.setHeader('Cache-Control', 'public, max-age=86400');
-      res.setHeader('Access-Control-Allow-Origin', '*');
+      res.setHeader('X-Content-Type-Options', 'nosniff');
       res.send(Buffer.from(arrayBuf));
     } catch {
       res.status(502).send('Failed to fetch image');
@@ -949,6 +991,11 @@ async function startServer() {
         return;
       }
 
+      if (!ALLOWED_BULK_ACTIONS.has(action)) {
+        res.status(400).json({ error: 'عملية جماعية غير معروفة.' });
+        return;
+      }
+
       if (
         (action === 'delete' || action === 'move') &&
         req.adminUser!.role !== 'super_admin' &&
@@ -956,6 +1003,20 @@ async function startServer() {
       ) {
         res.status(403).json({ error: 'صلاحياتك لا تسمح بالحذف أو النقل الجماعي.' });
         return;
+      }
+
+      let resolvedMoveTargetKey: string | null = null;
+      if (action === 'move') {
+        if (typeof req.body?.targetSeasonKey !== 'string' || !req.body.targetSeasonKey.trim()) {
+          res.status(400).json({ error: 'يرجى تحديد الموسم الهدف للنقل.' });
+          return;
+        }
+        const targetParsed = parseSeasonKey(req.body.targetSeasonKey);
+        resolvedMoveTargetKey = `${targetParsed.season}_${targetParsed.year}`;
+        if (resolvedMoveTargetKey === normalizedKey) {
+          res.status(400).json({ error: 'الموسم الهدف مطابق للموسم الحالي.' });
+          return;
+        }
       }
 
       const snap = getLocalSeasonSnapshot(normalizedKey, true);
@@ -1003,15 +1064,9 @@ async function startServer() {
             markAnimeDeleted(normalizedKey, id);
             break;
           case 'move': {
-            const targetRaw =
-              typeof req.body?.targetSeasonKey === 'string'
-                ? parseSeasonKey(req.body.targetSeasonKey)
-                : null;
-            if (!targetRaw) break;
-            const targetKey = `${targetRaw.season}_${targetRaw.year}`;
-            if (targetKey === normalizedKey || !existing) break;
+            if (!resolvedMoveTargetKey || !existing) break;
             upsertAnimeRecord({
-              seasonKey: targetKey,
+              seasonKey: resolvedMoveTargetKey,
               animeId: id,
               titleRomaji: existing.title.romaji,
               titleEnglish: existing.title.english,
@@ -1469,17 +1524,23 @@ async function startServer() {
         logoUrl = null;
       } else if (typeof body.customLogoUrl === 'string') {
         const trimmed = body.customLogoUrl.trim();
-        if (
-          trimmed === '' ||
-          trimmed.startsWith('data:image/png;base64,') ||
-          trimmed.startsWith('data:image/jpeg;base64,') ||
-          trimmed.startsWith('data:image/webp;base64,') ||
-          trimmed.startsWith('https://')
-        ) {
-          logoUrl = trimmed === '' ? null : trimmed;
+        if (trimmed === '') {
+          logoUrl = null;
+        } else if (isSafeRasterDataImage(trimmed, 750_000)) {
+          logoUrl = trimmed;
         } else {
-          res.status(400).json({ error: 'صيغة الشعار غير مدعومة.' });
-          return;
+          try {
+            const parsedLogoUrl = new URL(trimmed);
+            if (parsedLogoUrl.protocol === 'https:') {
+              logoUrl = parsedLogoUrl.toString();
+            } else {
+              res.status(400).json({ error: 'صيغة الشعار غير مدعومة.' });
+              return;
+            }
+          } catch {
+            res.status(400).json({ error: 'صيغة الشعار غير مدعومة.' });
+            return;
+          }
         }
       }
 

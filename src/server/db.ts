@@ -21,6 +21,11 @@ import type {
   WeekdayKey,
 } from '../types/anime';
 import { buildAvailableSeasons, formatSeasonOption, parseSeasonKey } from '../utils/season';
+import {
+  sanitizeExternalLinkUrl,
+  sanitizeLinkOrRelativeUrl,
+  sanitizeMediaUrl,
+} from '../utils/urlSanitize';
 
 const DATA_DIR = path.resolve(process.cwd(), 'data');
 if (!fs.existsSync(DATA_DIR)) {
@@ -1542,14 +1547,46 @@ export function restoreDatabaseSnapshot(snapshot: {
       updateAdminSettings({
         activeSeason: snapshot.adminSettings.activeSeason,
         nextSeason: snapshot.adminSettings.nextSeason,
-        customLogoUrl: snapshot.adminSettings.customLogoUrl,
+        customLogoUrl:
+          snapshot.adminSettings.customLogoUrl === undefined
+            ? undefined
+            : sanitizeMediaUrl(snapshot.adminSettings.customLogoUrl, 750_000),
       });
     }
     if (snapshot.siteContent) {
-      saveSiteContent(snapshot.siteContent);
+      const sanitizedContent: Partial<SiteContentData> = {
+        ...snapshot.siteContent,
+        ...(snapshot.siteContent.announcementLink !== undefined
+          ? {
+              announcementLink:
+                sanitizeLinkOrRelativeUrl(snapshot.siteContent.announcementLink, 500) ?? '',
+            }
+          : {}),
+        ...(Array.isArray(snapshot.siteContent.socialLinks)
+          ? {
+              socialLinks: snapshot.siteContent.socialLinks
+                .map((link) => {
+                  const safeUrl = sanitizeExternalLinkUrl(link?.url, 400);
+                  if (!safeUrl) return null;
+                  return {
+                    platform: String(link?.platform || 'link').slice(0, 40),
+                    label: String(link?.label || '').slice(0, 60),
+                    url: safeUrl,
+                  };
+                })
+                .filter((x): x is { platform: string; label: string; url: string } => Boolean(x)),
+            }
+          : {}),
+      };
+      saveSiteContent(sanitizedContent);
     }
     if (snapshot.siteConfig) {
-      saveSiteConfig(snapshot.siteConfig);
+      saveSiteConfig({
+        ...snapshot.siteConfig,
+        ...(snapshot.siteConfig.faviconUrl !== undefined
+          ? { faviconUrl: sanitizeMediaUrl(snapshot.siteConfig.faviconUrl, 500_000) }
+          : {}),
+      });
     }
     if (Array.isArray(snapshot.seasonsMeta)) {
       for (const sm of snapshot.seasonsMeta) {
@@ -1586,7 +1623,16 @@ export function restoreDatabaseSnapshot(snapshot: {
           studios = [];
         }
         try {
-          links = rec.external_links_json ? JSON.parse(rec.external_links_json) : [];
+          const parsedLinks = rec.external_links_json ? JSON.parse(rec.external_links_json) : [];
+          links = Array.isArray(parsedLinks)
+            ? parsedLinks
+                .map((item) => {
+                  const safeUrl = sanitizeExternalLinkUrl(item?.url, 500);
+                  if (!safeUrl || typeof item?.label !== 'string') return null;
+                  return { label: item.label.trim().slice(0, 50), url: safeUrl };
+                })
+                .filter((x): x is ExternalLinkItem => Boolean(x))
+            : [];
         } catch {
           links = [];
         }
@@ -1610,8 +1656,10 @@ export function restoreDatabaseSnapshot(snapshot: {
           arabicTitle: rec.arabic_title,
           arabicSynopsis: rec.arabic_synopsis,
           description: rec.description,
-          coverImage: rec.cover_image,
-          bannerImage: rec.banner_image,
+          coverImage:
+            rec.cover_image === undefined ? undefined : sanitizeMediaUrl(rec.cover_image, 1000),
+          bannerImage:
+            rec.banner_image === undefined ? undefined : sanitizeMediaUrl(rec.banner_image, 1000),
           format: rec.format,
           category: (rec.category as AnimeCategory) || undefined,
           genres,
@@ -1629,7 +1677,10 @@ export function restoreDatabaseSnapshot(snapshot: {
           productionStatus: rec.production_status,
           popularity: rec.popularity ?? undefined,
           score: rec.score,
-          officialSiteUrl: rec.official_site_url,
+          officialSiteUrl:
+            rec.official_site_url === undefined
+              ? undefined
+              : sanitizeExternalLinkUrl(rec.official_site_url, 500),
           externalLinks: links,
           broadcastOverride: rec.broadcast_override,
           hidden: Boolean(rec.hidden),

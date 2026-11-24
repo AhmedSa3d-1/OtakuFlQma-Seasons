@@ -33,6 +33,7 @@ import {
   updateAdminAnime,
   type AnimeUpsertPayload,
 } from '../../utils/api';
+import { isSafeRasterDataImage } from '../../utils/urlSanitize';
 import { getDisplayTitle } from '../../utils/animeFilter';
 import {
   CATEGORY_LABELS_AR,
@@ -175,10 +176,13 @@ function normalizeOptionalUrl(
 ): { value: string | null; error?: string } {
   const trimmed = raw.trim();
   if (!trimmed) return { value: null };
-  if (trimmed.startsWith('data:image/')) {
-    return options.allowRelative
+  if (trimmed.toLowerCase().startsWith('data:image/')) {
+    if (!options.allowRelative) {
+      return { value: null, error: `${options.fieldLabel}: يجب أن يكون رابطًا يبدأ بـ https:// أو http://` };
+    }
+    return isSafeRasterDataImage(trimmed, 750_000)
       ? { value: trimmed }
-      : { value: null, error: `${options.fieldLabel}: يجب أن يكون رابطًا يبدأ بـ https:// أو http://` };
+      : { value: null, error: `${options.fieldLabel}: صيغة الصورة غير مدعومة (يُسمح بـ PNG أو JPEG أو WebP فقط).` };
   }
   if (
     options.allowRelative &&

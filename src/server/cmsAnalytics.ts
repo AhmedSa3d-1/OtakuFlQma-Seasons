@@ -7,6 +7,7 @@ import type {
 } from '../types/anime';
 import { getDisplayTitle } from '../utils/animeFilter';
 import { CATEGORY_LABELS_AR, getDatePrecision, translateGenre } from '../utils/season';
+import { sanitizeExternalLinkUrl, sanitizeMediaUrl } from '../utils/urlSanitize';
 import { getLocalSeasonSnapshot } from './anilist';
 import {
   getAdminSettings,
@@ -20,53 +21,16 @@ import {
 } from './db';
 
 export function sanitizeHttpUrl(raw: unknown): string | null {
-  if (typeof raw !== 'string') return null;
-  const trimmed = raw.trim();
-  if (!trimmed) return null;
-  if (trimmed.startsWith('data:image/')) {
-    return trimmed.length <= 750000 ? trimmed : null;
-  }
-  if (
-    ((trimmed.startsWith('/') && !trimmed.startsWith('//')) || trimmed.startsWith('./')) &&
-    !trimmed.includes('..') &&
-    !/[\r\n\0]/.test(trimmed)
-  ) {
-    return trimmed;
-  }
-  try {
-    const u = new URL(trimmed);
-    if (u.protocol === 'https:' || u.protocol === 'http:') {
-      return u.toString();
-    }
-  } catch {
-    return null;
-  }
-  return null;
+  return sanitizeMediaUrl(raw, 750_000);
 }
 
 export function sanitizeLinkUrl(raw: unknown): string | null {
-  if (typeof raw !== 'string') return null;
-  const trimmed = raw.trim();
-  if (!trimmed) return null;
-  try {
-    const u = new URL(trimmed);
-    if (u.protocol === 'https:' || u.protocol === 'http:') {
-      return u.toString();
-    }
-  } catch {
-    return null;
-  }
-  return null;
+  return sanitizeExternalLinkUrl(raw, 1000);
 }
 
 export function isValidHttpLink(raw: string | null | undefined): boolean {
   if (!raw || !raw.trim()) return true;
-  try {
-    const u = new URL(raw.trim());
-    return u.protocol === 'https:' || u.protocol === 'http:';
-  } catch {
-    return false;
-  }
+  return sanitizeExternalLinkUrl(raw, 2000) !== null;
 }
 
 export function collectAllManagedAnime(): Array<{ seasonKey: string; item: AnimeItem }> {

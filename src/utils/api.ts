@@ -1340,7 +1340,7 @@ export async function exportFullDatabaseApi(token: string): Promise<Record<strin
   return serverSnap;
 }
 
-export function previewImportDatabaseApi(
+export async function previewImportDatabaseApi(
   token: string,
   seasonKey: string,
   items: unknown[]
@@ -1357,6 +1357,80 @@ export function previewImportDatabaseApi(
     reason?: string;
   }>;
 }> {
+  if (isCloudOnlyToken(token)) {
+    const parsed = parseSeasonKey(seasonKey);
+    const normalizedKey = `${parsed.season}_${parsed.year}`;
+    const snap = await fetchSeasonData(normalizedKey, { includeHidden: true, token });
+    const existingById = new Map(snap.items.map((i) => [i.id, i]));
+    const existingByTitle = new Map(
+      snap.items.map((i) => [(i.title.english || i.title.romaji).trim().toLowerCase(), i])
+    );
+
+    let validCount = 0;
+    let duplicateCount = 0;
+    let invalidCount = 0;
+    const previewRows: Array<{
+      index: number;
+      title: string;
+      status: 'new' | 'duplicate' | 'invalid';
+      reason?: string;
+    }> = [];
+
+    items.slice(0, 300).forEach((entry: unknown, idx: number) => {
+      const obj = (entry || {}) as Record<string, unknown>;
+      const titleObj = obj.title as { romaji?: unknown; english?: unknown } | undefined;
+      const romaji =
+        (typeof obj.titleRomaji === 'string' && obj.titleRomaji.trim()) ||
+        (typeof titleObj?.romaji === 'string' && titleObj.romaji.trim()) ||
+        (typeof obj.titleEnglish === 'string' && obj.titleEnglish.trim()) ||
+        (typeof titleObj?.english === 'string' && titleObj.english.trim()) ||
+        (typeof obj.arabicTitle === 'string' && obj.arabicTitle.trim()) ||
+        '';
+
+      if (!romaji) {
+        invalidCount++;
+        previewRows.push({
+          index: idx + 1,
+          title: `سجل #${idx + 1}`,
+          status: 'invalid',
+          reason: 'الاسم الإنجليزي أو العربي مفقود.',
+        });
+        return;
+      }
+
+      const candidateId = Number(obj.id);
+      const dup =
+        (Number.isInteger(candidateId) && existingById.has(candidateId)) ||
+        existingByTitle.has(romaji.toLowerCase());
+
+      if (dup) {
+        duplicateCount++;
+        previewRows.push({
+          index: idx + 1,
+          title: romaji,
+          status: 'duplicate',
+          reason: 'سجل مطابق موجود بالفعل في الموسم (سيُحدّث عند التأكيد).',
+        });
+      } else {
+        validCount++;
+        previewRows.push({
+          index: idx + 1,
+          title: romaji,
+          status: 'new',
+        });
+      }
+    });
+
+    return {
+      seasonKey: normalizedKey,
+      totalRows: items.length,
+      validCount,
+      duplicateCount,
+      invalidCount,
+      previewRows: previewRows.slice(0, 60),
+    };
+  }
+
   return requestJson('/api/admin/database/import-preview', {
     method: 'POST',
     headers: authHeaders(token, true),

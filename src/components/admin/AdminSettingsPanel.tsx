@@ -3,6 +3,7 @@ import { useCallback, useEffect, useState } from 'react';
 import type { AdminRole, AdminSettings, SiteConfigSettings } from '../../types/anime';
 import { fetchAdminSettingsApi, saveAdminSettingsApi } from '../../utils/api';
 import type { SeasonOption } from '../../utils/season';
+import { isSafeLogoUploadMime, sanitizeMediaUrl } from '../../utils/urlSanitize';
 import { canManageAdmin } from './adminTypes';
 
 interface AdminSettingsPanelProps {
@@ -46,6 +47,10 @@ export function AdminSettingsPanel({
 
   const handleLogoUpload = (file: File | undefined) => {
     if (!file) return;
+    if (!isSafeLogoUploadMime(file.type)) {
+      onToast('error', 'يُسمح فقط بصور PNG أو JPEG أو WebP.');
+      return;
+    }
     if (file.size > 2 * 1024 * 1024) {
       onToast('error', 'حجم الشعار كبير جدًا. الحد الأقصى 2 ميجابايت.');
       return;
@@ -53,7 +58,12 @@ export function AdminSettingsPanel({
     const reader = new FileReader();
     reader.onload = () => {
       if (typeof reader.result === 'string') {
-        setSettings((prev) => (prev ? { ...prev, customLogoUrl: reader.result as string } : prev));
+        const safeUrl = sanitizeMediaUrl(reader.result, 750_000);
+        if (!safeUrl) {
+          onToast('error', 'ملف الصورة غير صالح أو يتجاوز الحد المسموح.');
+          return;
+        }
+        setSettings((prev) => (prev ? { ...prev, customLogoUrl: safeUrl } : prev));
       }
     };
     reader.readAsDataURL(file);
@@ -234,7 +244,7 @@ export function AdminSettingsPanel({
                   تغيير الشعار
                   <input
                     type="file"
-                    accept="image/*"
+                    accept="image/png,image/jpeg,image/webp"
                     className="hidden"
                     onChange={(e) => handleLogoUpload(e.target.files?.[0])}
                   />

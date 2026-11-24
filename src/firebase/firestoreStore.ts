@@ -39,6 +39,11 @@ import {
   formatSeasonOption,
   parseSeasonKey,
 } from '../utils/season';
+import {
+  sanitizeExternalLinkUrl,
+  sanitizeLinkOrRelativeUrl,
+  sanitizeMediaUrl,
+} from '../utils/urlSanitize';
 import { OperationType, handleFirestoreError } from './errors';
 import { auth, db } from './index';
 
@@ -236,13 +241,12 @@ export async function ensureFirestoreSeasonMeta(seasonKey: string): Promise<void
 }
 
 function buildStrictSettingsPayload(input: Partial<AdminSettings>, base?: AdminSettings) {
+  const rawLogo =
+    input.customLogoUrl !== undefined ? input.customLogoUrl : (base?.customLogoUrl ?? null);
   return {
     activeSeason: normalizeSeasonKeyStrict(input.activeSeason || base?.activeSeason || 'WINTER_2027'),
     nextSeason: normalizeSeasonKeyStrict(input.nextSeason || base?.nextSeason || 'SPRING_2027'),
-    customLogoUrl:
-      input.customLogoUrl !== undefined
-        ? clampStr(input.customLogoUrl, 500000)
-        : clampStr(base?.customLogoUrl ?? null, 500000),
+    customLogoUrl: sanitizeMediaUrl(rawLogo, 500_000),
     updatedAt: serverTimestamp(),
   };
 }
@@ -263,11 +267,18 @@ function buildStrictContentPayload(input: Partial<SiteContentData>, base?: SiteC
       }))
     : [];
   const socials = Array.isArray(merged.socialLinks)
-    ? merged.socialLinks.slice(0, 15).map((s) => ({
-        platform: clampStrReq(s?.platform, 40, 'link'),
-        label: clampStrReq(s?.label, 60, ''),
-        url: clampStrReq(s?.url, 400, ''),
-      }))
+    ? merged.socialLinks
+        .slice(0, 15)
+        .map((s) => {
+          const safeUrl = sanitizeExternalLinkUrl(s?.url, 400);
+          if (!safeUrl) return null;
+          return {
+            platform: clampStrReq(s?.platform, 40, 'link'),
+            label: clampStrReq(s?.label, 60, ''),
+            url: safeUrl,
+          };
+        })
+        .filter((x): x is { platform: string; label: string; url: string } => Boolean(x))
     : [];
 
   return {
@@ -291,7 +302,7 @@ function buildStrictContentPayload(input: Partial<SiteContentData>, base?: SiteC
     announcementType: (['info', 'warning', 'promo'].includes(merged.announcementType)
       ? merged.announcementType
       : 'info') as 'info' | 'warning' | 'promo',
-    announcementLink: clampStrReq(merged.announcementLink, 500),
+    announcementLink: sanitizeLinkOrRelativeUrl(merged.announcementLink, 500) ?? '',
     footerBrandTitle: clampStrReq(merged.footerBrandTitle, 120),
     footerTagline: clampStrReq(merged.footerTagline, 300),
     footerCopyright: clampStrReq(merged.footerCopyright, 200),
@@ -308,7 +319,7 @@ function buildStrictConfigPayload(input: Partial<SiteConfigSettings>, base?: Sit
   return {
     siteName: clampStrReq(merged.siteName, 120, 'OtakuFlQma'),
     siteDescription: clampStrReq(merged.siteDescription, 400),
-    faviconUrl: clampStr(merged.faviconUrl ?? null, 500000),
+    faviconUrl: sanitizeMediaUrl(merged.faviconUrl ?? null, 500_000),
     defaultTheme,
     defaultLanguage,
     showEstimatedDates: Boolean(merged.showEstimatedDates),
@@ -340,10 +351,15 @@ function buildStrictAnimePayload(
     ? input.externalLinks
         .filter((l) => l && typeof l.label === 'string' && typeof l.url === 'string')
         .slice(0, 15)
-        .map((l) => ({
-          label: l.label.trim().slice(0, 50),
-          url: l.url.trim().slice(0, 500),
-        }))
+        .map((l) => {
+          const safeUrl = sanitizeExternalLinkUrl(l.url, 500);
+          if (!safeUrl) return null;
+          return {
+            label: l.label.trim().slice(0, 50),
+            url: safeUrl,
+          };
+        })
+        .filter((x): x is ExternalLinkItem => Boolean(x))
     : [];
   const clearedFields = Array.isArray(input.clearedFields)
     ? input.clearedFields.map((f) => String(f).trim().slice(0, 40)).filter(Boolean).slice(0, 20)
@@ -400,8 +416,8 @@ function buildStrictAnimePayload(
     arabicTitle: clampStr(input.arabicTitle, 250),
     arabicSynopsis: clampStr(input.arabicSynopsis, 2500),
     description: clampStr(input.description, 2500),
-    coverImage: clampStr(input.coverImage, 1000),
-    bannerImage: clampStr(input.bannerImage, 1000),
+    coverImage: sanitizeMediaUrl(input.coverImage, 1000),
+    bannerImage: sanitizeMediaUrl(input.bannerImage, 1000),
     format: clampStr(input.format, 40) ?? 'TV',
     category,
     genres,
@@ -417,7 +433,7 @@ function buildStrictAnimePayload(
     productionStatus: clampStr(input.productionStatus, 40),
     popularity: toNullableInt(input.popularity),
     score: scoreVal,
-    officialSiteUrl: clampStr(input.officialSiteUrl, 500),
+    officialSiteUrl: sanitizeExternalLinkUrl(input.officialSiteUrl, 500),
     externalLinks,
     broadcastOverride: clampStr(input.broadcastOverride, 120),
     hidden,

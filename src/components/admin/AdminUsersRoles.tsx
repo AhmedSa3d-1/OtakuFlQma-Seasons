@@ -14,6 +14,7 @@ import {
   createAdminUserApi,
   deleteAdminUserApi,
   fetchAdminUsers,
+  isCloudOnlyToken,
   updateAdminUserApi,
 } from '../../utils/api';
 import { canManageAdmin, ROLE_LABELS_AR } from './adminTypes';
@@ -101,7 +102,8 @@ export function AdminUsersRoles({
   const [deleteTarget, setDeleteTarget] = useState<AdminUserProfile | null>(null);
   const [modalError, setModalError] = useState<string | null>(null);
 
-  const canManage = canManageAdmin(role);
+  const isCloudOnly = isCloudOnlyToken(token);
+  const canManage = canManageAdmin(role) && !isCloudOnly;
 
   const loadUsers = useCallback(async () => {
     setLoading(true);
@@ -251,6 +253,16 @@ export function AdminUsersRoles({
         )}
       </div>
 
+      {isCloudOnly && (
+        <div className="flex items-start gap-2.5 rounded-xl border border-amber-500/35 bg-amber-500/10 p-4 text-xs text-amber-900 dark:text-amber-200">
+          <AlertCircle className="h-4 w-4 shrink-0 mt-0.5 text-amber-600 dark:text-amber-400" />
+          <p className="leading-relaxed">
+            أنت متصل حاليًا عبر حساب Google السحابي فقط. لإضافة أو تعديل حسابات الفريق المحلية في قاعدة
+            البيانات، يرجى تسجيل الدخول أيضًا برمز الإدارة المحلي للخادم.
+          </p>
+        </div>
+      )}
+
       {/* Team Users Table */}
       <div className="overflow-hidden rounded-xl border border-[#101318]/10 bg-white dark:border-white/[0.08] dark:bg-[#181B22]">
         {loading ? (
@@ -259,7 +271,9 @@ export function AdminUsersRoles({
           </div>
         ) : users.length === 0 ? (
           <div className="p-8 text-center text-xs text-[#4B5563] dark:text-[#BEBBB5]">
-            لا توجد حسابات مسجلة في قاعدة البيانات حتى الآن.
+            {isCloudOnly
+              ? 'إدارة الحسابات المحلية غير متاحة في وضع السحابة فقط.'
+              : 'لا توجد حسابات مسجلة في قاعدة البيانات حتى الآن.'}
           </div>
         ) : (
           <div className="overflow-x-auto">

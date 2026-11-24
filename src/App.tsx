@@ -47,6 +47,7 @@ import {
   buildXIntentUrl,
   parseSharedWishlistFromUrl,
 } from './utils/wishlistShare';
+import { sanitizeMediaUrl } from './utils/urlSanitize';
 
 const DEFAULT_SEASONS = buildAvailableSeasons(2027, 3);
 const DEFAULT_SETTINGS: AdminSettings = {
@@ -105,13 +106,7 @@ export default function App() {
   const [communityStats, setCommunityStats] = useState<CommunityStats>(EMPTY_COMMUNITY);
   const [communityNotice, setCommunityNotice] = useState<string | null>(null);
 
-  const [adminToken, setAdminToken] = useState<string | null>(() => {
-    try {
-      return window.sessionStorage.getItem('otakuflqma_admin_token');
-    } catch {
-      return null;
-    }
-  });
+  const [adminToken, setAdminToken] = useState<string | null>(null);
   const [previewMode, setPreviewMode] = useState(false);
   const [seasonReloadTick, setSeasonReloadTick] = useState(0);
   const [theme, setTheme] = useState<ThemeMode>(() => loadThemePreference());
@@ -411,15 +406,6 @@ export default function App() {
 
   const handleAdminTokenChange = useCallback((tok: string | null) => {
     setAdminToken(tok);
-    try {
-      if (tok) {
-        window.sessionStorage.setItem('otakuflqma_admin_token', tok);
-      } else {
-        window.sessionStorage.removeItem('otakuflqma_admin_token');
-      }
-    } catch {
-      // Ignore storage access restrictions
-    }
     if (!tok) setPreviewMode(false);
   }, []);
 
@@ -873,7 +859,7 @@ export default function App() {
             <div className="flex items-center gap-3.5">
               <img
                 src={
-                  settings.customLogoUrl ||
+                  sanitizeMediaUrl(settings.customLogoUrl) ||
                   './assets/aistudio/file_000000009c288246bfcd7daae0e8cb8e_372f86d9.png'
                 }
                 alt="شعار أوتاكو في القمة"
