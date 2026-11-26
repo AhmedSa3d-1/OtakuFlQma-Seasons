@@ -1,6 +1,6 @@
-import { Layers, RefreshCw, RotateCcw, Search, SlidersHorizontal } from 'lucide-react';
+import { RefreshCw, RotateCcw, Search, SlidersHorizontal } from 'lucide-react';
 import { AnimatePresence } from 'motion/react';
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { lazy, Suspense, useDeferredValue, useEffect, useMemo, useRef, useState } from 'react';
 import type { AnimeCategory, AnimeItem, CommunityStats, WeekdayKey } from '../types/anime';
 import {
   extractUniqueFormats,
@@ -17,8 +17,11 @@ import {
   type SeasonOption,
 } from '../utils/season';
 import { AnimeCard } from './AnimeCard';
-import { AnimeDetailModal } from './AnimeDetailModal';
 import { SeasonNavigator } from './SeasonNavigator';
+
+const AnimeDetailModal = lazy(() =>
+  import('./AnimeDetailModal').then((m) => ({ default: m.AnimeDetailModal }))
+);
 
 interface ExploreViewProps {
   seasons: SeasonOption[];
@@ -36,6 +39,8 @@ interface ExploreViewProps {
   communityStats?: CommunityStats;
   focusSearchTrigger?: number;
   onRefreshSeason?: () => void;
+  inspectedAnime?: AnimeItem | null;
+  onInspectAnime?: (anime: AnimeItem | null) => void;
 }
 
 const CATEGORY_TABS: Array<{ id: 'all' | AnimeCategory; label: string }> = [
@@ -62,6 +67,8 @@ export function ExploreView({
   communityStats,
   focusSearchTrigger,
   onRefreshSeason,
+  inspectedAnime: controlledInspectedAnime,
+  onInspectAnime,
 }: ExploreViewProps) {
   const [category, setCategory] = useState<'all' | AnimeCategory>('all');
   const [genre, setGenre] = useState<string>('all');
@@ -71,8 +78,21 @@ export function ExploreView({
   const [weekday, setWeekday] = useState<'all' | WeekdayKey>('all');
   const [sortBy, setSortBy] = useState<AnimeSortBy>('popularity');
   const [search, setSearch] = useState('');
+  const deferredSearch = useDeferredValue(search);
   const [showAdvancedMobile, setShowAdvancedMobile] = useState(false);
-  const [inspectedAnime, setInspectedAnime] = useState<AnimeItem | null>(null);
+  const [localInspectedAnime, setLocalInspectedAnime] = useState<AnimeItem | null>(null);
+
+  const isControlledInspect = typeof onInspectAnime === 'function';
+  const inspectedAnime = isControlledInspect
+    ? controlledInspectedAnime ?? null
+    : localInspectedAnime;
+  const setInspectedAnime = (next: AnimeItem | null) => {
+    if (onInspectAnime) {
+      onInspectAnime(next);
+    } else {
+      setLocalInspectedAnime(next);
+    }
+  };
 
   const searchInputRef = useRef<HTMLInputElement>(null);
 
@@ -102,6 +122,8 @@ export function ExploreView({
     return map;
   }, [communityStats, items]);
 
+  const wishlistSet = useMemo(() => new Set(wishlistIds), [wishlistIds]);
+
   const filteredItems = useMemo(
     () =>
       filterAndSortAnime(items, {
@@ -111,11 +133,11 @@ export function ExploreView({
         studio,
         format,
         releaseStatus,
-        search,
+        search: deferredSearch,
         sortBy,
         includeHidden: false,
       }),
-    [items, category, genre, weekday, studio, format, releaseStatus, search, sortBy]
+    [items, category, genre, weekday, studio, format, releaseStatus, deferredSearch, sortBy]
   );
 
   const relatedForInspected = useMemo(() => {
@@ -181,7 +203,10 @@ export function ExploreView({
             استكشف أنميات الموسم
           </h2>
           <p className="text-sm text-[#4B5563] dark:text-[#A5A7AE]">
-            بيانات مدمجة من AniList + MyAnimeList
+            دليل الموسم الرسمي المعتمد · عدد الأعمال:{' '}
+            <span className="font-mono-nums font-semibold text-[#101318] dark:text-[#F5F5F5]">
+              {items.filter((i) => !i.hidden).length}
+            </span>
             {malLinkedCount > 0 ? (
               <>
                 {' '}· ربط مؤكد:{' '}
@@ -222,7 +247,7 @@ export function ExploreView({
                   role="tab"
                   aria-selected={active}
                   onClick={() => setCategory(tab.id)}
-                  className={`rounded-lg px-3.5 py-2 text-xs sm:text-sm font-semibold transition-all duration-150 min-h-[40px] whitespace-nowrap ${
+                  className={`rounded-lg px-3.5 py-2 text-xs sm:text-sm font-semibold transition-all duration-150 min-h-[44px] sm:min-h-[40px] whitespace-nowrap ${
                     active
                       ? 'bg-[#E60066] text-white shadow-[inset_0_1px_0_0_rgba(255,255,255,0.2)]'
                       : 'bg-[#EFF1F5] text-[#4B5563] border border-[#101318]/10 hover:border-[#101318]/25 hover:text-[#101318] dark:bg-[#222630] dark:text-[#A5A7AE] dark:border-white/[0.06] dark:hover:border-white/20 dark:hover:text-[#F5F5F5]'
@@ -277,7 +302,7 @@ export function ExploreView({
               id="genre-filter"
               value={genre}
               onChange={(e) => setGenre(e.target.value)}
-              className="w-full rounded-lg border border-[#101318]/15 bg-[#F6F7F9] px-3 py-2.5 text-xs sm:text-sm text-[#101318] dark:border-white/[0.1] dark:bg-[#101318] dark:text-[#F5F5F5] min-h-[42px] focus:border-[#D4AF65] focus:outline-none"
+              className="w-full rounded-lg border border-[#101318]/15 bg-[#F6F7F9] px-3 py-2.5 text-xs sm:text-sm text-[#101318] dark:border-white/[0.1] dark:bg-[#101318] dark:text-[#F5F5F5] min-h-[44px] sm:min-h-[42px] focus:border-[#D4AF65] focus:outline-none"
             >
               <option value="all">كل التصنيفات</option>
               {availableGenres.map((g) => (
@@ -296,7 +321,7 @@ export function ExploreView({
               id="studio-filter"
               value={studio}
               onChange={(e) => setStudio(e.target.value)}
-              className="w-full rounded-lg border border-[#101318]/15 bg-[#F6F7F9] px-3 py-2.5 text-xs sm:text-sm text-[#101318] dark:border-white/[0.1] dark:bg-[#101318] dark:text-[#F5F5F5] min-h-[42px] focus:border-[#D4AF65] focus:outline-none"
+              className="w-full rounded-lg border border-[#101318]/15 bg-[#F6F7F9] px-3 py-2.5 text-xs sm:text-sm text-[#101318] dark:border-white/[0.1] dark:bg-[#101318] dark:text-[#F5F5F5] min-h-[44px] sm:min-h-[42px] focus:border-[#D4AF65] focus:outline-none"
             >
               <option value="all">كل الاستوديوهات</option>
               {availableStudios.map((s) => (
@@ -315,7 +340,7 @@ export function ExploreView({
               id="format-filter"
               value={format}
               onChange={(e) => setFormat(e.target.value)}
-              className="w-full rounded-lg border border-[#101318]/15 bg-[#F6F7F9] px-3 py-2.5 text-xs sm:text-sm text-[#101318] dark:border-white/[0.1] dark:bg-[#101318] dark:text-[#F5F5F5] min-h-[42px] focus:border-[#D4AF65] focus:outline-none"
+              className="w-full rounded-lg border border-[#101318]/15 bg-[#F6F7F9] px-3 py-2.5 text-xs sm:text-sm text-[#101318] dark:border-white/[0.1] dark:bg-[#101318] dark:text-[#F5F5F5] min-h-[44px] sm:min-h-[42px] focus:border-[#D4AF65] focus:outline-none"
             >
               <option value="all">كل أنواع العرض</option>
               {availableFormats.map((f) => (
@@ -334,7 +359,7 @@ export function ExploreView({
               id="release-status-filter"
               value={releaseStatus}
               onChange={(e) => setReleaseStatus(e.target.value as ReleaseStatusFilter)}
-              className="w-full rounded-lg border border-[#101318]/15 bg-[#F6F7F9] px-3 py-2.5 text-xs sm:text-sm text-[#101318] dark:border-white/[0.1] dark:bg-[#101318] dark:text-[#F5F5F5] min-h-[42px] focus:border-[#D4AF65] focus:outline-none"
+              className="w-full rounded-lg border border-[#101318]/15 bg-[#F6F7F9] px-3 py-2.5 text-xs sm:text-sm text-[#101318] dark:border-white/[0.1] dark:bg-[#101318] dark:text-[#F5F5F5] min-h-[44px] sm:min-h-[42px] focus:border-[#D4AF65] focus:outline-none"
             >
               <option value="all">كل حالات الموعد</option>
               <option value="official">موعد رسمي مؤكد</option>
@@ -351,7 +376,7 @@ export function ExploreView({
               id="weekday-filter"
               value={weekday}
               onChange={(e) => setWeekday(e.target.value as 'all' | WeekdayKey)}
-              className="w-full rounded-lg border border-[#101318]/15 bg-[#F6F7F9] px-3 py-2.5 text-xs sm:text-sm text-[#101318] dark:border-white/[0.1] dark:bg-[#101318] dark:text-[#F5F5F5] min-h-[42px] focus:border-[#D4AF65] focus:outline-none"
+              className="w-full rounded-lg border border-[#101318]/15 bg-[#F6F7F9] px-3 py-2.5 text-xs sm:text-sm text-[#101318] dark:border-white/[0.1] dark:bg-[#101318] dark:text-[#F5F5F5] min-h-[44px] sm:min-h-[42px] focus:border-[#D4AF65] focus:outline-none"
             >
               <option value="all">كل أيام العرض</option>
               {(Object.keys(WEEKDAY_LABELS_AR) as WeekdayKey[]).map((dayKey) => (
@@ -370,7 +395,7 @@ export function ExploreView({
               id="sort-filter"
               value={sortBy}
               onChange={(e) => setSortBy(e.target.value as AnimeSortBy)}
-              className="w-full rounded-lg border border-[#101318]/15 bg-[#F6F7F9] px-3 py-2.5 text-xs sm:text-sm text-[#101318] dark:border-white/[0.1] dark:bg-[#101318] dark:text-[#F5F5F5] min-h-[42px] focus:border-[#D4AF65] focus:outline-none"
+              className="w-full rounded-lg border border-[#101318]/15 bg-[#F6F7F9] px-3 py-2.5 text-xs sm:text-sm text-[#101318] dark:border-white/[0.1] dark:bg-[#101318] dark:text-[#F5F5F5] min-h-[44px] sm:min-h-[42px] focus:border-[#D4AF65] focus:outline-none"
             >
               <option value="popularity">الأشهر أولًا</option>
               <option value="score">الأعلى تقييمًا (موحد)</option>
@@ -392,7 +417,7 @@ export function ExploreView({
             <button
               type="button"
               onClick={resetFilters}
-              className="inline-flex items-center gap-1.5 font-semibold text-[#E60066] dark:text-[#FF4D94] hover:underline"
+              className="inline-flex min-h-[44px] sm:min-h-0 items-center gap-1.5 font-semibold text-[#E60066] dark:text-[#FF4D94] hover:underline"
             >
               <RotateCcw className="h-3.5 w-3.5" />
               <span>إعادة ضبط جميع الفلاتر</span>
@@ -421,9 +446,10 @@ export function ExploreView({
           <button
             type="button"
             onClick={() => (onRefreshSeason ? onRefreshSeason() : window.location.reload())}
-            className="rounded-lg bg-[#E60066] px-5 py-2.5 text-sm font-semibold text-white hover:bg-[#FF1A75]"
+            className="inline-flex min-h-[44px] items-center gap-2 rounded-lg bg-[#E60066] px-5 py-2.5 text-sm font-semibold text-white hover:bg-[#FF1A75]"
           >
-            إعادة المحاولة
+            <RefreshCw className="h-4 w-4" />
+            <span>إعادة المحاولة</span>
           </button>
         </div>
       ) : items.length === 0 ? (
@@ -446,7 +472,7 @@ export function ExploreView({
           <button
             type="button"
             onClick={resetFilters}
-            className="rounded-lg border border-[#9A721E]/60 px-4 py-2 text-sm font-semibold text-[#9A721E] hover:bg-[#9A721E]/10 dark:border-[#D4AF65]/60 dark:text-[#D4AF65] dark:hover:bg-[#D4AF65]/10"
+            className="min-h-[44px] rounded-lg border border-[#9A721E]/60 px-4 py-2 text-sm font-semibold text-[#9A721E] hover:bg-[#9A721E]/10 dark:border-[#D4AF65]/60 dark:text-[#D4AF65] dark:hover:bg-[#D4AF65]/10"
           >
             عرض جميع أنميات الموسم
           </button>
@@ -462,34 +488,40 @@ export function ExploreView({
               <AnimeCard
                 key={item.id}
                 anime={item}
-                selected={wishlistIds.includes(item.id)}
+                selected={wishlistSet.has(item.id)}
                 communityCount={rankEntry?.count}
                 priority={idx < 8}
                 onToggle={onToggleWishlist}
-                onInspect={setInspectedAnime}
+                onInspect={(target) => setInspectedAnime(target)}
               />
             );
           })}
         </div>
       )}
 
-      <AnimatePresence>
-        {inspectedAnime && (
-          <AnimeDetailModal
-            anime={inspectedAnime}
-            selected={wishlistIds.includes(inspectedAnime.id)}
-            communityPick={communityRankMap.get(inspectedAnime.id) ?? null}
-            relatedAnime={relatedForInspected}
-            onToggle={onToggleWishlist}
-            onSelectAnime={(nextAnime) => setInspectedAnime(nextAnime)}
-            onAnimeEnriched={(enriched) => {
-              setInspectedAnime((curr) => (curr && curr.id === enriched.id ? enriched : curr));
-              onItemEnriched?.(enriched);
-            }}
-            onClose={() => setInspectedAnime(null)}
-          />
-        )}
-      </AnimatePresence>
+      {!isControlledInspect && (
+        <AnimatePresence>
+          {inspectedAnime && (
+            <Suspense fallback={null}>
+              <AnimeDetailModal
+                anime={inspectedAnime}
+                selected={wishlistSet.has(inspectedAnime.id)}
+                communityPick={communityRankMap.get(inspectedAnime.id) ?? null}
+                relatedAnime={relatedForInspected}
+                onToggle={onToggleWishlist}
+                onSelectAnime={(nextAnime) => setInspectedAnime(nextAnime)}
+                onAnimeEnriched={(enriched) => {
+                  setLocalInspectedAnime((curr) =>
+                    curr && curr.id === enriched.id ? enriched : curr
+                  );
+                  onItemEnriched?.(enriched);
+                }}
+                onClose={() => setInspectedAnime(null)}
+              />
+            </Suspense>
+          )}
+        </AnimatePresence>
+      )}
     </section>
   );
 }

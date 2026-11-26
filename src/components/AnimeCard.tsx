@@ -1,8 +1,8 @@
 import { Check, Plus, Star } from 'lucide-react';
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { memo, useCallback, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { AnimeItem } from '../types/anime';
 import { getDisplayTitle } from '../utils/animeFilter';
-import { getPosterMood, usePosterExtractedColors } from '../utils/posterTheme';
+import { getPosterMood } from '../utils/posterTheme';
 import {
   CATEGORY_LABELS_AR,
   formatSeasonOption,
@@ -50,7 +50,7 @@ function getHeadlineSizeClass(text: string, isLatinOnly: boolean): string {
   return 'text-[12px] sm:text-[13.5px] leading-[1.3] line-clamp-2';
 }
 
-export function AnimeCard({
+function AnimeCardComponent({
   anime,
   selected,
   communityCount,
@@ -62,8 +62,6 @@ export function AnimeCard({
   const [proxyFallbackFor, setProxyFallbackFor] = useState<string | null>(null);
   const [loadedSrc, setLoadedSrc] = useState<string | null>(null);
   const [erroredSrc, setErroredSrc] = useState<string | null>(null);
-  const [isVisible, setIsVisible] = useState(priority);
-  const cardRef = useRef<HTMLElement>(null);
   const imgRef = useRef<HTMLImageElement>(null);
 
   const activeSrc = useMemo(() => {
@@ -101,45 +99,7 @@ export function AnimeCard({
     }
   }, [activeSrc, handleImageError]);
 
-  useEffect(() => {
-    const el = cardRef.current;
-    if (!el || typeof IntersectionObserver === 'undefined') {
-      setIsVisible(true);
-      return;
-    }
-    const observer = new IntersectionObserver(
-      (entries) => {
-        if (entries.some((entry) => entry.isIntersecting)) {
-          setIsVisible(true);
-          observer.disconnect();
-        }
-      },
-      { rootMargin: '250px' }
-    );
-    observer.observe(el);
-    return () => observer.disconnect();
-  }, []);
-
   const moodProfile = useMemo(() => getPosterMood(anime), [anime]);
-  const extractedColors = usePosterExtractedColors(anime.coverImage, isVisible);
-
-  useEffect(() => {
-    const el = cardRef.current;
-    if (!el) return;
-    if (extractedColors) {
-      el.style.setProperty('--poster-accent', extractedColors.accentHex);
-      el.style.setProperty('--poster-glow', extractedColors.glowRgba);
-      el.style.setProperty('--poster-tint', extractedColors.tintRgba);
-      el.style.setProperty('--poster-badge-bg', extractedColors.badgeBgRgba);
-      el.style.setProperty('--poster-badge-border', extractedColors.badgeBorderRgba);
-    } else {
-      el.style.removeProperty('--poster-accent');
-      el.style.removeProperty('--poster-glow');
-      el.style.removeProperty('--poster-tint');
-      el.style.removeProperty('--poster-badge-bg');
-      el.style.removeProperty('--poster-badge-border');
-    }
-  }, [extractedColors]);
 
   const hasArabicTitle = Boolean(anime.arabicTitle && anime.arabicTitle.trim().length > 0);
   const { primary, secondary } = getDisplayTitle(anime);
@@ -175,7 +135,6 @@ export function AnimeCard({
 
   return (
     <article
-      ref={cardRef}
       data-testid={`anime-card-${anime.id}`}
       data-selected={selected ? 'true' : 'false'}
       data-poster-mood={moodProfile.mood}
@@ -205,7 +164,7 @@ export function AnimeCard({
               src={activeSrc}
               alt={primary}
               loading={priority ? 'eager' : 'lazy'}
-              decoding={priority ? 'sync' : 'async'}
+              decoding="async"
               referrerPolicy="no-referrer"
               onLoad={() => setLoadedSrc(activeSrc)}
               onError={() => handleImageError(activeSrc)}
@@ -371,7 +330,7 @@ export function AnimeCard({
             onToggle(anime.id);
           }}
           aria-pressed={selected}
-          className={`pointer-events-auto flex w-full items-center justify-center gap-1.5 rounded-lg px-2.5 py-2 text-xs sm:text-[13px] font-bold min-h-[40px] sm:min-h-[44px] transition-all duration-150 ease-out active:scale-[0.97] whitespace-nowrap focus-visible:outline-2 focus-visible:outline-[#D4AF65] ${
+          className={`pointer-events-auto flex w-full items-center justify-center gap-1.5 rounded-lg px-2.5 py-2 text-xs sm:text-[13px] font-bold min-h-[44px] transition-all duration-150 ease-out active:scale-[0.97] whitespace-nowrap focus-visible:outline-2 focus-visible:outline-[#D4AF65] ${
             selected
               ? 'border border-[#E60066] bg-[#101318]/85 text-[#FF4D94] backdrop-blur-md hover:bg-[#E60066]/20'
               : 'bg-[#E60066] text-white shadow-[inset_0_1px_0_0_rgba(255,255,255,0.22),0_10px_22px_-8px_rgba(230,0,102,0.75)] hover:bg-[#FF1A75]'
@@ -393,3 +352,5 @@ export function AnimeCard({
     </article>
   );
 }
+
+export const AnimeCard = memo(AnimeCardComponent);

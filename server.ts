@@ -1,6 +1,7 @@
 import 'dotenv/config';
 import express from 'express';
 import path from 'node:path';
+import fs from 'node:fs';
 import { createServer as createViteServer } from 'vite';
 import type {
   AdminRole,
@@ -2360,6 +2361,139 @@ async function startServer() {
       }
     }
   );
+
+  function escapeHtml(str: string): string {
+    return str
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;')
+      .replace(/'/g, '&#039;');
+  }
+
+  async function findAnimeByIdAcrossSeasons(animeIdNum: number): Promise<{ item: AnimeItem; seasonKey: string } | null> {
+    const seasons = listSeasonsMeta();
+    for (const s of seasons) {
+      try {
+        const resData = await getSeasonAnime(s.seasonKey, { forceRefresh: false, includeHidden: true });
+        if (resData && Array.isArray(resData.items)) {
+          const found = resData.items.find((item) => item.id === animeIdNum);
+          if (found) {
+            if (found.hidden || (found as any).isDeleted || found.reviewStatus === 'draft' || found.reviewStatus === 'archived') {
+              return null;
+            }
+            return { item: found, seasonKey: s.seasonKey };
+          }
+        }
+      } catch {
+        // ignore season fetch failure
+      }
+    }
+    return null;
+  }
+
+  app.get('*', async (req, res, next) => {
+    const animeIdParam = req.query.anime;
+    if (!animeIdParam) {
+      return next();
+    }
+    const animeIdNum = Number(animeIdParam);
+    if (isNaN(animeIdNum) || animeIdNum <= 0) {
+      return next();
+    }
+
+    try {
+      const found = await findAnimeByIdAcrossSeasons(animeIdNum);
+      if (!found) {
+        return next();
+      }
+      const { item: anime, seasonKey } = found;
+
+      const isProdEnv = process.env.NODE_ENV === 'production';
+      const indexPath = isProdEnv
+        ? path.join(path.resolve(process.cwd(), 'dist'), 'index.html')
+        : path.resolve(process.cwd(), 'index.html');
+
+      if (!fs.existsSync(indexPath)) {
+        return next();
+      }
+
+      let html = fs.readFileSync(indexPath, 'utf-8');
+
+      const displayTitle = anime.arabicTitle || anime.title.english || anime.title.romaji || 'أنمي';
+      const title = escapeHtml(`${displayTitle} — مواسم الأنمي | OtakuFlQma`);
+      const descText = anime.arabicSynopsis || anime.description || 'تفاصيل ومواعيد عرض الأنمي عبر OtakuFlQma Seasons.';
+      const description = escapeHtml(descText.slice(0, 180));
+      const imageUrl = escapeHtml(anime.coverImage || anime.bannerImage || 'https://otakuflqma.app/og-image.jpg');
+      const canonical = escapeHtml(`https://otakuflqma.app/?view=explore&season=${seasonKey}&anime=${anime.id}`);
+
+      html = html.replace(/<title>.*?<\/title>/i, `<title>${title}</title>`);
+
+      if (/<meta name="description" content=".*?"/i.test(html)) {
+        html = html.replace(/<meta name="description" content=".*?"/i, `<meta name="description" content="${description}" />`);
+      } else {
+        html = html.replace('</head>', `<meta name="description" content="${description}" />\n</head>`);
+      }
+
+      if (/<link rel="canonical" href=".*?"/i.test(html)) {
+        html = html.replace(/<link rel="canonical" href=".*?"/i, `<link rel="canonical" href="${canonical}" />`);
+      } else {
+        html = html.replace('</head>', `<link rel="canonical" href="${canonical}" />\n</head>`);
+      }
+
+      const ogTags = `
+  <meta property="og:title" content="${title}" />
+  <meta property="og:description" content="${description}" />
+  <meta property="og:image" content="${imageUrl}" />
+  <meta property="og:url" content="${canonical}" />
+  <meta property="og:type" content="video.other" />
+  <meta property="og:locale" content="ar_AR" />
+  <meta name="twitter:card" content="summary_large_image" />
+  <meta name="twitter:title" content="${title}" />
+  <meta name="twitter:description" content="${description}" />
+  <meta name="twitter:image" content="${imageUrl}" />
+      `.trim();
+
+      const releaseDate =
+        anime.startDate &&
+        anime.startDate.year &&
+        anime.startDate.month &&
+        anime.startDate.day
+          ? `${anime.startDate.year}-${String(anime.startDate.month).padStart(2, '0')}-${String(anime.startDate.day).padStart(2, '0')}`
+          : undefined;
+
+      const jsonLdObj = {
+        '@context': 'https://schema.org',
+        '@type': anime.format === 'MOVIE' ? 'Movie' : 'TVSeries',
+        name: displayTitle,
+        alternateName: [
+          anime.title.english,
+          anime.title.romaji,
+          anime.title.native,
+        ].filter(Boolean),
+        description: descText,
+        image: imageUrl,
+        url: canonical,
+        inLanguage: 'ar',
+        genre: anime.genres || [],
+        ...(releaseDate ? { startDate: releaseDate } : {}),
+        ...(anime.episodes ? { numberOfEpisodes: anime.episodes } : {}),
+      };
+      const jsonLdString = JSON.stringify(jsonLdObj)
+        .replace(/</g, '\\u003c')
+        .replace(/>/g, '\\u003e')
+        .replace(/&/g, '\\u0026');
+      const jsonLdTag = `<script type="application/ld+json">\n${jsonLdString}\n</script>`;
+
+      html = html.replace('</head>', `${ogTags}\n${jsonLdTag}\n</head>`);
+
+      res.setHeader('Content-Type', 'text/html; charset=utf-8');
+      res.send(html);
+    } catch (err) {
+      console.error('SEO pre-injection error:', err);
+      next();
+    }
+  });
 
   const isProd = process.env.NODE_ENV === 'production';
   if (!isProd) {

@@ -51,6 +51,11 @@ import {
   sanitizeMediaUrl,
 } from '../utils/urlSanitize';
 import { OperationType, handleFirestoreError } from './errors';
+import {
+  FIRESTORE_CACHE_TTL,
+  getOrLoadCached,
+  invalidateFirestoreCache,
+} from './firestoreCache';
 import { auth, db } from './index';
 
 const BOOTSTRAPPED_ADMIN_EMAIL = 'mr.moataz.tawfik@gmail.com';
@@ -490,126 +495,145 @@ function buildStrictAnimePayload(
 // Public Reads & Overlays
 // ===========================================================================
 
-export async function fetchFirestoreBootstrapOverlay(): Promise<{
+export async function fetchFirestoreBootstrapOverlay(options?: {
+  forceServer?: boolean;
+}): Promise<{
   settings: AdminSettings | null;
   siteContent: SiteContentData | null;
   siteConfig: SiteConfigSettings | null;
   seasonsMeta: SeasonMetaRecord[];
 }> {
-  let settings: AdminSettings | null = null;
-  let siteContent: SiteContentData | null = null;
-  let siteConfig: SiteConfigSettings | null = null;
-  const seasonsMeta: SeasonMetaRecord[] = [];
+  return getOrLoadCached(
+    'bootstrap:global',
+    FIRESTORE_CACHE_TTL.bootstrapMs,
+    async () => {
+      let settings: AdminSettings | null = null;
+      let siteContent: SiteContentData | null = null;
+      let siteConfig: SiteConfigSettings | null = null;
+      const seasonsMeta: SeasonMetaRecord[] = [];
 
-  try {
-    const [settingsSnap, contentSnap, configSnap, seasonsSnap] = await Promise.all([
-      getDocFromServer(doc(db, 'site_settings', 'global')),
-      getDocFromServer(doc(db, 'site_content', 'global')),
-      getDocFromServer(doc(db, 'site_config', 'global')),
-      getDocsFromServer(query(collection(db, 'seasons_meta'), where('isArchived', '==', false))),
-    ]);
+      try {
+        const [settingsSnap, contentSnap, configSnap, seasonsSnap] = await Promise.all([
+          getDocFromServer(doc(db, 'site_settings', 'global')),
+          getDocFromServer(doc(db, 'site_content', 'global')),
+          getDocFromServer(doc(db, 'site_config', 'global')),
+          getDocsFromServer(query(collection(db, 'seasons_meta'), where('isArchived', '==', false))),
+        ]);
 
-    if (settingsSnap.exists()) {
-      const d = settingsSnap.data();
-      settings = {
-        activeSeason: String(d.activeSeason || 'WINTER_2027'),
-        nextSeason: String(d.nextSeason || 'SPRING_2027'),
-        customLogoUrl: (d.customLogoUrl as string | null) ?? null,
-        updatedAt: toIsoString(d.updatedAt),
-      };
-    }
+        if (settingsSnap.exists()) {
+          const d = settingsSnap.data();
+          settings = {
+            activeSeason: String(d.activeSeason || 'WINTER_2027'),
+            nextSeason: String(d.nextSeason || 'SPRING_2027'),
+            customLogoUrl: (d.customLogoUrl as string | null) ?? null,
+            updatedAt: toIsoString(d.updatedAt),
+          };
+        }
 
-    if (contentSnap.exists()) {
-      const d = contentSnap.data();
-      siteContent = {
-        ...(DEFAULT_SITE_CONTENT),
-        ...(d as Partial<SiteContentData>),
-        updatedAt: toIsoString(d.updatedAt),
-      };
-    }
+        if (contentSnap.exists()) {
+          const d = contentSnap.data();
+          siteContent = {
+            ...(DEFAULT_SITE_CONTENT),
+            ...(d as Partial<SiteContentData>),
+            updatedAt: toIsoString(d.updatedAt),
+          };
+        }
 
-    if (configSnap.exists()) {
-      const d = configSnap.data();
-      siteConfig = {
-        ...(DEFAULT_SITE_CONFIG),
-        ...(d as Partial<SiteConfigSettings>),
-        updatedAt: toIsoString(d.updatedAt),
-      };
-    }
+        if (configSnap.exists()) {
+          const d = configSnap.data();
+          siteConfig = {
+            ...(DEFAULT_SITE_CONFIG),
+            ...(d as Partial<SiteConfigSettings>),
+            updatedAt: toIsoString(d.updatedAt),
+          };
+        }
 
-    seasonsSnap.forEach((docSnap) => {
-      const d = docSnap.data();
-      const status = (d.status as SeasonLifecycleStatus) || 'upcoming';
-      const isArchived = Boolean(d.isArchived) || status === 'archived';
-      if (isArchived) return;
-      seasonsMeta.push({
-        seasonKey: String(d.seasonKey || docSnap.id),
-        seasonName: (d.seasonName as SeasonName) || 'WINTER',
-        year: Number(d.year) || 2027,
-        labelAr: String(d.labelAr || ''),
-        labelEn: String(d.labelEn || ''),
-        status,
-        votingOpen: Boolean(d.votingOpen),
-        votingStartAt: (d.votingStartAt as string | null) ?? null,
-        votingEndAt: (d.votingEndAt as string | null) ?? null,
-        isArchived: false,
-        sortOrder: typeof d.sortOrder === 'number' && Number.isFinite(d.sortOrder) ? d.sortOrder : null,
-        updatedAt: toIsoString(d.updatedAt),
-      });
-    });
-  } catch (err) {
-    const msg = err instanceof Error ? err.message : String(err);
-    if (msg.includes('Missing or insufficient permissions')) {
-      handleFirestoreError(err, OperationType.GET, 'site_settings/global');
-    }
-    throw new Error(
-      'تعذر الاتصال بقاعدة البيانات السحابية (Firestore) لتحميل المواسم والإعدادات. يرجى التحقق من الاتصال والمحاولة مرة أخرى.'
-    );
-  }
+        seasonsSnap.forEach((docSnap) => {
+          const d = docSnap.data();
+          const status = (d.status as SeasonLifecycleStatus) || 'upcoming';
+          const isArchived = Boolean(d.isArchived) || status === 'archived';
+          if (isArchived) return;
+          seasonsMeta.push({
+            seasonKey: String(d.seasonKey || docSnap.id),
+            seasonName: (d.seasonName as SeasonName) || 'WINTER',
+            year: Number(d.year) || 2027,
+            labelAr: String(d.labelAr || ''),
+            labelEn: String(d.labelEn || ''),
+            status,
+            votingOpen: Boolean(d.votingOpen),
+            votingStartAt: (d.votingStartAt as string | null) ?? null,
+            votingEndAt: (d.votingEndAt as string | null) ?? null,
+            isArchived: false,
+            sortOrder: typeof d.sortOrder === 'number' && Number.isFinite(d.sortOrder) ? d.sortOrder : null,
+            updatedAt: toIsoString(d.updatedAt),
+          });
+        });
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : String(err);
+        if (msg.includes('Missing or insufficient permissions')) {
+          handleFirestoreError(err, OperationType.GET, 'site_settings/global');
+        }
+        throw new Error(
+          'تعذر الاتصال بقاعدة البيانات السحابية (Firestore) لتحميل المواسم والإعدادات. يرجى التحقق من الاتصال والمحاولة مرة أخرى.'
+        );
+      }
 
-  return { settings, siteContent, siteConfig, seasonsMeta };
+      return { settings, siteContent, siteConfig, seasonsMeta };
+    },
+    options
+  );
 }
 
 export async function fetchFirestoreSeasonRecords(
   seasonKey: string,
-  includeHidden = false
+  includeHidden = false,
+  options?: { forceServer?: boolean }
 ): Promise<Map<number, FirestoreAnimeDoc>> {
   const normalizedKey = normalizeSeasonKeyStrict(seasonKey);
   const path = `seasons_meta/${normalizedKey}/anime`;
-  const map = new Map<number, FirestoreAnimeDoc>();
+  const cacheKey = `season:${normalizedKey}:${includeHidden ? 'all' : 'public'}`;
 
-  try {
-    const colRef = collection(db, 'seasons_meta', normalizedKey, 'anime');
-    const q = includeHidden ? query(colRef) : query(colRef, where('hidden', '==', false));
-    const snap = await getDocsFromServer(q);
-    snap.forEach((docSnap) => {
-      const d = docSnap.data() as FirestoreAnimeDoc;
-      const id = Number(d.animeId || docSnap.id);
-      if (Number.isInteger(id) && id > 0) {
-        map.set(id, {
-          ...d,
-          seasonKey: normalizedKey,
-          animeId: id,
-          clearedFields: Array.isArray(d.clearedFields) ? d.clearedFields : [],
-          genres: Array.isArray(d.genres) ? d.genres : [],
-          studios: Array.isArray(d.studios) ? d.studios : [],
-          externalLinks: Array.isArray(d.externalLinks) ? d.externalLinks : [],
-          updatedAt: toIsoString(d.updatedAt),
+  return getOrLoadCached(
+    cacheKey,
+    FIRESTORE_CACHE_TTL.seasonMs,
+    async () => {
+      const map = new Map<number, FirestoreAnimeDoc>();
+
+      try {
+        const colRef = collection(db, 'seasons_meta', normalizedKey, 'anime');
+        const q = includeHidden ? query(colRef) : query(colRef, where('hidden', '==', false));
+        const snap = await getDocsFromServer(q);
+        snap.forEach((docSnap) => {
+          const d = docSnap.data() as FirestoreAnimeDoc;
+          const id = Number(d.animeId || docSnap.id);
+          if (Number.isInteger(id) && id > 0) {
+            map.set(id, {
+              ...d,
+              seasonKey: normalizedKey,
+              animeId: id,
+              clearedFields: Array.isArray(d.clearedFields) ? d.clearedFields : [],
+              genres: Array.isArray(d.genres) ? d.genres : [],
+              studios: Array.isArray(d.studios) ? d.studios : [],
+              externalLinks: Array.isArray(d.externalLinks) ? d.externalLinks : [],
+              updatedAt: toIsoString(d.updatedAt),
+            });
+          }
         });
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : String(err);
+        if (msg.includes('Missing or insufficient permissions')) {
+          handleFirestoreError(err, OperationType.LIST, path);
+        }
+        console.error(`Firestore season fetch failed (${path}):`, err);
+        throw new Error(
+          'تعذر الاتصال بقاعدة البيانات السحابية (Firestore) لتحميل بيانات الموسم. يرجى المحاولة مرة أخرى.'
+        );
       }
-    });
-  } catch (err) {
-    const msg = err instanceof Error ? err.message : String(err);
-    if (msg.includes('Missing or insufficient permissions')) {
-      handleFirestoreError(err, OperationType.LIST, path);
-    }
-    console.error(`Firestore season fetch failed (${path}):`, err);
-    throw new Error(
-      'تعذر الاتصال بقاعدة البيانات السحابية (Firestore) لتحميل بيانات الموسم. يرجى المحاولة مرة أخرى.'
-    );
-  }
 
-  return map;
+      return map;
+    },
+    options
+  );
 }
 
 export function firestoreDocToAnimeItem(
@@ -1072,6 +1096,8 @@ export async function updateAnimeSynopsisFields(
     );
   }
 
+  invalidateFirestoreCache(`season:${normalizedKey}:`);
+
   return {
     seasonKey: normalizedKey,
     animeId: normalizedId,
@@ -1099,6 +1125,7 @@ export async function saveAnimeRecordToFirestore(
       ...input,
     });
     await setDoc(doc(db, 'seasons_meta', normalizedKey, 'anime', String(animeId)), payload);
+    invalidateFirestoreCache(`season:${normalizedKey}:`);
     if (logSummary) {
       await logActivityToFirestore({
         actionType: input.isDeleted ? 'anime_delete' : existingSnap.exists() ? 'anime_update' : 'anime_create',
@@ -1236,7 +1263,7 @@ export async function mergeFetchedAnimeSafelyToFirestore(
   let skippedProtectedCount = 0;
 
   try {
-    const existingMap = await fetchFirestoreSeasonRecords(normalizedKey, true);
+    const existingMap = await fetchFirestoreSeasonRecords(normalizedKey, true, { forceServer: true });
     const toWrite: Array<{ animeId: number; payload: Record<string, unknown> }> = [];
 
     for (const item of fetchedItems) {
@@ -1265,6 +1292,8 @@ export async function mergeFetchedAnimeSafelyToFirestore(
       await batch.commit();
     }
 
+    invalidateFirestoreCache(`season:${normalizedKey}:`);
+
     await logActivityToFirestore({
       actionType: 'import_data',
       entityType: 'season',
@@ -1287,7 +1316,7 @@ export async function bulkUpdateAnimeInFirestore(
   await ensureFirestoreSeasonMeta(normalizedKey);
   const path = `seasons_meta/${normalizedKey}/anime`;
   try {
-    const existingMap = await fetchFirestoreSeasonRecords(normalizedKey, true);
+    const existingMap = await fetchFirestoreSeasonRecords(normalizedKey, true, { forceServer: true });
     const batch = writeBatch(db);
     for (const entry of itemsToWrite) {
       const existingData = existingMap.get(entry.animeId) || {};
@@ -1298,6 +1327,7 @@ export async function bulkUpdateAnimeInFirestore(
       batch.set(doc(db, 'seasons_meta', normalizedKey, 'anime', String(entry.animeId)), payload);
     }
     await batch.commit();
+    invalidateFirestoreCache(`season:${normalizedKey}:`);
     await logActivityToFirestore({
       actionType: 'anime_bulk',
       entityType: 'anime',
@@ -1331,6 +1361,7 @@ export async function clearFirestoreSeasonAnimeRecords(seasonKey: string): Promi
       }
       await batch.commit();
     }
+    invalidateFirestoreCache(`season:${normalizedKey}:`);
     await logActivityToFirestore({
       actionType: 'anime_clear',
       entityType: 'anime',
@@ -1389,6 +1420,7 @@ export async function saveSeasonMetaToFirestore(
     };
 
     await setDoc(ref, nextDoc);
+    invalidateFirestoreCache('bootstrap:global');
 
     if (setAsActive) {
       await saveSiteSettingsToFirestore({ activeSeason: normalizedKey });
@@ -1420,6 +1452,7 @@ export async function saveSiteSettingsToFirestore(
     const existing = snap.exists() ? (snap.data() as AdminSettings) : undefined;
     const payload = buildStrictSettingsPayload(patch, existing);
     await setDoc(ref, payload);
+    invalidateFirestoreCache('bootstrap:global');
     await logActivityToFirestore({
       actionType: 'settings_update',
       entityType: 'settings',
@@ -1447,6 +1480,7 @@ export async function saveSiteContentToFirestore(
     const existing = snap.exists() ? (snap.data() as SiteContentData) : undefined;
     const payload = buildStrictContentPayload(patch, existing);
     await setDoc(ref, payload);
+    invalidateFirestoreCache('bootstrap:global');
     await logActivityToFirestore({
       actionType: 'content_update',
       entityType: 'content',
@@ -1472,6 +1506,7 @@ export async function saveSiteConfigToFirestore(
     const existing = snap.exists() ? (snap.data() as SiteConfigSettings) : undefined;
     const payload = buildStrictConfigPayload(patch, existing);
     await setDoc(ref, payload);
+    invalidateFirestoreCache('bootstrap:global');
     return {
       ...payload,
       updatedAt: new Date().toISOString(),
@@ -1566,31 +1601,39 @@ export async function fetchFirestoreActivityLogs(options?: {
 }
 
 export async function fetchFirestoreCommunityStats(
-  seasonKey: string
+  seasonKey: string,
+  options?: { forceServer?: boolean }
 ): Promise<CommunityStats | null> {
   const normalizedKey = normalizeSeasonKeyStrict(seasonKey);
   const path = `community_stats/${normalizedKey}`;
-  try {
-    const snap = await getDocFromServer(doc(db, 'community_stats', normalizedKey));
-    if (!snap.exists()) return null;
-    const d = snap.data();
-    return {
-      seasonKey: normalizedKey,
-      totalParticipants: Number(d.totalParticipants) || 0,
-      totalSelections: Number(d.totalSelections) || 0,
-      lastUpdatedAt: (d.lastUpdatedAt as string | null) ?? toIsoString(d.updatedAt),
-      topPicks: Array.isArray(d.counts) ? (d.counts as CommunityPickRank[]).slice(0, 10) : [],
-      allRankings: Array.isArray(d.counts) ? (d.counts as CommunityPickRank[]) : [],
-    };
-  } catch (err) {
-    const msg = err instanceof Error ? err.message : String(err);
-    if (msg.includes('Missing or insufficient permissions')) {
-      handleFirestoreError(err, OperationType.GET, path);
-    }
-    throw new Error(
-      'تعذر الاتصال بقاعدة البيانات السحابية (Firestore) لتحميل إحصائيات التصويت. يرجى المحاولة مرة أخرى.'
-    );
-  }
+  return getOrLoadCached(
+    `community:${normalizedKey}`,
+    FIRESTORE_CACHE_TTL.communityMs,
+    async () => {
+      try {
+        const snap = await getDocFromServer(doc(db, 'community_stats', normalizedKey));
+        if (!snap.exists()) return null;
+        const d = snap.data();
+        return {
+          seasonKey: normalizedKey,
+          totalParticipants: Number(d.totalParticipants) || 0,
+          totalSelections: Number(d.totalSelections) || 0,
+          lastUpdatedAt: (d.lastUpdatedAt as string | null) ?? toIsoString(d.updatedAt),
+          topPicks: Array.isArray(d.counts) ? (d.counts as CommunityPickRank[]).slice(0, 10) : [],
+          allRankings: Array.isArray(d.counts) ? (d.counts as CommunityPickRank[]) : [],
+        };
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : String(err);
+        if (msg.includes('Missing or insufficient permissions')) {
+          handleFirestoreError(err, OperationType.GET, path);
+        }
+        throw new Error(
+          'تعذر الاتصال بقاعدة البيانات السحابية (Firestore) لتحميل إحصائيات التصويت. يرجى المحاولة مرة أخرى.'
+        );
+      }
+    },
+    options
+  );
 }
 
 export interface FirestoreSeasonAggregateCounts {
@@ -1660,6 +1703,7 @@ export async function saveCommunityStatsToFirestore(stats: CommunityStats): Prom
       lastUpdatedAt: stats.lastUpdatedAt || new Date().toISOString(),
       updatedAt: serverTimestamp(),
     });
+    invalidateFirestoreCache(`community:${normalizedKey}`);
   } catch (err) {
     const msg = err instanceof Error ? err.message : String(err);
     if (msg.includes('Missing or insufficient permissions')) {
@@ -1990,6 +2034,7 @@ export async function restoreFirestoreSnapshot(
     summary: `استعادة/استيراد إلى Firestore (${restoredRecords} سجل أنمي، تخطي ${skippedRecords}، ${restoredSeasons} موسم)`,
   });
 
+  invalidateFirestoreCache();
   return { restoredRecords, skippedRecords, restoredSeasons };
 }
 

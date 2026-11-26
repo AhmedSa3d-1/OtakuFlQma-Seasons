@@ -115,7 +115,7 @@ export function Navbar({
             onClick={handleSearchTrigger}
             aria-label="البحث في أنميات الموسم"
             title="البحث في أنميات الموسم"
-            className="inline-flex h-10 w-10 items-center justify-center rounded-lg border border-[#101318]/12 bg-white text-[#101318] transition-colors duration-150 hover:border-[#E60066]/50 hover:text-[#E60066] dark:border-white/[0.1] dark:bg-[#222630] dark:text-[#F5F5F5] dark:hover:border-[#FF1A75]/55 dark:hover:text-[#FF4D94] focus-visible:outline-2 focus-visible:outline-[#FF1A75] shrink-0"
+            className="inline-flex h-11 w-11 sm:h-10 sm:w-10 items-center justify-center rounded-lg border border-[#101318]/12 bg-white text-[#101318] transition-colors duration-150 hover:border-[#E60066]/50 hover:text-[#E60066] dark:border-white/[0.1] dark:bg-[#222630] dark:text-[#F5F5F5] dark:hover:border-[#FF1A75]/55 dark:hover:text-[#FF4D94] focus-visible:outline-2 focus-visible:outline-[#FF1A75] shrink-0"
           >
             <Search className="h-[17px] w-[17px]" aria-hidden="true" />
           </button>
@@ -126,7 +126,7 @@ export function Navbar({
             onClick={onToggleTheme}
             aria-label={isDark ? 'التبديل إلى الوضع الفاتح' : 'التبديل إلى الوضع الداكن'}
             title={isDark ? 'الوضع الفاتح (Light)' : 'الوضع الداكن (Dark)'}
-            className="inline-flex h-10 w-10 items-center justify-center rounded-lg border border-[#101318]/12 bg-white text-[#101318] transition-colors duration-150 hover:border-[#9A721E]/70 hover:text-[#9A721E] dark:border-white/[0.1] dark:bg-[#222630] dark:text-[#F5F5F5] dark:hover:border-[#D4AF65]/60 dark:hover:text-[#D4AF65] focus-visible:outline-2 focus-visible:outline-[#FF1A75] shrink-0"
+            className="inline-flex h-11 w-11 sm:h-10 sm:w-10 items-center justify-center rounded-lg border border-[#101318]/12 bg-white text-[#101318] transition-colors duration-150 hover:border-[#9A721E]/70 hover:text-[#9A721E] dark:border-white/[0.1] dark:bg-[#222630] dark:text-[#F5F5F5] dark:hover:border-[#D4AF65]/60 dark:hover:text-[#D4AF65] focus-visible:outline-2 focus-visible:outline-[#FF1A75] shrink-0"
           >
             {isDark ? (
               <Sun className="h-[17px] w-[17px]" aria-hidden="true" />
@@ -147,7 +147,7 @@ export function Navbar({
           <button
             type="button"
             onClick={() => setMobileOpen((prev) => !prev)}
-            className="inline-flex md:hidden items-center justify-center rounded-lg border border-[#101318]/12 bg-white p-2 text-[#101318] dark:border-white/[0.1] dark:bg-[#222630] dark:text-[#F5F5F5] min-h-[40px] min-w-[40px]"
+            className="inline-flex md:hidden items-center justify-center rounded-lg border border-[#101318]/12 bg-white p-2 text-[#101318] dark:border-white/[0.1] dark:bg-[#222630] dark:text-[#F5F5F5] min-h-[44px] min-w-[44px]"
             aria-label={mobileOpen ? 'إغلاق القائمة' : 'فتح القائمة'}
             aria-expanded={mobileOpen}
           >

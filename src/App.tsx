@@ -2,15 +2,19 @@ import { ArrowLeft, Check, Copy, ExternalLink, Megaphone, Share2, Sparkles, X } 
 import { AnimatePresence, motion, MotionConfig } from 'motion/react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { AboutSection } from './components/AboutSection';
-import { AdminDashboardView } from './components/AdminDashboardView';
-import { AnimeDetailModal } from './components/AnimeDetailModal';
 import { CommunitySection } from './components/CommunitySection';
-import { ExploreView } from './components/ExploreView';
 import { HeroSection } from './components/HeroSection';
 import { Navbar, type AppView } from './components/Navbar';
-import { PublicInfoModal, type PublicDocType } from './components/PublicInfoModal';
-import { RankingsView } from './components/RankingsView';
-import { WishlistAndStoryView } from './components/WishlistAndStoryView';
+import { lazy, Suspense } from 'react';
+import { parseAppUrlState, syncUrlQueryParams, buildViewSeoMetadata, applySeoMetadataToDocument } from './utils/seo';
+
+const ExploreView = lazy(() => import('./components/ExploreView').then((m) => ({ default: m.ExploreView })));
+const WishlistAndStoryView = lazy(() => import('./components/WishlistAndStoryView').then((m) => ({ default: m.WishlistAndStoryView })));
+const RankingsView = lazy(() => import('./components/RankingsView').then((m) => ({ default: m.RankingsView })));
+const AdminDashboardView = lazy(() => import('./components/AdminDashboardView').then((m) => ({ default: m.AdminDashboardView })));
+const AnimeDetailModal = lazy(() => import('./components/AnimeDetailModal').then((m) => ({ default: m.AnimeDetailModal })));
+const PublicInfoModal = lazy(() => import('./components/PublicInfoModal').then((m) => ({ default: m.PublicInfoModal })));
+import type { PublicDocType } from './components/PublicInfoModal';
 import type {
   AdminSettings,
   AnimeItem,
@@ -81,19 +85,24 @@ function sanitizeHttpLink(url: string | undefined): string | null {
 }
 
 export default function App() {
+  const initialUrlState = useMemo(
+    () => (typeof window !== 'undefined' ? parseAppUrlState(window.location.search) : { view: null, seasonKey: null, animeId: null, hasSharedPicks: false }),
+    []
+  );
   const initialShared = useMemo(
     () => (typeof window !== 'undefined' ? parseSharedWishlistFromUrl(window.location.search) : null),
     []
   );
 
-  const [view, setView] = useState<AppView>(() => (initialShared ? 'wishlist' : 'home'));
+  const [view, setView] = useState<AppView>(() => initialShared ? 'wishlist' : (initialUrlState.view || 'home'));
   const [seasons, setSeasons] = useState<SeasonOption[]>(DEFAULT_SEASONS);
   const [settings, setSettings] = useState<AdminSettings>(DEFAULT_SETTINGS);
   const [siteContent, setSiteContent] = useState<SiteContentData | undefined>(undefined);
   const [siteConfig, setSiteConfig] = useState<SiteConfigSettings | undefined>(undefined);
   const [selectedSeasonKey, setSelectedSeasonKey] = useState<string>(
-    () => initialShared?.seasonKey || 'WINTER_2027'
+    () => initialShared?.seasonKey || initialUrlState.seasonKey || 'WINTER_2027'
   );
+  const [pendingAnimeId, setPendingAnimeId] = useState<number | null>(() => initialUrlState.animeId);
 
   const [seasonItems, setSeasonItems] = useState<AnimeItem[]>([]);
   const [seasonLoading, setSeasonLoading] = useState(true);
@@ -101,7 +110,7 @@ export default function App() {
   const [fetchedAt, setFetchedAt] = useState<string | null>(null);
 
   const [wishlistIds, setWishlistIds] = useState<number[]>(() =>
-    initialShared ? initialShared.picks : loadSeasonWishlist('WINTER_2027')
+    initialShared ? initialShared.picks : loadSeasonWishlist(initialUrlState.seasonKey || 'WINTER_2027')
   );
   const [communityStats, setCommunityStats] = useState<CommunityStats>(EMPTY_COMMUNITY);
   const [communityLoading, setCommunityLoading] = useState(true);
@@ -270,7 +279,48 @@ export default function App() {
     };
   }, [selectedSeasonKey, previewMode, adminToken, hasAdminSession, seasonReloadTick]);
 
-  // Load and periodically refresh community stats for the active display season
+  // Resolve pending deep link anime ID when items load
+  useEffect(() => {
+    if (pendingAnimeId && seasonItems.length > 0) {
+      const match = seasonItems.find((i) => i.id === pendingAnimeId);
+      if (match) {
+        setHomeInspectedAnime(match);
+      }
+      setPendingAnimeId(null);
+    }
+  }, [pendingAnimeId, seasonItems]);
+
+  const reconciledCommunityStats = useMemo(
+    () =>
+      reconcileCommunityStatsWithSeasonItems(communityStats, seasonItems, {
+        seasonReady: !seasonLoading && !seasonError,
+        seasonError: seasonError || communityError,
+      }) ?? EMPTY_COMMUNITY,
+    [communityStats, seasonItems, seasonLoading, seasonError, communityError]
+  );
+
+  // Sync URL query params and document SEO metadata
+  useEffect(() => {
+    syncUrlQueryParams({
+      view,
+      seasonKey: selectedSeasonKey,
+      activeSeasonKey: settings.activeSeason,
+      animeId: homeInspectedAnime?.id,
+    });
+    const seo = buildViewSeoMetadata({
+      view,
+      seasonOption: currentSeasonOption,
+      siteConfig,
+      inspectedAnime: homeInspectedAnime,
+      seasonItems,
+      communityStats: reconciledCommunityStats,
+      origin: typeof window !== 'undefined' ? window.location.origin : 'https://otakuflqma.app',
+      pathname: typeof window !== 'undefined' ? window.location.pathname : '/',
+    });
+    applySeoMetadataToDocument(seo);
+  }, [view, selectedSeasonKey, settings.activeSeason, homeInspectedAnime, currentSeasonOption, siteConfig, seasonItems, reconciledCommunityStats]);
+
+  // Load and periodically refresh community stats for active display season (visibility-gated 60s)
   useEffect(() => {
     let cancelled = false;
     setCommunityLoading(true);
@@ -293,19 +343,16 @@ export default function App() {
       });
 
     const interval = setInterval(() => {
-      fetchCommunityStats(selectedSeasonKey)
-        .then((stats) => {
-          if (cancelled) return;
-          setCommunityStats(stats);
-          setCommunityError(null);
-        })
-        .catch((err: Error) => {
-          if (cancelled) return;
-          setCommunityError(
-            err?.message || 'تعذر الاتصال بقاعدة البيانات السحابية لتحميل إحصائيات الجمهور.'
-          );
-        });
-    }, 15000);
+      if (typeof document !== 'undefined' && document.visibilityState === 'visible') {
+        fetchCommunityStats(selectedSeasonKey, { forceServer: true })
+          .then((stats) => {
+            if (cancelled) return;
+            setCommunityStats(stats);
+            setCommunityError(null);
+          })
+          .catch(() => {});
+      }
+    }, 60000);
 
     return () => {
       cancelled = true;
@@ -438,14 +485,7 @@ export default function App() {
     window.scrollTo({ top: 0, behavior: 'smooth' });
   }, []);
 
-  const reconciledCommunityStats = useMemo(
-    () =>
-      reconcileCommunityStatsWithSeasonItems(communityStats, seasonItems, {
-        seasonReady: !seasonLoading && !seasonError,
-        seasonError: seasonError || communityError,
-      }) ?? EMPTY_COMMUNITY,
-    [communityStats, seasonItems, seasonLoading, seasonError, communityError]
-  );
+
 
   const homeInspectedPick = useMemo(() => {
     if (!homeInspectedAnime) return null;
@@ -644,140 +684,175 @@ export default function App() {
           </div>
         )}
 
-        <main className="flex-1">
-          <AnimatePresence mode="wait">
-            <motion.div
-              key={view}
-              initial={{ opacity: 0, y: 6 }}
-              animate={{ opacity: 1, y: 0 }}
-              exit={{ opacity: 0, y: -4 }}
-              transition={{ duration: 0.16, ease: [0.16, 1, 0.3, 1] }}
-            >
-              {view === 'home' && (
-                <>
-                  {(seasonError || bootstrapError) && !seasonLoading && (
-                    <div
-                      role="alert"
-                      data-testid="home-season-error"
-                      className="border-b border-[#E60066]/35 bg-[#E60066]/10 px-4 py-3 text-xs sm:text-sm font-semibold text-[#101318] dark:text-[#F5F5F5]"
-                    >
-                      <div className="mx-auto flex max-w-7xl flex-wrap items-center justify-between gap-3">
-                        <span>{seasonError || bootstrapError}</span>
-                        <button
-                          type="button"
-                          onClick={handleRetryFirestore}
-                          className="rounded-lg bg-[#E60066] px-4 py-1.5 text-xs font-bold text-white hover:bg-[#FF1A75]"
-                        >
-                          إعادة المحاولة
-                        </button>
+        <a
+          href="#main-content"
+          className="sr-only focus:not-sr-only focus:fixed focus:top-3 focus:right-3 focus:z-[999] focus:rounded-lg focus:bg-[#E60066] focus:px-4 focus:py-2.5 focus:text-sm focus:font-bold focus:text-white focus:shadow-xl focus:outline-none"
+        >
+          الانتقال إلى المحتوى الرئيسي
+        </a>
+
+        <main id="main-content" tabIndex={-1} className="flex-1 focus:outline-none">
+          <Suspense fallback={<div className="flex h-64 items-center justify-center text-sm font-semibold text-[#4B5563] dark:text-[#A5A7AE]">جارٍ التحميل...</div>}>
+            <AnimatePresence mode="wait">
+              <motion.div
+                key={view}
+                initial={{ opacity: 0, y: 6 }}
+                animate={{ opacity: 1, y: 0 }}
+                exit={{ opacity: 0, y: -4 }}
+                transition={{ duration: 0.16, ease: [0.16, 1, 0.3, 1] }}
+              >
+                {view === 'home' && (
+                  <>
+                    {(seasonError || bootstrapError) && !seasonLoading && (
+                      <div
+                        role="alert"
+                        data-testid="home-season-error"
+                        className="border-b border-[#E60066]/35 bg-[#E60066]/10 px-4 py-3 text-xs sm:text-sm font-semibold text-[#101318] dark:text-[#F5F5F5]"
+                      >
+                        <div className="mx-auto flex max-w-7xl flex-wrap items-center justify-between gap-3">
+                          <span>{seasonError || bootstrapError}</span>
+                          <button
+                            type="button"
+                            onClick={handleRetryFirestore}
+                            className="rounded-lg bg-[#E60066] px-4 py-1.5 text-xs font-bold text-white hover:bg-[#FF1A75]"
+                          >
+                            إعادة المحاولة
+                          </button>
+                        </div>
                       </div>
-                    </div>
-                  )}
-                  <HeroSection
-                    seasonKey={selectedSeasonKey}
-                    seasonFullLabel={currentSeasonOption.fullLabel}
-                    seasonLabelAr={currentSeasonOption.labelAr}
-                    totalSeasonAnime={seasonItems.filter((i) => !i.hidden).length}
-                    wishlistCount={wishlistIds.length}
+                    )}
+                    <HeroSection
+                      seasonKey={selectedSeasonKey}
+                      seasonFullLabel={currentSeasonOption.fullLabel}
+                      seasonLabelAr={currentSeasonOption.labelAr}
+                      totalSeasonAnime={seasonItems.filter((i) => !i.hidden).length}
+                      wishlistCount={wishlistIds.length}
+                      communityStats={reconciledCommunityStats}
+                      featuredAnime={featuredAnime}
+                      wishlistIds={wishlistIds}
+                      siteContent={siteContent}
+                      seasonLoading={seasonLoading}
+                      seasonError={seasonError || communityError || bootstrapError}
+                      onStartSelecting={() => handleNavigate('explore')}
+                      onViewRankings={() => handleNavigate('rankings')}
+                      onToggleWishlist={handleToggleWishlist}
+                      onInspectAnime={setHomeInspectedAnime}
+                    />
+
+                    <CommunitySection
+                      seasonLabelAr={currentSeasonOption.labelAr}
+                      stats={reconciledCommunityStats}
+                      seasonItems={seasonItems}
+                      loading={seasonLoading || communityLoading}
+                      error={seasonError || communityError || bootstrapError}
+                      onRetry={handleRetryFirestore}
+                      wishlistIds={wishlistIds}
+                      onToggleWishlist={handleToggleWishlist}
+                      onInspectAnime={setHomeInspectedAnime}
+                      onViewAllRankings={() => handleNavigate('rankings')}
+                      onStartSelecting={() => handleNavigate('explore')}
+                    />
+
+                    <AboutSection
+                      siteContent={siteContent}
+                      onStartSelecting={() => handleNavigate('explore')}
+                    />
+                  </>
+                )}
+
+                {view === 'explore' && (
+                  <ExploreView
+                    seasons={seasons}
+                    selectedSeasonKey={selectedSeasonKey}
+                    activeSeasonKey={settings.activeSeason}
+                    nextSeasonKey={settings.nextSeason}
+                    onSelectSeason={handleSelectSeason}
+                    items={seasonItems}
+                    loading={seasonLoading}
+                    error={seasonError}
+                    fetchedAt={fetchedAt}
+                    onItemEnriched={handleItemEnriched}
+                    wishlistIds={wishlistIds}
+                    onToggleWishlist={handleToggleWishlist}
                     communityStats={reconciledCommunityStats}
-                    featuredAnime={featuredAnime}
-                    wishlistIds={wishlistIds}
-                    siteContent={siteContent}
-                    seasonLoading={seasonLoading}
-                    seasonError={seasonError || communityError || bootstrapError}
-                    onStartSelecting={() => handleNavigate('explore')}
-                    onViewRankings={() => handleNavigate('rankings')}
-                    onToggleWishlist={handleToggleWishlist}
+                    focusSearchTrigger={focusSearchTrigger}
+                    onRefreshSeason={handleRetryFirestore}
+                    inspectedAnime={homeInspectedAnime}
                     onInspectAnime={setHomeInspectedAnime}
                   />
+                )}
 
-                  <CommunitySection
-                    seasonLabelAr={currentSeasonOption.labelAr}
-                    stats={reconciledCommunityStats}
-                    seasonItems={seasonItems}
-                    loading={seasonLoading || communityLoading}
-                    error={seasonError || communityError || bootstrapError}
-                    onRetry={handleRetryFirestore}
-                    wishlistIds={wishlistIds}
-                    onToggleWishlist={handleToggleWishlist}
-                    onInspectAnime={setHomeInspectedAnime}
-                    onViewAllRankings={() => handleNavigate('rankings')}
-                    onStartSelecting={() => handleNavigate('explore')}
+                {view === 'wishlist' && (
+                  <WishlistAndStoryView
+                    seasonOption={currentSeasonOption}
+                    seasons={seasons}
+                    onSelectSeason={handleSelectSeason}
+                    wishlistItems={wishlistItems}
+                    onMoveItem={handleMoveWishlistItem}
+                    onRemoveItem={handleToggleWishlist}
+                    onClearAll={handleClearWishlist}
+                    onExploreClick={() => handleNavigate('explore')}
+                    customLogoUrl={settings.customLogoUrl}
+                    onRegisterVote={() => handleRegisterCommunityVote(selectedSeasonKey, wishlistIds)}
+                    hasVoted={Boolean(votedSeasons[selectedSeasonKey])}
                   />
+                )}
 
+                {view === 'rankings' && (
+                  <RankingsView
+                    seasons={seasons}
+                    initialSeasonKey={selectedSeasonKey}
+                    customLogoUrl={settings.customLogoUrl}
+                    activeSeasonKey={settings.activeSeason}
+                    sharedSeasonItems={seasonItems}
+                    sharedCommunityStats={reconciledCommunityStats}
+                    sharedSeasonLoading={seasonLoading}
+                    sharedCommunityLoading={communityLoading}
+                    sharedError={seasonError || communityError}
+                    onRefreshActiveSeason={handleRetryFirestore}
+                  />
+                )}
+
+                {view === 'about' && (
                   <AboutSection
                     siteContent={siteContent}
                     onStartSelecting={() => handleNavigate('explore')}
                   />
-                </>
-              )}
+                )}
 
-              {view === 'explore' && (
-                <ExploreView
-                  seasons={seasons}
-                  selectedSeasonKey={selectedSeasonKey}
-                  activeSeasonKey={settings.activeSeason}
-                  nextSeasonKey={settings.nextSeason}
-                  onSelectSeason={handleSelectSeason}
-                  items={seasonItems}
-                  loading={seasonLoading}
-                  error={seasonError}
-                  fetchedAt={fetchedAt}
-                  onItemEnriched={handleItemEnriched}
-                  wishlistIds={wishlistIds}
-                  onToggleWishlist={handleToggleWishlist}
-                  communityStats={reconciledCommunityStats}
-                  focusSearchTrigger={focusSearchTrigger}
-                  onRefreshSeason={handleRetryFirestore}
-                />
-              )}
-
-              {view === 'wishlist' && (
-                <WishlistAndStoryView
-                  seasonOption={currentSeasonOption}
-                  seasons={seasons}
-                  onSelectSeason={handleSelectSeason}
-                  wishlistItems={wishlistItems}
-                  onMoveItem={handleMoveWishlistItem}
-                  onRemoveItem={handleToggleWishlist}
-                  onClearAll={handleClearWishlist}
-                  onExploreClick={() => handleNavigate('explore')}
-                  customLogoUrl={settings.customLogoUrl}
-                  onRegisterVote={() => handleRegisterCommunityVote(selectedSeasonKey, wishlistIds)}
-                  hasVoted={Boolean(votedSeasons[selectedSeasonKey])}
-                />
-              )}
-
-              {view === 'rankings' && (
-                <RankingsView
-                  seasons={seasons}
-                  initialSeasonKey={selectedSeasonKey}
-                  customLogoUrl={settings.customLogoUrl}
-                />
-              )}
-
-              {view === 'about' && (
-                <AboutSection
-                  siteContent={siteContent}
-                  onStartSelecting={() => handleNavigate('explore')}
-                />
-              )}
-
-              {view === 'admin' && (
-                <AdminDashboardView
-                  seasons={seasons}
-                  settings={settings}
-                  adminToken={adminToken}
-                  onTokenChange={handleAdminTokenChange}
-                  onSettingsUpdated={handleSettingsUpdated}
-                  previewMode={previewMode}
-                  onTogglePreviewMode={handleTogglePreviewMode}
-                  onOverridesChanged={handleOverridesChanged}
-                />
-              )}
-            </motion.div>
-          </AnimatePresence>
+                {view === 'admin' && (
+                  <AdminDashboardView
+                    seasons={seasons}
+                    settings={settings}
+                    adminToken={adminToken}
+                    onTokenChange={handleAdminTokenChange}
+                    onSettingsUpdated={handleSettingsUpdated}
+                    previewMode={previewMode}
+                    onTogglePreviewMode={handleTogglePreviewMode}
+                    onOverridesChanged={handleOverridesChanged}
+                  />
+                )}
+              </motion.div>
+            </AnimatePresence>
+          </Suspense>
         </main>
+
+        <AnimatePresence>
+          {homeInspectedAnime && view === 'home' && (
+            <Suspense fallback={null}>
+              <AnimeDetailModal
+                anime={homeInspectedAnime}
+                selected={wishlistIds.includes(homeInspectedAnime.id)}
+                communityPick={homeInspectedPick}
+                relatedAnime={homeRelatedAnime}
+                onToggle={handleToggleWishlist}
+                onSelectAnime={(next) => setHomeInspectedAnime(next)}
+                onAnimeEnriched={handleItemEnriched}
+                onClose={() => setHomeInspectedAnime(null)}
+              />
+            </Suspense>
+          )}
+        </AnimatePresence>
 
         {/* Compact Sticky Selection Bar (<= 15% mobile height) */}
         <AnimatePresence>

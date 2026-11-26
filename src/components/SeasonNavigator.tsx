@@ -89,7 +89,7 @@ export function SeasonNavigator({
                   key={year}
                   type="button"
                   onClick={() => handleYearSelect(year)}
-                  className={`rounded-md px-3 py-1.5 font-mono-nums text-xs font-bold tabular-nums transition-colors min-h-[34px] whitespace-nowrap shrink-0 ${
+                  className={`rounded-md px-3 py-1.5 font-mono-nums text-xs font-bold tabular-nums transition-colors min-h-[44px] sm:min-h-[34px] whitespace-nowrap shrink-0 ${
                     active
                       ? 'bg-[#222630] text-white shadow-sm dark:bg-[#E60066]'
                       : 'text-[#4B5563] hover:text-[#101318] dark:text-[#A5A7AE] dark:hover:text-[#F5F5F5]'
@@ -107,7 +107,7 @@ export function SeasonNavigator({
             type="button"
             disabled={!prevSeason}
             onClick={() => prevSeason && onSelectSeason(prevSeason.key)}
-            className="inline-flex items-center gap-1.5 rounded-lg border border-[#101318]/12 bg-[#F6F7F9] px-3 py-1.5 text-xs font-semibold text-[#101318] transition-colors hover:border-[#9A721E]/60 hover:text-[#9A721E] disabled:opacity-35 dark:border-white/10 dark:bg-[#222630] dark:text-[#F5F5F5] dark:hover:border-[#D4AF65]/50 dark:hover:text-[#D4AF65] min-h-[36px] whitespace-nowrap"
+            className="inline-flex items-center gap-1.5 rounded-lg border border-[#101318]/12 bg-[#F6F7F9] px-3 py-1.5 text-xs font-semibold text-[#101318] transition-colors hover:border-[#9A721E]/60 hover:text-[#9A721E] disabled:opacity-35 dark:border-white/10 dark:bg-[#222630] dark:text-[#F5F5F5] dark:hover:border-[#D4AF65]/50 dark:hover:text-[#D4AF65] min-h-[44px] sm:min-h-[36px] whitespace-nowrap"
           >
             <ChevronRight className="h-3.5 w-3.5" />
             <span>السابق</span>
@@ -117,7 +117,7 @@ export function SeasonNavigator({
             type="button"
             disabled={!nextSeason}
             onClick={() => nextSeason && onSelectSeason(nextSeason.key)}
-            className="inline-flex items-center gap-1.5 rounded-lg border border-[#101318]/12 bg-[#F6F7F9] px-3 py-1.5 text-xs font-semibold text-[#101318] transition-colors hover:border-[#9A721E]/60 hover:text-[#9A721E] disabled:opacity-35 dark:border-white/10 dark:bg-[#222630] dark:text-[#F5F5F5] dark:hover:border-[#D4AF65]/50 dark:hover:text-[#D4AF65] min-h-[36px] whitespace-nowrap"
+            className="inline-flex items-center gap-1.5 rounded-lg border border-[#101318]/12 bg-[#F6F7F9] px-3 py-1.5 text-xs font-semibold text-[#101318] transition-colors hover:border-[#9A721E]/60 hover:text-[#9A721E] disabled:opacity-35 dark:border-white/10 dark:bg-[#222630] dark:text-[#F5F5F5] dark:hover:border-[#D4AF65]/50 dark:hover:text-[#D4AF65] min-h-[44px] sm:min-h-[36px] whitespace-nowrap"
           >
             <span>التالي</span>
             <ChevronLeft className="h-3.5 w-3.5" />

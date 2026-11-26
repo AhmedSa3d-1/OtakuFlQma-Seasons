@@ -14,7 +14,8 @@ import { motion } from 'motion/react';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import type { AnimeItem, CommunityPickRank } from '../types/anime';
 import { getDisplayTitle } from '../utils/animeFilter';
-import { getPosterMood, usePosterExtractedColors } from '../utils/posterTheme';
+import { getPosterMood } from '../utils/posterTheme';
+import { useModalFocusTrap } from '../utils/useModalFocusTrap';
 import {
   CATEGORY_LABELS_AR,
   FORMAT_LABELS_AR,
@@ -86,33 +87,7 @@ export function AnimeDetailModal({
   }, [anime]);
 
   const moodProfile = useMemo(() => getPosterMood(anime), [anime]);
-  const extractedColors = usePosterExtractedColors(anime.coverImage);
-
-  useEffect(() => {
-    const el = modalRef.current;
-    if (!el) return;
-    if (extractedColors) {
-      el.style.setProperty('--poster-accent', extractedColors.accentHex);
-      el.style.setProperty('--poster-glow', extractedColors.glowRgba);
-      el.style.setProperty('--poster-tint', extractedColors.tintRgba);
-      el.style.setProperty('--poster-badge-bg', extractedColors.badgeBgRgba);
-      el.style.setProperty('--poster-badge-border', extractedColors.badgeBorderRgba);
-    } else {
-      el.style.removeProperty('--poster-accent');
-      el.style.removeProperty('--poster-glow');
-      el.style.removeProperty('--poster-tint');
-      el.style.removeProperty('--poster-badge-bg');
-      el.style.removeProperty('--poster-badge-border');
-    }
-  }, [extractedColors]);
-
-  useEffect(() => {
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') onClose();
-    };
-    window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
-  }, [onClose]);
+  useModalFocusTrap(modalRef, onClose);
 
   const hasArabicTitle = Boolean(anime.arabicTitle && anime.arabicTitle.trim().length > 0);
   const { primary } = getDisplayTitle(anime);
@@ -190,20 +165,21 @@ export function AnimeDetailModal({
     >
       <motion.div
         ref={modalRef}
+        tabIndex={-1}
         data-poster-mood={moodProfile.mood}
         initial={{ opacity: 0, scale: 0.97, y: 10 }}
         animate={{ opacity: 1, scale: 1, y: 0 }}
         exit={{ opacity: 0, scale: 0.97, y: 10 }}
         transition={{ duration: 0.2, ease: [0.16, 1, 0.3, 1] }}
         onClick={(e) => e.stopPropagation()}
-        className="poster-card-root relative w-full max-w-4xl max-h-[92vh] overflow-y-auto rounded-2xl border border-[#101318]/15 bg-white dark:border-white/[0.1] dark:bg-[#181B22] surface-elevated"
+        className="poster-card-root relative w-full max-w-4xl max-h-[92vh] overflow-y-auto rounded-2xl border border-[#101318]/15 bg-white dark:border-white/[0.1] dark:bg-[#181B22] surface-elevated focus:outline-none"
       >
         {/* Close Button */}
         <button
           type="button"
           onClick={onClose}
           aria-label="إغلاق تفاصيل الأنمي"
-          className="absolute top-3 left-3 sm:top-4 sm:left-4 z-20 flex h-10 w-10 items-center justify-center rounded-lg border border-white/25 bg-[#101318]/80 text-[#F5F5F5] backdrop-blur-md transition-colors hover:border-[#D4AF65] hover:text-[#D4AF65]"
+          className="absolute top-3 left-3 sm:top-4 sm:left-4 z-20 flex h-11 w-11 items-center justify-center rounded-lg border border-white/25 bg-[#101318]/80 text-[#F5F5F5] backdrop-blur-md transition-colors hover:border-[#D4AF65] hover:text-[#D4AF65]"
         >
           <X className="h-5 w-5" />
         </button>
@@ -473,7 +449,7 @@ export function AnimeDetailModal({
                     href={safeOfficialUrl}
                     target="_blank"
                     rel="noopener noreferrer"
-                    className="inline-flex items-center gap-1.5 rounded-lg border border-[#101318]/15 bg-[#F6F7F9] px-3.5 py-2 text-xs font-semibold text-[#101318] transition-colors hover:border-[#E60066] hover:text-[#E60066] dark:border-white/12 dark:bg-[#222630] dark:text-[#F5F5F5] dark:hover:border-[#FF1A75] dark:hover:text-[#FF4D94]"
+                    className="inline-flex min-h-[44px] sm:min-h-0 items-center gap-1.5 rounded-lg border border-[#101318]/15 bg-[#F6F7F9] px-3.5 py-2 text-xs font-semibold text-[#101318] transition-colors hover:border-[#E60066] hover:text-[#E60066] dark:border-white/12 dark:bg-[#222630] dark:text-[#F5F5F5] dark:hover:border-[#FF1A75] dark:hover:text-[#FF4D94]"
                   >
                     <span>الموقع الرسمي</span>
                     <ExternalLink className="h-3.5 w-3.5" />
@@ -485,7 +461,7 @@ export function AnimeDetailModal({
                     href={link.url}
                     target="_blank"
                     rel="noopener noreferrer"
-                    className="inline-flex items-center gap-1.5 rounded-lg border border-[#101318]/15 bg-[#F6F7F9] px-3.5 py-2 text-xs font-semibold text-[#101318] transition-colors hover:border-[#9A721E] hover:text-[#9A721E] dark:border-white/12 dark:bg-[#222630] dark:text-[#F5F5F5] dark:hover:border-[#D4AF65] dark:hover:text-[#D4AF65]"
+                    className="inline-flex min-h-[44px] sm:min-h-0 items-center gap-1.5 rounded-lg border border-[#101318]/15 bg-[#F6F7F9] px-3.5 py-2 text-xs font-semibold text-[#101318] transition-colors hover:border-[#9A721E] hover:text-[#9A721E] dark:border-white/12 dark:bg-[#222630] dark:text-[#F5F5F5] dark:hover:border-[#D4AF65] dark:hover:text-[#D4AF65]"
                   >
                     <span>{link.label}</span>
                     <ExternalLink className="h-3.5 w-3.5" />

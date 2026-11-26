@@ -22,6 +22,7 @@ import {
   saveSiteSettingsToFirestore,
   type FirestoreAnimeDoc,
 } from '../firebase/firestoreStore';
+import { invalidateFirestoreCache } from '../firebase/firestoreCache';
 import type {
   ActivityLogEntry,
   AdminNotificationItem,
@@ -124,9 +125,14 @@ function payloadToFirestorePatch(
 // Public Endpoints (Hybrid Express + Cloud Firestore Overlay)
 // =========================================================================
 
-export async function fetchBootstrap(): Promise<BootstrapResponse> {
-  const [serverRes, fsOverlay] = await Promise.all([
-    requestJson<BootstrapResponse>('/api/bootstrap').catch((): BootstrapResponse => ({
+export async function fetchBootstrap(options?: {
+  forceServer?: boolean;
+}): Promise<BootstrapResponse> {
+  const fsOverlay = await fetchFirestoreBootstrapOverlay(options);
+
+  let serverRes: BootstrapResponse | null = null;
+  if (!fsOverlay.settings || !fsOverlay.siteContent || !fsOverlay.siteConfig) {
+    serverRes = await requestJson<BootstrapResponse>('/api/bootstrap').catch((): BootstrapResponse => ({
       settings: {
         activeSeason: 'WINTER_2027',
         nextSeason: 'SPRING_2027',
@@ -142,13 +148,12 @@ export async function fetchBootstrap(): Promise<BootstrapResponse> {
         topPicks: [],
         allRankings: [],
       },
-    })),
-    fetchFirestoreBootstrapOverlay(),
-  ]);
+    }));
+  }
 
-  const settings = fsOverlay.settings ?? serverRes.settings;
-  const siteContent = fsOverlay.siteContent ?? serverRes.siteContent;
-  const siteConfig = fsOverlay.siteConfig ?? serverRes.siteConfig;
+  const settings = fsOverlay.settings ?? serverRes!.settings;
+  const siteContent = fsOverlay.siteContent ?? serverRes?.siteContent;
+  const siteConfig = fsOverlay.siteConfig ?? serverRes?.siteConfig;
 
   // Firestore seasons_meta is the sole authority for public seasons when Firestore responds cleanly.
   // Archived seasons are strictly excluded from visitor navigation.
@@ -168,10 +173,10 @@ export async function fetchBootstrap(): Promise<BootstrapResponse> {
       }))
   );
 
-  const fsStats = await fetchFirestoreCommunityStats(settings.activeSeason);
+  const fsStats = await fetchFirestoreCommunityStats(settings.activeSeason, options);
   const communitySummary =
     fsStats ??
-    (serverRes.communitySummary.seasonKey === settings.activeSeason
+    (serverRes?.communitySummary.seasonKey === settings.activeSeason
       ? serverRes.communitySummary
       : {
           seasonKey: settings.activeSeason,
@@ -193,12 +198,14 @@ export async function fetchBootstrap(): Promise<BootstrapResponse> {
 
 export async function fetchSeasonData(
   seasonKey: string,
-  options?: { includeHidden?: boolean; token?: string | null }
+  options?: { includeHidden?: boolean; token?: string | null; forceServer?: boolean }
 ): Promise<SeasonDataResponse> {
   const { season, year } = parseSeasonKey(seasonKey);
   const normalizedKey = `${season}_${year}`;
   const canQueryHidden = Boolean(options?.includeHidden && isFirebaseAdminSignedIn());
-  const fsRecords = await fetchFirestoreSeasonRecords(normalizedKey, canQueryHidden);
+  const fsRecords = await fetchFirestoreSeasonRecords(normalizedKey, canQueryHidden, {
+    forceServer: options?.forceServer,
+  });
   return buildSeasonResponseFromFirestore(normalizedKey, fsRecords, canQueryHidden);
 }
 
@@ -306,13 +313,16 @@ export async function enrichAnimeWithMal(seasonKey: string, animeId: number): Pr
   return res.items.find((i) => i.id === animeId) || null;
 }
 
-export async function fetchCommunityStats(seasonKey: string): Promise<CommunityStats> {
+export async function fetchCommunityStats(
+  seasonKey: string,
+  options?: { forceServer?: boolean }
+): Promise<CommunityStats> {
   const { season, year } = parseSeasonKey(seasonKey);
   const normalizedKey = `${season}_${year}`;
 
   // Read live from Firestore first so offline/unreachable failures throw cleanly
   // rather than returning misleading 0-participant empty stats.
-  const fsStats = await fetchFirestoreCommunityStats(normalizedKey);
+  const fsStats = await fetchFirestoreCommunityStats(normalizedKey, options);
   if (fsStats) {
     return fsStats;
   }
@@ -339,6 +349,7 @@ export async function syncCommunityPicks(params: {
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(params),
   });
+  invalidateFirestoreCache(`community:${stats.seasonKey}`);
   if (isFirebaseAdminSignedIn()) {
     void saveCommunityStatsToFirestore(stats);
   }

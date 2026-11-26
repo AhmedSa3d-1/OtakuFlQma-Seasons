@@ -150,6 +150,7 @@ export interface CommunityPickRank {
     coverImage: string | null;
     format: string | null;
     studios: string[];
+    genres?: string[];
   } | null;
 }
 

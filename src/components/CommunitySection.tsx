@@ -1,4 +1,5 @@
 import { AlertCircle, ArrowLeft, Check, Plus, RefreshCw, Users } from 'lucide-react';
+import { memo, useMemo } from 'react';
 import type { AnimeItem, CommunityStats } from '../types/anime';
 import { getDisplayTitle } from '../utils/animeFilter';
 import { isPublicAnimeItem } from '../utils/communityFilter';
@@ -17,7 +18,7 @@ interface CommunitySectionProps {
   onStartSelecting: () => void;
 }
 
-export function CommunitySection({
+function CommunitySectionComponent({
   seasonLabelAr,
   stats,
   seasonItems = [],
@@ -30,17 +31,21 @@ export function CommunitySection({
   onViewAllRankings,
   onStartSelecting,
 }: CommunitySectionProps) {
-  const itemById = new Map<number, AnimeItem>();
-  for (const item of seasonItems) {
-    if (isPublicAnimeItem(item)) {
-      itemById.set(item.id, item);
+  const itemById = useMemo(() => {
+    const map = new Map<number, AnimeItem>();
+    for (const item of seasonItems) {
+      if (isPublicAnimeItem(item)) {
+        map.set(item.id, item);
+      }
     }
-  }
+    return map;
+  }, [seasonItems]);
 
   // Strictly match against currently published Firestore seasonItems and never render hidden/missing IDs
-  const verifiedTopPicks = loading || error
-    ? []
-    : stats.topPicks.filter((entry) => itemById.has(entry.animeId));
+  const verifiedTopPicks = useMemo(() => {
+    if (loading || error) return [];
+    return stats.topPicks.filter((entry) => itemById.has(entry.animeId));
+  }, [loading, error, stats.topPicks, itemById]);
 
   return (
     <section
@@ -134,7 +139,7 @@ export function CommunitySection({
             <button
               type="button"
               onClick={() => (onRetry ? onRetry() : window.location.reload())}
-              className="inline-flex items-center gap-2 rounded-lg bg-[#E60066] px-5 py-2.5 text-sm font-bold text-white hover:bg-[#FF1A75]"
+              className="inline-flex min-h-[44px] items-center gap-2 rounded-lg bg-[#E60066] px-5 py-2.5 text-sm font-bold text-white hover:bg-[#FF1A75]"
             >
               <RefreshCw className="h-4 w-4" />
               <span>إعادة المحاولة</span>
@@ -199,6 +204,8 @@ export function CommunitySection({
                         <img
                           src={liveCover}
                           alt={liveTitle}
+                          loading="lazy"
+                          decoding="async"
                           referrerPolicy="no-referrer"
                           className="h-full w-full object-cover object-top transition-transform duration-300 group-hover:scale-105"
                         />
@@ -230,7 +237,7 @@ export function CommunitySection({
                       onClick={() => onToggleWishlist(entry.animeId)}
                       aria-label={isPicked ? 'إزالة من قائمتي' : 'أضيف لقائمتي'}
                       title={isPicked ? 'تمت الإضافة لقائمتي' : 'أضيف لقائمتي'}
-                      className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border transition-colors ${
+                      className={`flex h-11 w-11 sm:h-9 sm:w-9 shrink-0 items-center justify-center rounded-lg border transition-colors ${
                         isPicked
                           ? 'border-[#E60066] bg-[#E60066] text-white'
                           : 'border-[#101318]/12 bg-white text-[#101318] hover:border-[#E60066] hover:text-[#E60066] dark:border-white/[0.1] dark:bg-[#181B22] dark:text-[#F5F5F5] dark:hover:border-[#FF1A75] dark:hover:text-[#FF4D94]'
@@ -248,3 +255,5 @@ export function CommunitySection({
     </section>
   );
 }
+
+export const CommunitySection = memo(CommunitySectionComponent);

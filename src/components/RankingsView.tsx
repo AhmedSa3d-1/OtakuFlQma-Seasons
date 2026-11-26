@@ -1,33 +1,54 @@
 import { AlertCircle, Download, Image as ImageIcon, RefreshCw, Search, Trophy } from 'lucide-react';
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useDeferredValue, useEffect, useMemo, useState } from 'react';
 import { testConnection } from '../firebase';
-import type { CommunityStats } from '../types/anime';
+import type { AnimeItem, CommunityStats } from '../types/anime';
+import { normalizeSearchText } from '../utils/animeFilter';
 import { fetchCommunityStats, fetchSeasonData } from '../utils/api';
-import { renderCommunityRankingsCanvas } from '../utils/canvasRenderer';
 import { reconcileCommunityStatsWithSeasonItems } from '../utils/communityFilter';
-import { formatSeasonOption, parseSeasonKey, type SeasonOption } from '../utils/season';
+import { formatSeasonOption, parseSeasonKey, translateGenre, type SeasonOption } from '../utils/season';
 
 interface RankingsViewProps {
   seasons: SeasonOption[];
   initialSeasonKey: string;
   customLogoUrl?: string | null;
+  activeSeasonKey?: string;
+  sharedSeasonItems?: AnimeItem[];
+  sharedCommunityStats?: CommunityStats;
+  sharedSeasonLoading?: boolean;
+  sharedCommunityLoading?: boolean;
+  sharedError?: string | null;
+  onRefreshActiveSeason?: () => void;
 }
 
 export function RankingsView({
   seasons,
   initialSeasonKey,
   customLogoUrl,
+  activeSeasonKey,
+  sharedSeasonItems,
+  sharedCommunityStats,
+  sharedSeasonLoading = false,
+  sharedCommunityLoading = false,
+  sharedError = null,
+  onRefreshActiveSeason,
 }: RankingsViewProps) {
   const [seasonKey, setSeasonKey] = useState(initialSeasonKey);
-  const [stats, setStats] = useState<CommunityStats | null>(null);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState<string | null>(null);
+  const [remoteStats, setRemoteStats] = useState<CommunityStats | null>(null);
+  const [remoteLoading, setRemoteLoading] = useState(false);
+  const [remoteError, setRemoteError] = useState<string | null>(null);
   const [query, setQuery] = useState('');
+  const deferredQuery = useDeferredValue(query);
   const [graphicFormat, setGraphicFormat] = useState<'post_1080x1350' | 'story_1080x1920'>(
     'post_1080x1350'
   );
   const [graphicUrl, setGraphicUrl] = useState<string | null>(null);
   const [generating, setGenerating] = useState(false);
+
+  const isUsingSharedActiveSeason =
+    Boolean(activeSeasonKey) &&
+    seasonKey === activeSeasonKey &&
+    sharedSeasonItems !== undefined &&
+    sharedCommunityStats !== undefined;
 
   const selectedSeason = useMemo(() => {
     const found = seasons.find((s) => s.key === seasonKey) ?? seasons[0];
@@ -36,47 +57,100 @@ export function RankingsView({
     return formatSeasonOption(parsed.season, parsed.year);
   }, [seasons, seasonKey]);
 
-  const loadStats = useCallback(async (key: string, showLoading = false) => {
-    if (showLoading) {
-      setLoading(true);
+  const sharedReconciledStats = useMemo(() => {
+    if (!isUsingSharedActiveSeason || !sharedCommunityStats || !sharedSeasonItems) {
+      return null;
     }
+    return reconcileCommunityStatsWithSeasonItems(sharedCommunityStats, sharedSeasonItems, {
+      seasonReady: !sharedSeasonLoading,
+    });
+  }, [isUsingSharedActiveSeason, sharedCommunityStats, sharedSeasonItems, sharedSeasonLoading]);
+
+  const loadRemoteSeasonAndStats = useCallback(
+    async (key: string, showLoading = false, forceServer = false) => {
+      if (showLoading) {
+        setRemoteLoading(true);
+      }
+      try {
+        const [statsRes, seasonRes] = await Promise.all([
+          fetchCommunityStats(key, { forceServer }),
+          fetchSeasonData(key, { forceServer }),
+        ]);
+        const reconciled = reconcileCommunityStatsWithSeasonItems(statsRes, seasonRes.items, {
+          seasonReady: true,
+        });
+        setRemoteStats(reconciled);
+        setRemoteError(null);
+      } catch (err) {
+        setRemoteStats(null);
+        setRemoteError(
+          (err as Error)?.message ||
+            'تعذر الاتصال بقاعدة البيانات السحابية (Firestore) لتحميل ترتيب الجمهور.'
+        );
+      } finally {
+        setRemoteLoading(false);
+      }
+    },
+    []
+  );
+
+  const pollRemoteCommunityOnly = useCallback(async (key: string) => {
     try {
-      const [statsRes, seasonRes] = await Promise.all([
-        fetchCommunityStats(key),
+      const [statsRes, cachedSeasonRes] = await Promise.all([
+        fetchCommunityStats(key, { forceServer: true }),
         fetchSeasonData(key),
       ]);
-      const reconciled = reconcileCommunityStatsWithSeasonItems(
-        statsRes,
-        seasonRes.items,
-        { seasonReady: true }
-      );
-      setStats(reconciled);
-      setError(null);
-    } catch (err) {
-      setStats(null);
-      setError(
-        (err as Error)?.message ||
-          'تعذر الاتصال بقاعدة البيانات السحابية (Firestore) لتحميل ترتيب الجمهور.'
-      );
-    } finally {
-      setLoading(false);
+      const reconciled = reconcileCommunityStatsWithSeasonItems(statsRes, cachedSeasonRes.items, {
+        seasonReady: true,
+      });
+      setRemoteStats(reconciled);
+      setRemoteError(null);
+    } catch {
+      // Preserve last verified stats during transient background refresh failures
     }
   }, []);
 
   useEffect(() => {
     setGraphicUrl(null);
-    void loadStats(seasonKey, true);
+    if (isUsingSharedActiveSeason) {
+      return;
+    }
+    void loadRemoteSeasonAndStats(seasonKey, true, false);
+  }, [seasonKey, isUsingSharedActiveSeason, loadRemoteSeasonAndStats]);
 
-    const timer = setInterval(() => {
-      void loadStats(seasonKey, false);
-    }, 15000);
-    return () => clearInterval(timer);
-  }, [seasonKey, loadStats]);
+  // Visibility-gated 60s community-only refresh for non-active seasons when voting is open
+  // (Active season is already synced cleanly via App.tsx without duplicate reads.)
+  const remoteVotingOpen = remoteStats?.votingOpen !== false;
+  useEffect(() => {
+    if (isUsingSharedActiveSeason || !remoteVotingOpen) return;
+    const timer = window.setInterval(() => {
+      if (typeof document !== 'undefined' && document.visibilityState === 'visible') {
+        void pollRemoteCommunityOnly(seasonKey);
+      }
+    }, 60_000);
+    return () => window.clearInterval(timer);
+  }, [isUsingSharedActiveSeason, remoteVotingOpen, seasonKey, pollRemoteCommunityOnly]);
+
+  const stats = isUsingSharedActiveSeason ? sharedReconciledStats : remoteStats;
+  const loading = isUsingSharedActiveSeason
+    ? sharedCommunityLoading || sharedSeasonLoading
+    : remoteLoading;
+  const error = isUsingSharedActiveSeason ? sharedError : remoteError;
+
+  const handleManualRefresh = () => {
+    void testConnection(true);
+    if (isUsingSharedActiveSeason && onRefreshActiveSeason) {
+      onRefreshActiveSeason();
+    } else {
+      void loadRemoteSeasonAndStats(seasonKey, true, true);
+    }
+  };
 
   const handleGenerateCommunityGraphic = async () => {
     if (!stats || stats.topPicks.length === 0) return;
     setGenerating(true);
     try {
+      const { renderCommunityRankingsCanvas } = await import('../utils/canvasRenderer');
       const res = await renderCommunityRankingsCanvas({
         stats,
         seasonLabelAr: selectedSeason.labelAr,
@@ -102,19 +176,24 @@ export function RankingsView({
     link.remove();
   };
 
-  const top3 = stats?.allRankings.slice(0, 3) ?? [];
+  const top3 = useMemo(() => stats?.allRankings.slice(0, 3) ?? [], [stats]);
 
   const filteredRankings = useMemo(() => {
     const list = stats?.allRankings ?? [];
-    const q = query.trim().toLowerCase();
+    const q = normalizeSearchText(deferredQuery);
     if (!q) return list;
     return list.filter((entry) => {
-      const title = (entry.anime?.title || '').toLowerCase();
-      const english = (entry.anime?.englishTitle || '').toLowerCase();
-      const studio = (entry.anime?.studios?.[0] || '').toLowerCase();
-      return title.includes(q) || english.includes(q) || studio.includes(q);
+      const title = normalizeSearchText(entry.anime?.title || '');
+      const english = normalizeSearchText(entry.anime?.englishTitle || '');
+      const studios = (entry.anime?.studios ?? []).map((s) => normalizeSearchText(s)).join(' ');
+      const genres = (entry.anime?.genres ?? [])
+        .map((g) => `${normalizeSearchText(g)} ${normalizeSearchText(translateGenre(g))}`)
+        .join(' ');
+      return (
+        title.includes(q) || english.includes(q) || studios.includes(q) || genres.includes(q)
+      );
     });
-  }, [stats, query]);
+  }, [stats, deferredQuery]);
 
   return (
     <section className="mx-auto max-w-7xl px-4 py-10 sm:px-6 lg:px-8 space-y-8">
@@ -129,7 +208,7 @@ export function RankingsView({
             ترتيب الأنميات الأكثر انتظارًا
           </h2>
           <p className="text-sm text-[#4B5563] dark:text-[#A5A7AE]">
-            تحديث تلقائي كل 15 ثانية · آخر تحديث:{' '}
+            تحديث تلقائي كل دقيقة عند نشاط الصفحة · آخر تحديث:{' '}
             <span className="font-mono-nums text-[#101318] dark:text-[#F5F5F5]">
               {stats?.lastUpdatedAt
                 ? new Date(stats.lastUpdatedAt).toLocaleString('ar-EG', {
@@ -165,10 +244,7 @@ export function RankingsView({
 
           <button
             type="button"
-            onClick={() => {
-              void testConnection(true);
-              void loadStats(seasonKey, true);
-            }}
+            onClick={handleManualRefresh}
             className="inline-flex items-center gap-2 rounded-lg border border-[#101318]/15 bg-white px-4 py-2.5 text-sm font-medium text-[#101318] hover:border-[#9A721E]/70 dark:border-white/[0.1] dark:bg-[#181B22] dark:text-[#F5F5F5] dark:hover:border-[#D4AF65]/60 min-h-[44px]"
           >
             <RefreshCw className="h-4 w-4" />
@@ -191,11 +267,8 @@ export function RankingsView({
           </p>
           <button
             type="button"
-            onClick={() => {
-              void testConnection(true);
-              void loadStats(seasonKey, true);
-            }}
-            className="inline-flex items-center gap-2 rounded-lg bg-[#E60066] px-5 py-2.5 text-sm font-bold text-white hover:bg-[#FF1A75]"
+            onClick={handleManualRefresh}
+            className="inline-flex min-h-[44px] items-center gap-2 rounded-lg bg-[#E60066] px-5 py-2.5 text-sm font-bold text-white hover:bg-[#FF1A75]"
           >
             <RefreshCw className="h-4 w-4" />
             <span>إعادة المحاولة</span>
@@ -232,6 +305,8 @@ export function RankingsView({
                     <img
                       src={entry.anime.coverImage}
                       alt={entry.anime.title}
+                      loading="lazy"
+                      decoding="async"
                       referrerPolicy="no-referrer"
                       className="h-full w-full object-cover object-top"
                     />
@@ -304,6 +379,8 @@ export function RankingsView({
                         <img
                           src={entry.anime.coverImage}
                           alt={entry.anime.title}
+                          loading="lazy"
+                          decoding="async"
                           referrerPolicy="no-referrer"
                           className="h-full w-full object-cover object-top"
                         />
@@ -350,7 +427,7 @@ export function RankingsView({
                   onChange={(e) =>
                     setGraphicFormat(e.target.value as 'post_1080x1350' | 'story_1080x1920')
                   }
-                  className="rounded-lg border border-[#101318]/15 bg-[#F6F7F9] px-3 py-2 text-sm text-[#101318] dark:border-white/[0.1] dark:bg-[#101318] dark:text-[#F5F5F5] min-h-[42px]"
+                  className="rounded-lg border border-[#101318]/15 bg-[#F6F7F9] px-3 py-2 text-sm text-[#101318] dark:border-white/[0.1] dark:bg-[#101318] dark:text-[#F5F5F5] min-h-[44px]"
                 >
                   <option value="post_1080x1350">منشور (1080 × 1350)</option>
                   <option value="story_1080x1920">ستوري (1080 × 1920)</option>
@@ -360,7 +437,7 @@ export function RankingsView({
                   type="button"
                   onClick={handleGenerateCommunityGraphic}
                   disabled={generating}
-                  className="inline-flex items-center gap-2 rounded-lg bg-[#E60066] px-5 py-2.5 text-sm font-bold text-white hover:bg-[#FF1A75] min-h-[42px]"
+                  className="inline-flex items-center gap-2 rounded-lg bg-[#E60066] px-5 py-2.5 text-sm font-bold text-white hover:bg-[#FF1A75] min-h-[44px]"
                 >
                   <ImageIcon className="h-4 w-4" />
                   <span>{generating ? 'جاري التوليد...' : 'توليد صورة الإحصائيات'}</span>

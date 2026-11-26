@@ -81,6 +81,7 @@ export function reconcileCommunityStatsWithSeasonItems(
           coverImage: liveItem.coverImage,
           format: liveItem.format,
           studios: liveItem.studios,
+          genres: liveItem.genres || [],
         },
       };
     });

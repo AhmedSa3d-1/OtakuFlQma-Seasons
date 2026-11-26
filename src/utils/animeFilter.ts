@@ -1,8 +1,19 @@
 import type { AnimeCategory, AnimeItem, WeekdayKey } from '../types/anime';
-import { getReleaseStatusMeta } from './season';
+import { getReleaseStatusMeta, translateGenre } from './season';
 
 export type AnimeSortBy = 'popularity' | 'releaseDate' | 'title' | 'score';
 export type ReleaseStatusFilter = 'all' | 'official' | 'estimated' | 'tba';
+
+export function normalizeSearchText(input: string): string {
+  return input
+    .trim()
+    .toLowerCase()
+    .replace(/[\u064B-\u065F\u0670\u0640]/g, '')
+    .replace(/[أإآ]/g, 'ا')
+    .replace(/ى/g, 'ي')
+    .replace(/ة/g, 'ه')
+    .replace(/\s+/g, ' ');
+}
 
 export interface AnimeFilterCriteria {
   category: 'all' | AnimeCategory;
@@ -31,7 +42,7 @@ export function filterAndSortAnime(
   items: AnimeItem[],
   criteria: AnimeFilterCriteria
 ): AnimeItem[] {
-  const q = criteria.search.trim().toLowerCase();
+  const q = normalizeSearchText(criteria.search);
   const studioFilter = criteria.studio ?? 'all';
   const formatFilter = criteria.format ?? 'all';
   const releaseStatusFilter = criteria.releaseStatus ?? 'all';
@@ -72,7 +83,9 @@ export function filterAndSortAnime(
         item.title.romaji,
         item.title.native ?? '',
         ...item.studios,
-      ].map((s) => s.toLowerCase());
+        ...item.genres,
+        ...item.genres.map((g) => translateGenre(g)),
+      ].map((s) => normalizeSearchText(s));
       if (!haystacks.some((h) => h.includes(q))) {
         return false;
       }

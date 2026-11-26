@@ -12,10 +12,7 @@ import {
 import { useEffect, useMemo, useState } from 'react';
 import type { AnimeItem } from '../types/anime';
 import { getDisplayTitle } from '../utils/animeFilter';
-import {
-  renderStoryWishlistCanvas,
-  type StoryBackgroundTheme,
-} from '../utils/canvasRenderer';
+import type { StoryBackgroundTheme } from '../utils/canvasRenderer';
 import type { SeasonOption } from '../utils/season';
 import type { StoryLayoutMode } from '../utils/storyLayout';
 
@@ -122,6 +119,7 @@ export function WishlistAndStoryView({
     setGenError(null);
     setShareNote(null);
     try {
+      const { renderStoryWishlistCanvas } = await import('../utils/canvasRenderer');
       const result = await renderStoryWishlistCanvas({
         items: itemsForStory,
         seasonLabelAr: seasonOption.labelAr,
@@ -261,7 +259,7 @@ export function WishlistAndStoryView({
               <button
                 type="button"
                 onClick={onExploreClick}
-                className="text-xs font-semibold text-[#9A721E] dark:text-[#D4AF65] hover:underline"
+                className="inline-flex min-h-[44px] sm:min-h-0 items-center text-xs font-semibold text-[#9A721E] dark:text-[#D4AF65] hover:underline"
               >
                 + إضافة أنميات أخرى
               </button>
@@ -284,6 +282,8 @@ export function WishlistAndStoryView({
                         <img
                           src={item.coverImage}
                           alt={primary}
+                          loading="lazy"
+                          decoding="async"
                           referrerPolicy="no-referrer"
                           className="h-full w-full object-cover object-top"
                         />
@@ -310,7 +310,7 @@ export function WishlistAndStoryView({
                         onClick={() => onMoveItem(idx, 'up')}
                         disabled={idx === 0}
                         aria-label={`تحريك ${primary} لأعلى`}
-                        className="rounded-lg border border-[#101318]/10 bg-[#F6F7F9] p-2 text-[#4B5563] transition-colors hover:text-[#101318] dark:border-white/10 dark:bg-[#181B22] dark:text-[#BEBBB5] dark:hover:text-[#F5F5F5] disabled:opacity-30 min-h-[38px] min-w-[38px]"
+                        className="inline-flex items-center justify-center rounded-lg border border-[#101318]/10 bg-[#F6F7F9] p-2 text-[#4B5563] transition-colors hover:text-[#101318] dark:border-white/10 dark:bg-[#181B22] dark:text-[#BEBBB5] dark:hover:text-[#F5F5F5] disabled:opacity-30 min-h-[44px] min-w-[44px] sm:min-h-[38px] sm:min-w-[38px]"
                       >
                         <ArrowUp className="h-4 w-4" />
                       </button>
@@ -319,7 +319,7 @@ export function WishlistAndStoryView({
                         onClick={() => onMoveItem(idx, 'down')}
                         disabled={idx === wishlistItems.length - 1}
                         aria-label={`تحريك ${primary} لأسفل`}
-                        className="rounded-lg border border-[#101318]/10 bg-[#F6F7F9] p-2 text-[#4B5563] transition-colors hover:text-[#101318] dark:border-white/10 dark:bg-[#181B22] dark:text-[#BEBBB5] dark:hover:text-[#F5F5F5] disabled:opacity-30 min-h-[38px] min-w-[38px]"
+                        className="inline-flex items-center justify-center rounded-lg border border-[#101318]/10 bg-[#F6F7F9] p-2 text-[#4B5563] transition-colors hover:text-[#101318] dark:border-white/10 dark:bg-[#181B22] dark:text-[#BEBBB5] dark:hover:text-[#F5F5F5] disabled:opacity-30 min-h-[44px] min-w-[44px] sm:min-h-[38px] sm:min-w-[38px]"
                       >
                         <ArrowDown className="h-4 w-4" />
                       </button>
@@ -327,7 +327,7 @@ export function WishlistAndStoryView({
                         type="button"
                         onClick={() => onRemoveItem(item.id)}
                         aria-label={`حذف ${primary} من القائمة`}
-                        className="rounded-lg border border-[#101318]/10 bg-[#F6F7F9] p-2 text-[#4B5563] transition-colors hover:border-[#E60066]/50 hover:text-[#C80058] dark:border-white/10 dark:bg-[#181B22] dark:text-[#BEBBB5] dark:hover:text-[#FF1A75] min-h-[38px] min-w-[38px]"
+                        className="inline-flex items-center justify-center rounded-lg border border-[#101318]/10 bg-[#F6F7F9] p-2 text-[#4B5563] transition-colors hover:border-[#E60066]/50 hover:text-[#C80058] dark:border-white/10 dark:bg-[#181B22] dark:text-[#BEBBB5] dark:hover:text-[#FF1A75] min-h-[44px] min-w-[44px] sm:min-h-[38px] sm:min-w-[38px]"
                       >
                         <Trash2 className="h-4 w-4" />
                       </button>
@@ -368,7 +368,7 @@ export function WishlistAndStoryView({
                       role="radio"
                       aria-checked={active}
                       onClick={() => setBackgroundTheme(preset.id)}
-                      className={`flex items-center gap-2.5 rounded-xl border p-2.5 text-right transition-all duration-150 ${
+                      className={`flex min-h-[44px] items-center gap-2.5 rounded-xl border p-2.5 text-right transition-all duration-150 ${
                         active
                           ? 'border-[#9A721E] bg-[#F6F7F9] text-[#101318] ring-1 ring-[#9A721E]/40 dark:border-[#D4AF65] dark:bg-[#101318] dark:text-[#F5F5F5] dark:ring-[#D4AF65]/50'
                           : 'border-[#101318]/10 bg-[#F6F7F9]/60 text-[#4B5563] hover:border-[#101318]/25 dark:border-white/10 dark:bg-[#101318]/60 dark:text-[#BEBBB5] dark:hover:border-white/25'
@@ -404,7 +404,7 @@ export function WishlistAndStoryView({
                       role="radio"
                       aria-checked={active}
                       onClick={() => setLayoutMode(preset.id)}
-                      className={`rounded-lg px-3 py-2 text-xs font-semibold transition-colors min-h-[38px] ${
+                      className={`rounded-lg px-3 py-2 text-xs font-semibold transition-colors min-h-[44px] sm:min-h-[38px] ${
                         active
                           ? 'bg-[#E60066] text-white'
                           : 'text-[#4B5563] hover:text-[#101318] dark:text-[#BEBBB5] dark:hover:text-[#F5F5F5]'

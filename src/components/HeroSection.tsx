@@ -24,7 +24,9 @@ interface HeroSectionProps {
   onInspectAnime?: (anime: AnimeItem) => void;
 }
 
-const FALLBACK_HERO_BACKDROP = './src/assets/images/hero_anime_showcase_1795393451746.jpg';
+import fallbackHeroImg from '../assets/images/hero_anime_showcase_1795393451746.jpg';
+
+const FALLBACK_HERO_BACKDROP = fallbackHeroImg;
 
 export function HeroSection({
   seasonKey,
@@ -88,12 +90,14 @@ export function HeroSection({
     <section className="relative overflow-hidden border-b border-[#101318]/10 dark:border-white/[0.08] editorial-hero-glow transition-colors duration-200">
       {/* Subtle Ambient Backdrop Texture */}
       <div className="pointer-events-none absolute inset-0 opacity-[0.07] dark:opacity-[0.16]">
-        <AnimatePresence mode="wait">
+        <AnimatePresence initial={false} mode="wait">
           <motion.img
             key={spotlightArtwork}
             src={spotlightArtwork}
             alt=""
             aria-hidden="true"
+            loading="lazy"
+            decoding="async"
             referrerPolicy="no-referrer"
             initial={{ opacity: 0 }}
             animate={{ opacity: 1 }}
@@ -149,16 +153,18 @@ export function HeroSection({
           {/* Cinematic Featured Spotlight Showcase Panel */}
           <div className="relative flex min-h-[360px] sm:min-h-[420px] flex-col justify-between overflow-hidden rounded-2xl border border-[#101318]/15 dark:border-white/[0.1] bg-[#181B22] surface-elevated lg:col-span-6">
             {/* Active Spotlight Backdrop Image */}
-            <AnimatePresence mode="wait">
+            <AnimatePresence initial={false} mode="wait">
               <motion.img
                 key={activeSpotlight ? `hero-spot-${activeSpotlight.id}` : 'hero-fallback'}
                 src={spotlightArtwork}
                 alt={spotlightTitle ? spotlightTitle.primary : 'مشهد إعلان موسم الأنمي الجديد'}
+                fetchPriority="high"
+                decoding="async"
                 referrerPolicy="no-referrer"
-                initial={{ opacity: 0.25, scale: 1.03 }}
-                animate={{ opacity: 1, scale: 1 }}
-                exit={{ opacity: 0.25 }}
-                transition={{ duration: 0.35, ease: [0.16, 1, 0.3, 1] }}
+                initial={{ opacity: 0.35 }}
+                animate={{ opacity: 1 }}
+                exit={{ opacity: 0.35 }}
+                transition={{ duration: 0.25, ease: [0.16, 1, 0.3, 1] }}
                 className="absolute inset-0 h-full w-full object-cover object-top"
               />
             </AnimatePresence>
@@ -185,7 +191,7 @@ export function HeroSection({
                         (prev) => (prev - 1 + spotlightList.length) % spotlightList.length
                       )
                     }
-                    className="flex h-8 w-8 items-center justify-center rounded-lg border border-white/15 bg-[#101318]/75 text-[#F5F5F5] backdrop-blur-md transition-colors hover:border-[#D4AF65] hover:text-[#D4AF65]"
+                    className="flex h-11 w-11 sm:h-9 sm:w-9 items-center justify-center rounded-lg border border-white/15 bg-[#101318]/75 text-[#F5F5F5] backdrop-blur-md transition-colors hover:border-[#D4AF65] hover:text-[#D4AF65]"
                   >
                     <ChevronRight className="h-4 w-4" />
                   </button>
@@ -195,7 +201,7 @@ export function HeroSection({
                     onClick={() =>
                       setSpotlightIndex((prev) => (prev + 1) % spotlightList.length)
                     }
-                    className="flex h-8 w-8 items-center justify-center rounded-lg border border-white/15 bg-[#101318]/75 text-[#F5F5F5] backdrop-blur-md transition-colors hover:border-[#D4AF65] hover:text-[#D4AF65]"
+                    className="flex h-11 w-11 sm:h-9 sm:w-9 items-center justify-center rounded-lg border border-white/15 bg-[#101318]/75 text-[#F5F5F5] backdrop-blur-md transition-colors hover:border-[#D4AF65] hover:text-[#D4AF65]"
                   >
                     <ChevronLeft className="h-4 w-4" />
                   </button>
@@ -236,7 +242,7 @@ export function HeroSection({
                     <button
                       type="button"
                       onClick={() => onToggleWishlist(activeSpotlight.id)}
-                      className={`inline-flex items-center gap-1.5 rounded-lg px-4 py-2 text-xs font-bold min-h-[38px] transition-all duration-150 whitespace-nowrap ${
+                      className={`inline-flex items-center gap-1.5 rounded-lg px-4 py-2 text-xs font-bold min-h-[44px] sm:min-h-[40px] transition-all duration-150 whitespace-nowrap ${
                         isSpotlightPicked
                           ? 'border border-[#E60066] bg-[#101318]/85 text-[#FF4D94]'
                           : 'bg-[#E60066] text-white hover:bg-[#FF1A75]'
@@ -259,7 +265,7 @@ export function HeroSection({
                       <button
                         type="button"
                         onClick={() => onInspectAnime(activeSpotlight)}
-                        className="inline-flex items-center gap-1.5 rounded-lg border border-white/20 bg-[#101318]/75 px-3.5 py-2 text-xs font-semibold text-[#F5F5F5] backdrop-blur-md transition-colors hover:border-[#D4AF65] hover:text-[#D4AF65] min-h-[38px] whitespace-nowrap"
+                        className="inline-flex items-center gap-1.5 rounded-lg border border-white/20 bg-[#101318]/75 px-3.5 py-2 text-xs font-semibold text-[#F5F5F5] backdrop-blur-md transition-colors hover:border-[#D4AF65] hover:text-[#D4AF65] min-h-[44px] sm:min-h-[40px] whitespace-nowrap"
                       >
                         <Info className="h-3.5 w-3.5" />
                         <span>التفاصيل</span>
@@ -302,6 +308,8 @@ export function HeroSection({
                               <img
                                 src={item.coverImage}
                                 alt={primary}
+                                loading="lazy"
+                                decoding="async"
                                 referrerPolicy="no-referrer"
                                 className="h-full w-full object-cover object-top transition-transform duration-300 group-hover:scale-105"
                               />
@@ -325,13 +333,17 @@ export function HeroSection({
                             onToggleWishlist(item.id);
                           }}
                           aria-label={isPicked ? `إزالة ${primary} من القائمة` : `إضافة ${primary} للقائمة`}
-                          className={`absolute top-1.5 left-1.5 flex h-6 w-6 items-center justify-center rounded-md text-white transition-colors ${
-                            isPicked
-                              ? 'bg-[#E60066] shadow-sm'
-                              : 'bg-[#101318]/75 border border-white/20 hover:bg-[#E60066]'
-                          }`}
+                          className="absolute top-0 left-0 flex h-11 w-11 items-start justify-start p-1.5 focus-visible:outline-2 focus-visible:outline-[#D4AF65]"
                         >
-                          {isPicked ? <Check className="h-3 w-3" /> : <Plus className="h-3 w-3" />}
+                          <span
+                            className={`flex h-6 w-6 items-center justify-center rounded-md text-white transition-colors ${
+                              isPicked
+                                ? 'bg-[#E60066] shadow-sm'
+                                : 'bg-[#101318]/75 border border-white/20 hover:bg-[#E60066]'
+                            }`}
+                          >
+                            {isPicked ? <Check className="h-3 w-3" /> : <Plus className="h-3 w-3" />}
+                          </span>
                         </button>
                       </div>
                     );
