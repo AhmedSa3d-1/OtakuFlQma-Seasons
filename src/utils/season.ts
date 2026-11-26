@@ -8,6 +8,7 @@ export interface SeasonOption {
   labelEn: string;
   fullLabel: string;
   sortOrder?: number | null;
+  isHidden?: boolean;
 }
 
 const SEASON_AR: Record<SeasonName, string> = {

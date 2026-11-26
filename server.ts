@@ -33,6 +33,13 @@ import {
   requireRole,
   verifyAdminTokenSession,
 } from './src/server/auth';
+import { verifyFirebaseAdminIdToken } from './src/server/firebaseAuth';
+import {
+  createTranslationRateLimiter,
+  MAX_SOURCE_DESCRIPTION_LENGTH,
+  translateAnimeMetadataToArabic,
+  TranslateServiceError,
+} from './src/server/translate';
 import {
   buildAdminNotifications,
   buildAdminOverview,
@@ -77,6 +84,12 @@ import {
   saveSeasonCache,
   clearSeasonAnimeData,
 } from './src/server/db';
+import {
+  buildSitemapXml,
+  filterPublicSeasonsMeta,
+  isSeasonMetaPublic,
+  resolvePublicActiveSeasonKey,
+} from './src/server/seasonVisibility';
 
 const ALLOWED_IMAGE_HOSTS = new Set([
   's4.anilist.co',
@@ -87,6 +100,7 @@ const ALLOWED_IMAGE_HOSTS = new Set([
 const MAX_PROXY_IMAGE_BYTES = 5 * 1024 * 1024;
 const UNAUTH_REFRESH_COOLDOWN_MS = 60_000;
 const unauthRefreshCooldown = new Map<string, number>();
+const translateRateLimiter = createTranslationRateLimiter({ maxRequests: 10, windowMs: 60_000 });
 
 const ALLOWED_BULK_ACTIONS = new Set([
   'publish',
@@ -209,6 +223,26 @@ function cleanExternalLinks(val: unknown): ExternalLinkItem[] | undefined {
   return cleaned;
 }
 
+async function resolveOptionalAdminAuth(
+  req: express.Request
+): Promise<{ isAdmin: boolean; username?: string; role?: AdminRole }> {
+  const token = extractBearerToken(req);
+  if (!token) return { isAdmin: false };
+  const session = verifyAdminTokenSession(token);
+  if (session) {
+    return { isAdmin: true, username: session.username, role: session.role };
+  }
+  try {
+    const fb = await verifyFirebaseAdminIdToken(token);
+    if (fb.status === 'authorized') {
+      return { isAdmin: true, username: fb.user.username, role: fb.user.role };
+    }
+  } catch {
+    // Ignore invalid Firebase token
+  }
+  return { isAdmin: false };
+}
+
 async function startServer() {
   const app = express();
   app.use(express.json({ limit: '10mb' }));
@@ -232,9 +266,7 @@ async function startServer() {
         updatedAt: stored.updatedAt,
       };
 
-      const seasonsMeta = listSeasonsMeta().filter(
-        (s) => !s.isArchived && s.status !== 'archived'
-      );
+      const seasonsMeta = filterPublicSeasonsMeta(listSeasonsMeta());
       const availableSeasons = seasonsMeta.map((s) => ({
         key: s.seasonKey,
         season: s.seasonName,
@@ -247,7 +279,20 @@ async function startServer() {
         sortOrder: s.sortOrder ?? null,
       }));
 
-      const communitySummary = await buildCommunityStats(settings.activeSeason);
+      const publicActiveKey = resolvePublicActiveSeasonKey(settings.activeSeason, seasonsMeta);
+      const communitySummary = publicActiveKey
+        ? await buildCommunityStats(publicActiveKey)
+        : {
+            seasonKey: settings.activeSeason,
+            totalParticipants: 0,
+            totalSelections: 0,
+            lastUpdatedAt: null,
+            votingOpen: false,
+            votingStartAt: null,
+            votingEndAt: null,
+            topPicks: [],
+            allRankings: [],
+          };
       const siteContent = getSiteContent();
       const siteConfig = getSiteConfig();
 
@@ -265,11 +310,17 @@ async function startServer() {
 
   app.get('/api/season/:seasonKey', async (req, res) => {
     try {
-      const token = extractBearerToken(req);
-      const session = token ? verifyAdminTokenSession(token) : null;
-      const includeHidden = req.query.includeHidden === '1' && Boolean(session);
+      const parsedKey = parseSeasonKey(req.params.seasonKey);
+      const normalizedKey = `${parsedKey.season}_${parsedKey.year}`;
+      const adminAuth = await resolveOptionalAdminAuth(req);
+      const meta = getSeasonMeta(normalizedKey);
+      if (!adminAuth.isAdmin && !isSeasonMetaPublic(meta)) {
+        res.status(404).json({ error: 'الموسم غير متاح للعرض العام حاليًا.' });
+        return;
+      }
+      const includeHidden = req.query.includeHidden === '1' && adminAuth.isAdmin;
 
-      const data = await getSeasonAnime(req.params.seasonKey, {
+      const data = await getSeasonAnime(normalizedKey, {
         forceRefresh: false,
         includeHidden,
       });
@@ -284,13 +335,18 @@ async function startServer() {
 
   app.post('/api/season/:seasonKey/refresh', async (req, res) => {
     try {
-      const token = extractBearerToken(req);
-      const session = token ? verifyAdminTokenSession(token) : null;
-      const includeHidden = req.query.includeHidden === '1' && Boolean(session);
+      const adminAuth = await resolveOptionalAdminAuth(req);
+      const includeHidden = req.query.includeHidden === '1' && adminAuth.isAdmin;
       const parsedKey = parseSeasonKey(req.params.seasonKey);
       const normalizedKey = `${parsedKey.season}_${parsedKey.year}`;
+      const meta = getSeasonMeta(normalizedKey);
 
-      if (!session) {
+      if (!adminAuth.isAdmin && !isSeasonMetaPublic(meta)) {
+        res.status(404).json({ error: 'الموسم غير متاح للعرض العام حاليًا.' });
+        return;
+      }
+
+      if (!adminAuth.isAdmin) {
         const now = Date.now();
         const lastRefreshAt = unauthRefreshCooldown.get(normalizedKey) ?? 0;
         if (now - lastRefreshAt < UNAUTH_REFRESH_COOLDOWN_MS) {
@@ -307,10 +363,10 @@ async function startServer() {
         includeHidden,
       });
 
-      if (session) {
+      if (adminAuth.isAdmin && adminAuth.username && adminAuth.role) {
         recordActivityLog({
-          actorUsername: session.username,
-          actorRole: session.role,
+          actorUsername: adminAuth.username,
+          actorRole: adminAuth.role,
           actionType: 'import_data',
           entityType: 'season',
           entityId: data.seasonKey,
@@ -436,7 +492,15 @@ async function startServer() {
 
   app.get('/api/community/stats/:seasonKey', async (req, res) => {
     try {
-      const stats = await buildCommunityStats(req.params.seasonKey);
+      const parsedKey = parseSeasonKey(req.params.seasonKey);
+      const normalizedKey = `${parsedKey.season}_${parsedKey.year}`;
+      const adminAuth = await resolveOptionalAdminAuth(req);
+      const meta = getSeasonMeta(normalizedKey);
+      if (!adminAuth.isAdmin && !isSeasonMetaPublic(meta)) {
+        res.status(404).json({ error: 'إحصائيات هذا الموسم غير متاحة للعرض العام.' });
+        return;
+      }
+      const stats = await buildCommunityStats(normalizedKey);
       res.json(stats);
     } catch (err) {
       res.status(500).json({ error: (err as Error).message });
@@ -665,6 +729,130 @@ async function startServer() {
       });
     }
   );
+
+  // =========================================================================
+  // Gemini AI Arabic Synopsis Translation (Admin-Only Server Endpoint)
+  // =========================================================================
+
+  app.post('/api/admin/translate-synopsis', async (req: AuthenticatedRequest, res) => {
+    const token = extractBearerToken(req);
+    if (!token) {
+      res.status(401).json({ error: 'غير مصرح. يرجى تسجيل الدخول بحساب الإدارة أولاً.' });
+      return;
+    }
+
+    let adminUser = verifyAdminTokenSession(token);
+    if (adminUser) {
+      if (adminUser.role !== 'super_admin' && adminUser.role !== 'admin' && adminUser.role !== 'editor') {
+        res.status(403).json({ error: 'صلاحيات دورك الحالي لا تسمح باستخدام خدمة الترجمة.' });
+        return;
+      }
+    } else {
+      const fbResult = await verifyFirebaseAdminIdToken(token);
+      if (fbResult.status === 'forbidden') {
+        res.status(403).json({ error: 'الحساب الحالي لا يملك صلاحيات الإدارة لتوليد الترجمات.' });
+        return;
+      }
+      if (fbResult.status === 'invalid') {
+        res.status(401).json({ error: 'تعذر التحقق من جلسة الإدارة. يرجى إعادة تسجيل الدخول.' });
+        return;
+      }
+      adminUser = fbResult.user;
+    }
+
+    const rateKey = `translate:${adminUser.username}:${req.ip || 'unknown'}`;
+    const rate = translateRateLimiter.check(rateKey);
+    if (!rate.allowed) {
+      res.setHeader('Retry-After', String(rate.retryAfterSeconds));
+      res.status(429).json({
+        error: `تم تجاوز الحد المسموح لطلبات الترجمة مؤقتًا. يرجى الانتظار ${rate.retryAfterSeconds} ثانية ثم إعادة المحاولة.`,
+        code: 'RATE_LIMITED',
+      });
+      return;
+    }
+
+    const body = req.body as Record<string, unknown> | undefined;
+    if (!body || typeof body !== 'object' || Array.isArray(body)) {
+      res.status(400).json({ error: 'بيانات الطلب غير صالحة.' });
+      return;
+    }
+
+    const rawDescription = typeof body.description === 'string' ? body.description.trim() : '';
+    if (!rawDescription) {
+      res.status(400).json({
+        error: 'لا توجد نبذة إنجليزية مصدرية للترجمة. يرجى إدخال الوصف الإنجليزي أولاً.',
+        code: 'MISSING_DESCRIPTION',
+      });
+      return;
+    }
+    if (rawDescription.length > MAX_SOURCE_DESCRIPTION_LENGTH) {
+      res.status(400).json({
+        error: `النص الإنجليزي المصدر طويل جدًا (الحد الأقصى ${MAX_SOURCE_DESCRIPTION_LENGTH} حرف).`,
+        code: 'DESCRIPTION_TOO_LONG',
+      });
+      return;
+    }
+
+    const title = typeof body.title === 'string' ? body.title.trim().slice(0, 300) : null;
+    const nativeTitle =
+      typeof body.nativeTitle === 'string' ? body.nativeTitle.trim().slice(0, 200) : null;
+    const genres = Array.isArray(body.genres)
+      ? body.genres
+          .filter((g): g is string => typeof g === 'string' && g.trim().length > 0)
+          .map((g) => g.trim().slice(0, 40))
+          .slice(0, 10)
+      : [];
+    const animeIdNum =
+      body.animeId !== undefined && Number.isInteger(Number(body.animeId)) && Number(body.animeId) > 0
+        ? Number(body.animeId)
+        : null;
+
+    try {
+      const translated = await translateAnimeMetadataToArabic({
+        target: 'synopsis',
+        title,
+        nativeTitle,
+        description: rawDescription,
+        genres,
+      });
+
+      if (!translated.arabicSynopsis) {
+        res.status(502).json({
+          error: 'لم تُعد خدمة الترجمة نصًا عربيًا صالحًا. يرجى إعادة المحاولة.',
+          code: 'INVALID_RESPONSE',
+        });
+        return;
+      }
+
+      try {
+        recordActivityLog({
+          actorUsername: adminUser.username,
+          actorRole: adminUser.role,
+          actionType: 'anime_update',
+          entityType: 'anime',
+          entityId: animeIdNum ? String(animeIdNum) : undefined,
+          summary: `توليد مسودة ترجمة عربية للنبذة عبر Gemini (${translated.modelUsed || 'gemini'})`,
+        });
+      } catch {
+        // Non-blocking audit log fallback
+      }
+
+      res.json({
+        arabicSynopsis: translated.arabicSynopsis,
+        model: translated.modelUsed,
+        sourceDescription: rawDescription,
+      });
+    } catch (err) {
+      if (err instanceof TranslateServiceError) {
+        res.status(err.status).json({ error: err.message, code: err.code });
+        return;
+      }
+      res.status(502).json({
+        error: 'تعذر إتمام الترجمة عبر Gemini حاليًا. يرجى المحاولة مرة أخرى.',
+        code: 'UNKNOWN_ERROR',
+      });
+    }
+  });
 
   // =========================================================================
   // Anime Full CRUD & Bulk Actions
@@ -1411,6 +1599,7 @@ async function startServer() {
         votingOpen: req.body?.votingOpen !== undefined ? Boolean(req.body.votingOpen) : true,
         votingStartAt: cleanOptionalText(req.body?.votingStartAt, 40) ?? null,
         votingEndAt: cleanOptionalText(req.body?.votingEndAt, 40) ?? null,
+        isHidden: req.body?.isHidden !== undefined ? Boolean(req.body.isHidden) : false,
         sortOrder,
       });
 
@@ -1468,6 +1657,7 @@ async function startServer() {
             ? cleanOptionalText(body.votingEndAt, 40) ?? null
             : undefined,
         isArchived: typeof body.isArchived === 'boolean' ? body.isArchived : undefined,
+        isHidden: typeof body.isHidden === 'boolean' ? body.isHidden : undefined,
         sortOrder,
       });
 
@@ -1481,6 +1671,13 @@ async function startServer() {
         updateAdminSettings({ activeSeason: normalizedKey });
       }
 
+      const visibilityActionSummary =
+        typeof body.isHidden === 'boolean'
+          ? body.isHidden
+            ? `إخفاء موسم ${updated.labelAr} (${updated.seasonKey}) عن الزوار`
+            : `إظهار موسم ${updated.labelAr} (${updated.seasonKey}) للزوار`
+          : `تحديث إعدادات موسم ${updated.labelAr} (${updated.status})`;
+
       recordActivityLog({
         actorUsername: req.adminUser!.username,
         actorRole: req.adminUser!.role,
@@ -1488,7 +1685,7 @@ async function startServer() {
           typeof body.votingOpen === 'boolean' ? 'voting_toggle' : 'season_update',
         entityType: 'season',
         entityId: normalizedKey,
-        summary: `تحديث إعدادات موسم ${updated.labelAr} (${updated.status})`,
+        summary: visibilityActionSummary,
       });
 
       res.json({ season: getSeasonMeta(normalizedKey) });
@@ -2371,15 +2568,52 @@ async function startServer() {
       .replace(/'/g, '&#039;');
   }
 
-  async function findAnimeByIdAcrossSeasons(animeIdNum: number): Promise<{ item: AnimeItem; seasonKey: string } | null> {
-    const seasons = listSeasonsMeta();
-    for (const s of seasons) {
+  async function findAnimeByIdAcrossSeasons(
+    animeIdNum: number,
+    requestedSeasonKey?: string | null
+  ): Promise<{ item: AnimeItem; seasonKey: string } | null> {
+    const publicSeasons = filterPublicSeasonsMeta(listSeasonsMeta());
+    if (requestedSeasonKey) {
+      const target = publicSeasons.find((s) => s.seasonKey === requestedSeasonKey);
+      if (!target) {
+        return null;
+      }
       try {
-        const resData = await getSeasonAnime(s.seasonKey, { forceRefresh: false, includeHidden: true });
+        const resData = await getSeasonAnime(target.seasonKey, {
+          forceRefresh: false,
+          includeHidden: false,
+        });
+        const found = resData?.items?.find((item) => item.id === animeIdNum);
+        if (
+          !found ||
+          found.hidden ||
+          (found as { isDeleted?: boolean }).isDeleted ||
+          found.reviewStatus === 'draft' ||
+          found.reviewStatus === 'archived'
+        ) {
+          return null;
+        }
+        return { item: found, seasonKey: target.seasonKey };
+      } catch {
+        return null;
+      }
+    }
+
+    for (const s of publicSeasons) {
+      try {
+        const resData = await getSeasonAnime(s.seasonKey, {
+          forceRefresh: false,
+          includeHidden: false,
+        });
         if (resData && Array.isArray(resData.items)) {
           const found = resData.items.find((item) => item.id === animeIdNum);
           if (found) {
-            if (found.hidden || (found as any).isDeleted || found.reviewStatus === 'draft' || found.reviewStatus === 'archived') {
+            if (
+              found.hidden ||
+              (found as { isDeleted?: boolean }).isDeleted ||
+              found.reviewStatus === 'draft' ||
+              found.reviewStatus === 'archived'
+            ) {
               return null;
             }
             return { item: found, seasonKey: s.seasonKey };
@@ -2392,6 +2626,17 @@ async function startServer() {
     return null;
   }
 
+  app.get('/sitemap.xml', (req, res) => {
+    const publicSeasons = filterPublicSeasonsMeta(listSeasonsMeta());
+    const proto = req.get('x-forwarded-proto') || req.protocol || 'https';
+    const host = req.get('host');
+    const baseUrl = host ? `${proto}://${host}` : '';
+    const xml = buildSitemapXml(publicSeasons, baseUrl);
+    res.setHeader('Content-Type', 'application/xml; charset=utf-8');
+    res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
+    res.send(xml);
+  });
+
   app.get('*', async (req, res, next) => {
     const animeIdParam = req.query.anime;
     if (!animeIdParam) {
@@ -2402,8 +2647,18 @@ async function startServer() {
       return next();
     }
 
+    let requestedSeasonKey: string | null = null;
+    if (typeof req.query.season === 'string' && req.query.season.trim()) {
+      const parsedS = parseSeasonKey(req.query.season);
+      requestedSeasonKey = `${parsedS.season}_${parsedS.year}`;
+      const meta = getSeasonMeta(requestedSeasonKey);
+      if (!isSeasonMetaPublic(meta)) {
+        return next();
+      }
+    }
+
     try {
-      const found = await findAnimeByIdAcrossSeasons(animeIdNum);
+      const found = await findAnimeByIdAcrossSeasons(animeIdNum, requestedSeasonKey);
       if (!found) {
         return next();
       }

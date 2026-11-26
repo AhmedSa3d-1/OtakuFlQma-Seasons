@@ -552,7 +552,8 @@ export async function fetchFirestoreBootstrapOverlay(options?: {
           const d = docSnap.data();
           const status = (d.status as SeasonLifecycleStatus) || 'upcoming';
           const isArchived = Boolean(d.isArchived) || status === 'archived';
-          if (isArchived) return;
+          const isHidden = Boolean(d.isHidden);
+          if (isArchived || isHidden) return;
           seasonsMeta.push({
             seasonKey: String(d.seasonKey || docSnap.id),
             seasonName: (d.seasonName as SeasonName) || 'WINTER',
@@ -564,6 +565,7 @@ export async function fetchFirestoreBootstrapOverlay(options?: {
             votingStartAt: (d.votingStartAt as string | null) ?? null,
             votingEndAt: (d.votingEndAt as string | null) ?? null,
             isArchived: false,
+            isHidden: false,
             sortOrder: typeof d.sortOrder === 'number' && Number.isFinite(d.sortOrder) ? d.sortOrder : null,
             updatedAt: toIsoString(d.updatedAt),
           });
@@ -1415,6 +1417,7 @@ export async function saveSeasonMetaToFirestore(
           ? clampStr(meta.votingEndAt, 40)
           : clampStr(existing.votingEndAt ?? null, 40),
       isArchived: meta.isArchived !== undefined ? Boolean(meta.isArchived) : Boolean(existing.isArchived ?? false),
+      isHidden: meta.isHidden !== undefined ? Boolean(meta.isHidden) : Boolean(existing.isHidden ?? false),
       sortOrder: resolvedSortOrder,
       updatedAt: serverTimestamp(),
     };
@@ -1426,11 +1429,18 @@ export async function saveSeasonMetaToFirestore(
       await saveSiteSettingsToFirestore({ activeSeason: normalizedKey });
     }
 
+    const visibilitySummary =
+      meta.isHidden !== undefined
+        ? meta.isHidden
+          ? `إخفاء موسم ${nextDoc.labelAr} (${normalizedKey}) عن الزوار`
+          : `إظهار موسم ${nextDoc.labelAr} (${normalizedKey}) للزوار`
+        : `${snap.exists() ? 'تحديث' : 'إنشاء'} موسم ${nextDoc.labelAr} (${normalizedKey})`;
+
     await logActivityToFirestore({
       actionType: snap.exists() ? 'season_update' : 'season_create',
       entityType: 'season',
       entityId: normalizedKey,
-      summary: `${snap.exists() ? 'تحديث' : 'إنشاء'} موسم ${nextDoc.labelAr} (${normalizedKey})`,
+      summary: visibilitySummary,
     });
 
     return {
@@ -1519,24 +1529,30 @@ export async function saveSiteConfigToFirestore(
 export async function listAllFirestoreSeasons(): Promise<SeasonMetaRecord[]> {
   const path = 'seasons_meta';
   try {
-    const q = isFirebaseAdminSignedIn()
+    const adminSignedIn = isFirebaseAdminSignedIn();
+    const q = adminSignedIn
       ? collection(db, 'seasons_meta')
       : query(collection(db, 'seasons_meta'), where('isArchived', '==', false));
     const snap = await getDocsFromServer(q);
     const list: SeasonMetaRecord[] = [];
     snap.forEach((docSnap) => {
       const d = docSnap.data();
+      const status = (d.status as SeasonLifecycleStatus) || 'upcoming';
+      const isArchived = Boolean(d.isArchived) || status === 'archived';
+      const isHidden = Boolean(d.isHidden);
+      if (!adminSignedIn && (isArchived || isHidden)) return;
       list.push({
         seasonKey: String(d.seasonKey || docSnap.id),
         seasonName: (d.seasonName as SeasonName) || 'WINTER',
         year: Number(d.year) || 2027,
         labelAr: String(d.labelAr || ''),
         labelEn: String(d.labelEn || ''),
-        status: (d.status as SeasonLifecycleStatus) || 'upcoming',
+        status,
         votingOpen: Boolean(d.votingOpen),
         votingStartAt: (d.votingStartAt as string | null) ?? null,
         votingEndAt: (d.votingEndAt as string | null) ?? null,
         isArchived: Boolean(d.isArchived),
+        isHidden,
         sortOrder: typeof d.sortOrder === 'number' && Number.isFinite(d.sortOrder) ? d.sortOrder : null,
         updatedAt: toIsoString(d.updatedAt),
       });

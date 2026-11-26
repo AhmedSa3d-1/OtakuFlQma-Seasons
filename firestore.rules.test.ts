@@ -72,12 +72,16 @@ test('Dirty Dozen security gates are present in rules', () => {
   // 10: Immutable activity logs
   assert.match(rulesText, /allow update, delete:\s*if\s*false;/);
 
-  // 11: Public get & list queries enforce resource.data visibility
-  assert.match(rulesText, /existing\(\)\.hidden\s*==\s*false\s*&&\s*existing\(\)\.isDeleted\s*==\s*false/);
-  assert.match(rulesText, /allow list:\s*if\s*existing\(\)\.hidden\s*==\s*false\s*\|\|\s*isAdmin\(\);/);
+  // 11: Public get & list queries enforce resource.data visibility & parent season public status
+  assert.match(rulesText, /isParentSeasonPublic\(seasonKey\)\s*&&\s*existing\(\)\.hidden\s*==\s*false\s*&&\s*existing\(\)\.isDeleted\s*==\s*false/);
+  assert.match(rulesText, /allow list:\s*if\s*\(isParentSeasonPublic\(seasonKey\)\s*&&\s*existing\(\)\.hidden\s*==\s*false\)\s*\|\|\s*isAdmin\(\);/);
   assert.match(rulesText, /\(!data\.isDeleted\s*\|\|\s*data\.hidden\s*==\s*true\)/);
 
-  // 12: SeasonMeta sortOrder support in blueprint and rules
+  // 12: SeasonMeta sortOrder and isHidden support in blueprint and rules
   assert.ok(blueprint.entities?.SeasonMeta?.properties?.sortOrder, 'Missing sortOrder in blueprint');
+  assert.ok(blueprint.entities?.SeasonMeta?.properties?.isHidden, 'Missing isHidden in blueprint');
   assert.match(rulesText, /data\.sortOrder is int && data\.sortOrder >= 0 && data\.sortOrder <= 10000/);
+  assert.match(rulesText, /!\('isHidden' in data\)\s*\|\|\s*data\.isHidden is bool/);
+  assert.match(rulesText, /function isSeasonPublicData\(data\)/);
+  assert.match(rulesText, /!\('isHidden' in data\)\s*\|\|\s*data\.isHidden == false/);
 });

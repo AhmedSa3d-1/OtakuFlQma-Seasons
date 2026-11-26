@@ -22,6 +22,7 @@ import {
   saveSiteSettingsToFirestore,
   type FirestoreAnimeDoc,
 } from '../firebase/firestoreStore';
+import { auth } from '../firebase';
 import { invalidateFirestoreCache } from '../firebase/firestoreCache';
 import type {
   ActivityLogEntry,
@@ -156,10 +157,10 @@ export async function fetchBootstrap(options?: {
   const siteConfig = fsOverlay.siteConfig ?? serverRes?.siteConfig;
 
   // Firestore seasons_meta is the sole authority for public seasons when Firestore responds cleanly.
-  // Archived seasons are strictly excluded from visitor navigation.
+  // Archived and hidden seasons are strictly excluded from visitor navigation.
   const availableSeasons = sortSeasonOptions(
     fsOverlay.seasonsMeta
-      .filter((sm) => !sm.isArchived && sm.status !== 'archived')
+      .filter((sm) => !sm.isArchived && !sm.isHidden && sm.status !== 'archived')
       .map((sm) => ({
         key: sm.seasonKey,
         season: sm.seasonName,
@@ -173,13 +174,19 @@ export async function fetchBootstrap(options?: {
       }))
   );
 
-  const fsStats = await fetchFirestoreCommunityStats(settings.activeSeason, options);
+  const publicActiveSeasonKey = availableSeasons.some((s) => s.key === settings.activeSeason)
+    ? settings.activeSeason
+    : (availableSeasons[0]?.key || '');
+
+  const fsStats = publicActiveSeasonKey
+    ? await fetchFirestoreCommunityStats(publicActiveSeasonKey, options)
+    : null;
   const communitySummary =
     fsStats ??
-    (serverRes?.communitySummary.seasonKey === settings.activeSeason
+    (publicActiveSeasonKey && serverRes?.communitySummary.seasonKey === publicActiveSeasonKey
       ? serverRes.communitySummary
       : {
-          seasonKey: settings.activeSeason,
+          seasonKey: publicActiveSeasonKey || settings.activeSeason,
           totalParticipants: 0,
           totalSelections: 0,
           lastUpdatedAt: null,
@@ -202,11 +209,31 @@ export async function fetchSeasonData(
 ): Promise<SeasonDataResponse> {
   const { season, year } = parseSeasonKey(seasonKey);
   const normalizedKey = `${season}_${year}`;
-  const canQueryHidden = Boolean(options?.includeHidden && isFirebaseAdminSignedIn());
-  const fsRecords = await fetchFirestoreSeasonRecords(normalizedKey, canQueryHidden, {
+  const hasRealServerToken = Boolean(options?.token && !isCloudOnlyToken(options.token));
+  const canQueryCloudHidden = Boolean(options?.includeHidden && isFirebaseAdminSignedIn());
+
+  if (options?.includeHidden && hasRealServerToken && !isFirebaseAdminSignedIn() && options?.token) {
+    return requestJson<SeasonDataResponse>(
+      `/api/season/${encodeURIComponent(normalizedKey)}?includeHidden=1`,
+      { headers: authHeaders(options.token) }
+    );
+  }
+
+  if (!canQueryCloudHidden) {
+    const fsOverlay = await fetchFirestoreBootstrapOverlay({ forceServer: options?.forceServer });
+    if (
+      fsOverlay.settings !== null &&
+      !fsOverlay.seasonsMeta.some(
+        (sm) => sm.seasonKey === normalizedKey && !sm.isArchived && !sm.isHidden && sm.status !== 'archived'
+      )
+    ) {
+      throw new Error('هذا الموسم غير متاح للعرض العام حاليًا.');
+    }
+  }
+  const fsRecords = await fetchFirestoreSeasonRecords(normalizedKey, canQueryCloudHidden, {
     forceServer: options?.forceServer,
   });
-  return buildSeasonResponseFromFirestore(normalizedKey, fsRecords, canQueryHidden);
+  return buildSeasonResponseFromFirestore(normalizedKey, fsRecords, canQueryCloudHidden);
 }
 
 export async function refreshSeasonData(
@@ -315,10 +342,22 @@ export async function enrichAnimeWithMal(seasonKey: string, animeId: number): Pr
 
 export async function fetchCommunityStats(
   seasonKey: string,
-  options?: { forceServer?: boolean }
+  options?: { forceServer?: boolean; allowHidden?: boolean }
 ): Promise<CommunityStats> {
   const { season, year } = parseSeasonKey(seasonKey);
   const normalizedKey = `${season}_${year}`;
+
+  if (!options?.allowHidden && !isFirebaseAdminSignedIn()) {
+    const fsOverlay = await fetchFirestoreBootstrapOverlay({ forceServer: options?.forceServer });
+    if (
+      fsOverlay.settings !== null &&
+      !fsOverlay.seasonsMeta.some(
+        (sm) => sm.seasonKey === normalizedKey && !sm.isArchived && !sm.isHidden && sm.status !== 'archived'
+      )
+    ) {
+      throw new Error('إحصائيات هذا الموسم غير متاحة للعرض العام.');
+    }
+  }
 
   // Read live from Firestore first so offline/unreachable failures throw cleanly
   // rather than returning misleading 0-participant empty stats.
@@ -1074,6 +1113,7 @@ export async function createAdminSeason(
     votingOpen?: boolean;
     votingStartAt?: string | null;
     votingEndAt?: string | null;
+    isHidden?: boolean;
     sortOrder?: number | null;
     setAsActive?: boolean;
   }
@@ -1101,6 +1141,7 @@ export async function createAdminSeason(
         votingOpen: payload.votingOpen,
         votingStartAt: payload.votingStartAt,
         votingEndAt: payload.votingEndAt,
+        isHidden: payload.isHidden,
         sortOrder: payload.sortOrder,
       },
       Boolean(payload.setAsActive)
@@ -1122,6 +1163,7 @@ export async function updateAdminSeason(
     votingStartAt?: string | null;
     votingEndAt?: string | null;
     isArchived?: boolean;
+    isHidden?: boolean;
     sortOrder?: number | null;
     setAsActive?: boolean;
   }
@@ -1150,6 +1192,7 @@ export async function updateAdminSeason(
         votingStartAt: payload.votingStartAt,
         votingEndAt: payload.votingEndAt,
         isArchived: payload.isArchived,
+        isHidden: payload.isHidden,
         sortOrder: payload.sortOrder,
       },
       Boolean(payload.setAsActive)
@@ -1179,7 +1222,7 @@ export async function fetchAdminCommunitySummary(
     const bootstrap = await fetchBootstrap();
     const targetKey = seasonKey || bootstrap.settings.activeSeason;
     const [stats, allMetas] = await Promise.all([
-      fetchCommunityStats(targetKey),
+      fetchCommunityStats(targetKey, { allowHidden: true }),
       listAllFirestoreSeasons(),
     ]);
     const countsMap = await fetchFirestoreAdminSeasonCounts(allMetas.map((m) => m.seasonKey));
@@ -1738,3 +1781,102 @@ export async function syncLocalDatabaseToFirestore(token: string): Promise<{
   }
   return { restoredRecords: 0, restoredSeasons };
 }
+
+export interface TranslateSynopsisResponse {
+  arabicSynopsis: string;
+  model?: string;
+  sourceDescription: string;
+}
+
+export async function translateAnimeSynopsisWithGemini(
+  token: string | null | undefined,
+  payload: {
+    animeId?: number;
+    title?: string | null;
+    nativeTitle?: string | null;
+    description: string;
+    genres?: string[];
+  },
+  options?: { signal?: AbortSignal }
+): Promise<TranslateSynopsisResponse> {
+  const cleanDescription = typeof payload.description === 'string' ? payload.description.trim() : '';
+  if (!cleanDescription) {
+    throw new Error('لا توجد نبذة إنجليزية مصدرية للترجمة. يرجى إدخال الوصف الإنجليزي أولاً.');
+  }
+
+  let bearerToken: string | null = null;
+  if (auth.currentUser && isFirebaseAdminSignedIn()) {
+    try {
+      bearerToken = await auth.currentUser.getIdToken();
+    } catch {
+      bearerToken = null;
+    }
+  }
+  if (!bearerToken && token && !isCloudOnlyToken(token)) {
+    bearerToken = token;
+  }
+
+  if (!bearerToken) {
+    throw new Error('غير مصرح. يرجى تسجيل الدخول بحساب الإدارة أولاً لاستخدام الترجمة الذكية.');
+  }
+
+  let res: Response;
+  try {
+    res = await fetch('/api/admin/translate-synopsis', {
+      method: 'POST',
+      cache: 'no-store',
+      signal: options?.signal,
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${bearerToken}`,
+      },
+      body: JSON.stringify({
+        animeId: payload.animeId,
+        title: payload.title ?? null,
+        nativeTitle: payload.nativeTitle ?? null,
+        description: cleanDescription,
+        genres: payload.genres ?? [],
+      }),
+    });
+  } catch (err) {
+    if (err instanceof DOMException && err.name === 'AbortError') {
+      throw err;
+    }
+    if (err instanceof Error && err.name === 'AbortError') {
+      throw err;
+    }
+    throw new Error('تعذر الاتصال بالخادم لإتمام الترجمة. تحقق من اتصالك بالشبكة وحاول مرة أخرى.');
+  }
+
+  const contentType = res.headers.get('content-type') || '';
+  if (!contentType.includes('application/json')) {
+    throw new Error('تعذر قراءة استجابة خدمة الترجمة من الخادم. يرجى المحاولة مرة أخرى.');
+  }
+
+  const data = (await res.json()) as {
+    arabicSynopsis?: unknown;
+    model?: unknown;
+    sourceDescription?: unknown;
+    error?: unknown;
+  };
+
+  if (!res.ok) {
+    const message =
+      typeof data.error === 'string' && data.error.trim()
+        ? data.error.trim()
+        : 'تعذر إتمام الترجمة عبر Gemini حاليًا. يرجى المحاولة مرة أخرى.';
+    throw new Error(message);
+  }
+
+  if (typeof data.arabicSynopsis !== 'string' || !data.arabicSynopsis.trim()) {
+    throw new Error('لم تُعد خدمة الترجمة نصًا عربيًا صالحًا. يرجى إعادة المحاولة.');
+  }
+
+  return {
+    arabicSynopsis: data.arabicSynopsis.trim(),
+    model: typeof data.model === 'string' ? data.model : undefined,
+    sourceDescription:
+      typeof data.sourceDescription === 'string' ? data.sourceDescription : cleanDescription,
+  };
+}
+

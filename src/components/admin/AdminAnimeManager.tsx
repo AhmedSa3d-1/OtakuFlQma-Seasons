@@ -1,5 +1,6 @@
 import {
   AlertCircle,
+  Check,
   CheckCircle2,
   ChevronLeft,
   ChevronRight,
@@ -10,8 +11,11 @@ import {
   EyeOff,
   Pin,
   Plus,
+  RefreshCw,
   RotateCcw,
   Search,
+  ShieldAlert,
+  Sparkles,
   Trash2,
   X,
 } from 'lucide-react';
@@ -35,6 +39,7 @@ import {
   fetchCombinedSeasonData,
   fetchSeasonData,
   resetAnimeOverrideApi,
+  translateAnimeSynopsisWithGemini,
   updateAdminAnime,
   type AnimeUpsertPayload,
 } from '../../utils/api';
@@ -220,6 +225,35 @@ function normalizeOptionalUrl(
 
 const PAGE_SIZE = 15;
 
+export interface TranslationReviewState {
+  sourceDescription: string;
+  draftArabicSynopsis: string;
+  model?: string;
+  replaceConfirmed: boolean;
+}
+
+export function isTranslationSourceStale(
+  currentDescription: string,
+  capturedSourceDescription: string
+): boolean {
+  return currentDescription.trim() !== capturedSourceDescription.trim();
+}
+
+export function validateReviewedArabicSynopsis(text: string): string | null {
+  const trimmed = text.trim();
+  if (!trimmed) {
+    return 'النبذة العربية المترجمة فارغة. يرجى كتابة نص عربي واضح أو إعادة التوليد.';
+  }
+  const arabicChars = trimmed.match(/[\u0600-\u06FF]/g) ?? [];
+  if (arabicChars.length < 4) {
+    return 'النص لا يحتوي على محتوى عربي كافٍ للحفظ. يرجى المراجعة أو إعادة التوليد.';
+  }
+  if (trimmed.startsWith('{') || trimmed.startsWith('[') || /```/.test(trimmed)) {
+    return 'لا يمكن حفظ مخرجات بصيغة JSON أو Markdown في النبذة العربية.';
+  }
+  return null;
+}
+
 export function AdminAnimeManager({
   token,
   role,
@@ -250,6 +284,16 @@ export function AdminAnimeManager({
   const [savingForm, setSavingForm] = useState(false);
   const [savingSynopsisOnly, setSavingSynopsisOnly] = useState(false);
 
+  const [translatingSynopsis, setTranslatingSynopsis] = useState(false);
+  const [translateError, setTranslateError] = useState<string | null>(null);
+  const [translateNotice, setTranslateNotice] = useState<string | null>(null);
+  const [translationReview, setTranslationReview] = useState<TranslationReviewState | null>(null);
+  const [appliedTranslationSource, setAppliedTranslationSource] = useState<{
+    sourceDescription: string;
+    appliedSynopsis: string;
+  } | null>(null);
+  const translateAbortRef = useRef<AbortController | null>(null);
+
   const [inspectedItem, setInspectedItem] = useState<AnimeItem | null>(null);
   const [confirmDelete, setConfirmDelete] = useState<{
     ids: number[];
@@ -262,6 +306,21 @@ export function AdminAnimeManager({
   const onNotifyRef = useRef(onNotify);
   onNotifyRef.current = onNotify;
   const lastFocusedRef = useRef<string | null>(null);
+
+  const resetTranslationWorkflow = useCallback(() => {
+    translateAbortRef.current?.abort();
+    translateAbortRef.current = null;
+    setTranslatingSynopsis(false);
+    setTranslateError(null);
+    setTranslateNotice(null);
+    setTranslationReview(null);
+    setAppliedTranslationSource(null);
+  }, []);
+
+  const formModalIdentity = formState ? `${formState.mode}:${formState.animeId ?? 'new'}` : 'closed';
+  useEffect(() => {
+    resetTranslationWorkflow();
+  }, [formModalIdentity, resetTranslationWorkflow]);
 
   const loadSeason = useCallback(async () => {
     setLoading(true);
@@ -406,6 +465,19 @@ export function AdminAnimeManager({
     e.preventDefault();
     if (!formState || !allowEdit) return;
     setFormError(null);
+
+    if (
+      appliedTranslationSource &&
+      formState.arabicSynopsis.trim() === appliedTranslationSource.appliedSynopsis.trim() &&
+      isTranslationSourceStale(formState.description, appliedTranslationSource.sourceDescription)
+    ) {
+      const staleMsg =
+        'تغير الوصف الإنجليزي المصدري بعد توليد الترجمة. يرجى إعادة توليد الترجمة أو تعديل النبذة يدويًا قبل الحفظ.';
+      setFormError(staleMsg);
+      setTranslateError(staleMsg);
+      onNotify(staleMsg, 'error');
+      return;
+    }
 
     const hasAnyTitle = Boolean(
       formState.arabicTitle.trim() ||
@@ -610,14 +682,17 @@ export function AdminAnimeManager({
     }
   };
 
-  const handleSaveSynopsisOnly = async () => {
-    if (!formState || formState.mode !== 'edit' || !formState.animeId || !allowEdit) return;
+  const persistSynopsisFields = async (
+    arabicSynopsisValue: string,
+    descriptionValue: string
+  ): Promise<boolean> => {
+    if (!formState || formState.mode !== 'edit' || !formState.animeId || !allowEdit) return false;
     setFormError(null);
     setSavingSynopsisOnly(true);
     try {
       const verified = await updateAnimeSynopsisFields(seasonKey, formState.animeId, {
-        arabicSynopsis: formState.arabicSynopsis,
-        description: formState.description,
+        arabicSynopsis: arabicSynopsisValue,
+        description: descriptionValue,
       });
       setItems((prev) =>
         prev.map((item) =>
@@ -640,18 +715,194 @@ export function AdminAnimeManager({
             }
           : prev
       );
+      setAppliedTranslationSource(null);
+      setTranslationReview(null);
+      setTranslateError(null);
       onNotify(
         'تم حفظ النبذة فقط (arabicSynopsis و description و updatedAt) والتحقق منها مباشرة من Firestore.',
         'success'
       );
       onDataChanged();
+      return true;
     } catch (err) {
       const msg = formatFirestoreWriteErrorMessage(err);
       setFormError(msg);
       onNotify(msg, 'error');
+      return false;
     } finally {
       setSavingSynopsisOnly(false);
     }
+  };
+
+  const handleSaveSynopsisOnly = async () => {
+    if (!formState || formState.mode !== 'edit' || !formState.animeId || !allowEdit) return;
+    if (
+      appliedTranslationSource &&
+      formState.arabicSynopsis.trim() === appliedTranslationSource.appliedSynopsis.trim() &&
+      isTranslationSourceStale(formState.description, appliedTranslationSource.sourceDescription)
+    ) {
+      const staleMsg =
+        'تغير الوصف الإنجليزي المصدري بعد توليد الترجمة. يرجى إعادة توليد الترجمة أو تعديل النبذة يدويًا قبل الحفظ.';
+      setFormError(staleMsg);
+      setTranslateError(staleMsg);
+      onNotify(staleMsg, 'error');
+      return;
+    }
+    await persistSynopsisFields(formState.arabicSynopsis, formState.description);
+  };
+
+  const handleTranslateSynopsisWithGemini = async (options?: { isRegenerate?: boolean }) => {
+    if (!formState || !allowEdit) return;
+    const sourceDescription = formState.description.trim();
+    if (!sourceDescription) {
+      const msg = 'لا توجد نبذة إنجليزية مصدرية للترجمة. يرجى إدخال الوصف الإنجليزي أولاً.';
+      setTranslateError(msg);
+      setTranslateNotice(null);
+      onNotify(msg, 'error');
+      return;
+    }
+
+    translateAbortRef.current?.abort();
+    const controller = new AbortController();
+    translateAbortRef.current = controller;
+
+    setTranslatingSynopsis(true);
+    setTranslateError(null);
+    setTranslateNotice(null);
+
+    try {
+      const parsedGenres = formState.genresText
+        .split(/[,،]/)
+        .map((s) => s.trim())
+        .filter(Boolean);
+      const res = await translateAnimeSynopsisWithGemini(
+        token,
+        {
+          animeId: formState.animeId,
+          title:
+            formState.titleEnglish.trim() ||
+            formState.titleRomaji.trim() ||
+            formState.arabicTitle.trim() ||
+            null,
+          nativeTitle: formState.titleNative.trim() || null,
+          description: sourceDescription,
+          genres: parsedGenres,
+        },
+        { signal: controller.signal }
+      );
+
+      if (controller.signal.aborted) return;
+
+      const validationMsg = validateReviewedArabicSynopsis(res.arabicSynopsis);
+      if (validationMsg) {
+        setTranslateError(validationMsg);
+        onNotify(validationMsg, 'error');
+        return;
+      }
+
+      setTranslationReview({
+        sourceDescription: res.sourceDescription || sourceDescription,
+        draftArabicSynopsis: res.arabicSynopsis,
+        model: res.model,
+        replaceConfirmed: false,
+      });
+      setTranslateNotice(
+        options?.isRegenerate
+          ? 'تمت إعادة توليد الترجمة العربية. يرجى مراجعتها قبل الاعتماد أو الحفظ.'
+          : 'تم توليد مسودة الترجمة العربية بنجاح. يرجى مراجعتها قبل الاعتماد أو الحفظ (لم يتم الحفظ تلقائيًا).'
+      );
+    } catch (err) {
+      if (
+        (err instanceof DOMException && err.name === 'AbortError') ||
+        (err instanceof Error && err.name === 'AbortError')
+      ) {
+        setTranslateNotice('تم إلغاء طلب الترجمة.');
+        return;
+      }
+      const msg =
+        (err as Error).message || 'تعذر إتمام الترجمة عبر Gemini حاليًا. يرجى المحاولة مرة أخرى.';
+      setTranslateError(msg);
+      onNotify(msg, 'error');
+    } finally {
+      if (translateAbortRef.current === controller) {
+        translateAbortRef.current = null;
+      }
+      setTranslatingSynopsis(false);
+    }
+  };
+
+  const handleCancelActiveTranslation = () => {
+    translateAbortRef.current?.abort();
+    translateAbortRef.current = null;
+    setTranslatingSynopsis(false);
+    setTranslateError(null);
+    setTranslateNotice('تم إلغاء طلب الترجمة دون تعديل النبذة الحالية.');
+  };
+
+  const validateAndPrepareReviewedDraft = (): string | null => {
+    if (!formState || !translationReview) return null;
+    if (isTranslationSourceStale(formState.description, translationReview.sourceDescription)) {
+      const msg =
+        'تغير الوصف الإنجليزي المصدري بعد توليد الترجمة. يرجى الضغط على "إعادة التوليد" لمطابقة النص الجديد قبل الاعتماد أو الحفظ.';
+      setTranslateError(msg);
+      onNotify(msg, 'error');
+      return null;
+    }
+
+    const validationError = validateReviewedArabicSynopsis(translationReview.draftArabicSynopsis);
+    if (validationError) {
+      setTranslateError(validationError);
+      onNotify(validationError, 'error');
+      return null;
+    }
+
+    const hasExistingArabicSynopsis = formState.arabicSynopsis.trim().length > 0;
+    if (hasExistingArabicSynopsis && !translationReview.replaceConfirmed) {
+      const msg =
+        'توجد نبذة عربية حالية. يرجى تأكيد خيار الاستبدال أولاً قبل استبدال النبذة الموجودة.';
+      setTranslateError(msg);
+      onNotify(msg, 'error');
+      return null;
+    }
+
+    return translationReview.draftArabicSynopsis.trim();
+  };
+
+  const handleApplyTranslationToField = () => {
+    if (!formState || !translationReview || !allowEdit) return;
+    const cleanDraft = validateAndPrepareReviewedDraft();
+    if (!cleanDraft) return;
+
+    const capturedSource = translationReview.sourceDescription;
+    setFormState((prev) => (prev ? { ...prev, arabicSynopsis: cleanDraft } : prev));
+    setAppliedTranslationSource({
+      sourceDescription: capturedSource,
+      appliedSynopsis: cleanDraft,
+    });
+    setTranslationReview(null);
+    setTranslateError(null);
+    setTranslateNotice(
+      'تم اعتماد الترجمة المراجعة في حقل النبذة العربية. اضغط "حفظ النبذة فقط" أو "حفظ البيانات" لحفظها في Firestore.'
+    );
+  };
+
+  const handleApproveAndSaveReviewedSynopsis = async () => {
+    if (!formState || !translationReview || formState.mode !== 'edit' || !formState.animeId || !allowEdit) {
+      return;
+    }
+    const cleanDraft = validateAndPrepareReviewedDraft();
+    if (!cleanDraft) return;
+
+    const saved = await persistSynopsisFields(cleanDraft, formState.description);
+    if (saved) {
+      setTranslateNotice('تم اعتماد الترجمة المراجعة وحفظها في Firestore بنجاح.');
+    }
+  };
+
+  const handleCancelTranslationReview = () => {
+    setTranslationReview(null);
+    setTranslateError(null);
+    setTranslateNotice('تم إلغاء مراجعة الترجمة دون تعديل النبذة الحالية.');
   };
 
   const handleQuickToggle = async (
@@ -1762,37 +2013,253 @@ export function AdminAnimeManager({
               ))}
             </div>
 
-            {/* Synopsis */}
-            <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
-              <div className="space-y-1">
-                <label className="block text-xs font-medium text-[#4B5563] dark:text-[#BEBBB5]">
-                  الوصف والنبذة بالعربية
-                </label>
-                <textarea
-                  rows={4}
-                  value={formState.arabicSynopsis}
-                  onChange={(e) =>
-                    setFormState({ ...formState, arabicSynopsis: e.target.value })
-                  }
-                  placeholder="نبذة القصة بالعربية..."
-                  className="w-full rounded-lg border border-[#101318]/15 bg-[#F6F7F9] px-3 py-2 text-xs sm:text-sm text-[#101318] dark:border-white/15 dark:bg-[#101318] dark:text-[#F5F5F5]"
-                />
+            {/* Synopsis & Gemini Translation Workflow */}
+            <div className="space-y-3">
+              {allowEdit && (
+                <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[#D4AF65]/30 bg-[#D4AF65]/8 px-3.5 py-2.5">
+                  <div className="space-y-0.5">
+                    <p className="text-xs font-bold text-[#101318] dark:text-[#F5F5F5]">
+                      ترجمة النبذة بالعربية بالذكاء الاصطناعي (Gemini)
+                    </p>
+                    <p className="text-[11px] text-[#4B5563] dark:text-[#BEBBB5]">
+                      تُعرض النتيجة للمراجعة والتعديل أولاً ولا تُحفظ أو تستبدل النبذة الحالية تلقائيًا.
+                    </p>
+                  </div>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <button
+                      type="button"
+                      data-testid="translate-synopsis-gemini-btn"
+                      disabled={translatingSynopsis || savingSynopsisOnly || savingForm}
+                      onClick={() => handleTranslateSynopsisWithGemini()}
+                      className="inline-flex items-center gap-1.5 rounded-lg bg-[#E60066] px-3.5 py-1.5 text-xs font-bold text-white shadow-sm hover:bg-[#FF1A75] disabled:opacity-50"
+                    >
+                      <Sparkles className="h-3.5 w-3.5" />
+                      <span>
+                        {translatingSynopsis
+                          ? 'جاري الترجمة عبر Gemini...'
+                          : 'ترجمة النبذة للعربية باستخدام Gemini'}
+                      </span>
+                    </button>
+                    {translatingSynopsis && (
+                      <button
+                        type="button"
+                        data-testid="cancel-translate-request-btn"
+                        onClick={handleCancelActiveTranslation}
+                        className="rounded-lg border border-[#101318]/20 px-3 py-1.5 text-xs font-semibold text-[#101318] hover:bg-black/5 dark:border-white/20 dark:text-[#F5F5F5] dark:hover:bg-white/10"
+                      >
+                        إلغاء الطلب
+                      </button>
+                    )}
+                  </div>
+                </div>
+              )}
+
+              {translateError && (
+                <div
+                  role="alert"
+                  data-testid="gemini-translate-error"
+                  className="flex items-start gap-2 rounded-xl border border-rose-500/45 bg-rose-500/10 px-3.5 py-2.5 text-xs font-semibold text-rose-700 dark:text-rose-200"
+                >
+                  <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-rose-500" />
+                  <span>{translateError}</span>
+                </div>
+              )}
+
+              {translateNotice && !translateError && (
+                <div
+                  role="status"
+                  data-testid="gemini-translate-notice"
+                  className="flex items-start gap-2 rounded-xl border border-emerald-500/35 bg-emerald-500/10 px-3.5 py-2 text-xs font-medium text-emerald-800 dark:text-emerald-200"
+                >
+                  <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0 text-emerald-500" />
+                  <span>{translateNotice}</span>
+                </div>
+              )}
+
+              <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
+                <div className="space-y-1">
+                  <label className="block text-xs font-medium text-[#4B5563] dark:text-[#BEBBB5]">
+                    الوصف والنبذة بالعربية
+                  </label>
+                  <textarea
+                    rows={4}
+                    value={formState.arabicSynopsis}
+                    onChange={(e) => {
+                      setFormState({ ...formState, arabicSynopsis: e.target.value });
+                      if (appliedTranslationSource) {
+                        setAppliedTranslationSource(null);
+                      }
+                    }}
+                    placeholder="نبذة القصة بالعربية..."
+                    className="w-full rounded-lg border border-[#101318]/15 bg-[#F6F7F9] px-3 py-2 text-xs sm:text-sm text-[#101318] dark:border-white/15 dark:bg-[#101318] dark:text-[#F5F5F5]"
+                  />
+                </div>
+                <div className="space-y-1">
+                  <label className="block text-xs font-medium text-[#4B5563] dark:text-[#BEBBB5]">
+                    الوصف الإنجليزي / المصدري
+                  </label>
+                  <textarea
+                    rows={4}
+                    dir="ltr"
+                    value={formState.description}
+                    onChange={(e) =>
+                      setFormState({ ...formState, description: e.target.value })
+                    }
+                    placeholder="Original synopsis..."
+                    className="w-full rounded-lg border border-[#101318]/15 bg-[#F6F7F9] px-3 py-2 text-xs sm:text-sm text-[#101318] dark:border-white/15 dark:bg-[#101318] dark:text-[#F5F5F5]"
+                  />
+                </div>
               </div>
-              <div className="space-y-1">
-                <label className="block text-xs font-medium text-[#4B5563] dark:text-[#BEBBB5]">
-                  الوصف الإنجليزي / المصدري
-                </label>
-                <textarea
-                  rows={4}
-                  dir="ltr"
-                  value={formState.description}
-                  onChange={(e) =>
-                    setFormState({ ...formState, description: e.target.value })
-                  }
-                  placeholder="Original synopsis..."
-                  className="w-full rounded-lg border border-[#101318]/15 bg-[#F6F7F9] px-3 py-2 text-xs sm:text-sm text-[#101318] dark:border-white/15 dark:bg-[#101318] dark:text-[#F5F5F5]"
-                />
-              </div>
+
+              {translationReview && allowEdit && (() => {
+                const isReviewSourceStale = isTranslationSourceStale(
+                  formState.description,
+                  translationReview.sourceDescription
+                );
+                const hasExistingArabicSynopsis = formState.arabicSynopsis.trim().length > 0;
+                const needsConfirmBlock = hasExistingArabicSynopsis && !translationReview.replaceConfirmed;
+
+                return (
+                  <div
+                    data-testid="gemini-translation-review"
+                    className="space-y-3 rounded-xl border border-[#D4AF65]/50 bg-[#1E222B]/5 p-4 dark:bg-[#101318]/85"
+                  >
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div className="flex items-center gap-2">
+                        <Sparkles className="h-4 w-4 text-[#D4AF65]" />
+                        <h4 className="text-xs sm:text-sm font-bold text-[#101318] dark:text-[#F5F5F5]">
+                          مراجعة النبذة العربية المولدة قبل الحفظ
+                        </h4>
+                      </div>
+                      {translationReview.model && (
+                        <span className="text-[11px] font-medium text-[#4B5563] dark:text-[#9297A2]">
+                          النموذج: {translationReview.model}
+                        </span>
+                      )}
+                    </div>
+
+                    {isReviewSourceStale && (
+                      <div
+                        role="alert"
+                        data-testid="gemini-stale-source-warning"
+                        className="flex items-start gap-2 rounded-lg border border-amber-500/50 bg-amber-500/15 px-3 py-2 text-xs font-semibold text-amber-800 dark:text-amber-200"
+                      >
+                        <ShieldAlert className="mt-0.5 h-4 w-4 shrink-0 text-amber-500" />
+                        <span>
+                          تم تعديل الوصف الإنجليزي المصدري بعد توليد هذه الترجمة. يرجى الضغط على «إعادة التوليد» لتحديث الترجمة قبل الاعتماد أو الحفظ.
+                        </span>
+                      </div>
+                    )}
+
+                    <div className="space-y-1">
+                      <label
+                        htmlFor="gemini-translation-draft-textarea"
+                        className="block text-xs font-medium text-[#4B5563] dark:text-[#D4D2CD]"
+                      >
+                        مسودة الترجمة العربية (قابلة للتعديل اليدوي قبل الاعتماد)
+                      </label>
+                      <textarea
+                        id="gemini-translation-draft-textarea"
+                        data-testid="gemini-translation-draft"
+                        rows={4}
+                        value={translationReview.draftArabicSynopsis}
+                        onChange={(e) => {
+                          setTranslateError(null);
+                          setTranslationReview((prev) =>
+                            prev ? { ...prev, draftArabicSynopsis: e.target.value } : prev
+                          );
+                        }}
+                        className="w-full rounded-lg border border-[#D4AF65]/40 bg-white px-3 py-2 text-xs sm:text-sm text-[#101318] dark:bg-[#181B22] dark:text-[#F5F5F5]"
+                      />
+                    </div>
+
+                    {hasExistingArabicSynopsis && (
+                      <label className="flex items-start gap-2 rounded-lg border border-amber-500/35 bg-amber-500/10 px-3 py-2 text-xs font-medium text-amber-900 dark:text-amber-200">
+                        <input
+                          type="checkbox"
+                          data-testid="confirm-replace-arabic-synopsis"
+                          checked={translationReview.replaceConfirmed}
+                          onChange={(e) => {
+                            setTranslateError(null);
+                            setTranslationReview((prev) =>
+                              prev ? { ...prev, replaceConfirmed: e.target.checked } : prev
+                            );
+                          }}
+                          className="mt-0.5 h-4 w-4 accent-[#E60066]"
+                        />
+                        <span>
+                          توجد نبذة عربية حالية محفوظة في الحقل أعلاه — أؤكد رغبتي في استبدالها بهذه الترجمة المراجعة.
+                        </span>
+                      </label>
+                    )}
+
+                    <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <button
+                          type="button"
+                          data-testid="regenerate-gemini-translation-btn"
+                          disabled={translatingSynopsis || savingSynopsisOnly || savingForm}
+                          onClick={() => handleTranslateSynopsisWithGemini({ isRegenerate: true })}
+                          className="inline-flex items-center gap-1.5 rounded-lg border border-[#101318]/20 px-3 py-1.5 text-xs font-semibold text-[#101318] hover:bg-black/5 disabled:opacity-50 dark:border-white/20 dark:text-[#F5F5F5] dark:hover:bg-white/10"
+                        >
+                          <RefreshCw className="h-3.5 w-3.5" />
+                          <span>إعادة التوليد</span>
+                        </button>
+                        <button
+                          type="button"
+                          data-testid="cancel-gemini-translation-btn"
+                          disabled={savingSynopsisOnly || savingForm}
+                          onClick={handleCancelTranslationReview}
+                          className="rounded-lg border border-[#101318]/20 px-3 py-1.5 text-xs font-semibold text-[#4B5563] hover:bg-black/5 disabled:opacity-50 dark:border-white/20 dark:text-[#BEBBB5] dark:hover:bg-white/10"
+                        >
+                          إلغاء
+                        </button>
+                      </div>
+
+                      <div className="flex flex-wrap items-center gap-2">
+                        <button
+                          type="button"
+                          data-testid="apply-gemini-translation-btn"
+                          disabled={
+                            translatingSynopsis ||
+                            savingSynopsisOnly ||
+                            savingForm ||
+                            isReviewSourceStale ||
+                            needsConfirmBlock
+                          }
+                          onClick={handleApplyTranslationToField}
+                          className="inline-flex items-center gap-1.5 rounded-lg border border-[#D4AF65]/60 bg-[#D4AF65]/20 px-3.5 py-1.5 text-xs font-bold text-[#8A6B22] hover:bg-[#D4AF65]/30 disabled:opacity-50 dark:text-[#F2D27A]"
+                        >
+                          <Check className="h-3.5 w-3.5" />
+                          <span>اعتماد في حقل النبذة</span>
+                        </button>
+                        {formState.mode === 'edit' && formState.animeId && (
+                          <button
+                            type="button"
+                            data-testid="save-reviewed-synopsis-btn"
+                            disabled={
+                              translatingSynopsis ||
+                              savingSynopsisOnly ||
+                              savingForm ||
+                              isReviewSourceStale ||
+                              needsConfirmBlock
+                            }
+                            onClick={handleApproveAndSaveReviewedSynopsis}
+                            className="inline-flex items-center gap-1.5 rounded-lg bg-[#E60066] px-3.5 py-1.5 text-xs font-bold text-white hover:bg-[#FF1A75] disabled:opacity-50"
+                          >
+                            <CheckCircle2 className="h-3.5 w-3.5" />
+                            <span>
+                              {savingSynopsisOnly
+                                ? 'جاري الحفظ...'
+                                : 'اعتماد وحفظ في Firestore الآن'}
+                            </span>
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                  </div>
+                );
+              })()}
             </div>
 
             {formState.mode === 'edit' && formState.animeId && allowEdit && (

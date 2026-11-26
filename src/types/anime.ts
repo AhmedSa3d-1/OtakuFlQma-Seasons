@@ -184,6 +184,7 @@ export interface SeasonMetaRecord {
   votingStartAt: string | null;
   votingEndAt: string | null;
   isArchived: boolean;
+  isHidden?: boolean;
   sortOrder?: number | null;
   animeCount?: number;
   publishedCount?: number;

@@ -6,21 +6,6 @@
     <priority>1.0</priority>
   </url>
   <url>
-    <loc>/?view=explore&amp;season=WINTER_2027</loc>
-    <changefreq>daily</changefreq>
-    <priority>0.9</priority>
-  </url>
-  <url>
-    <loc>/?view=schedule&amp;season=WINTER_2027</loc>
-    <changefreq>daily</changefreq>
-    <priority>0.88</priority>
-  </url>
-  <url>
-    <loc>/?view=rankings&amp;season=WINTER_2027</loc>
-    <changefreq>daily</changefreq>
-    <priority>0.85</priority>
-  </url>
-  <url>
     <loc>/?view=wishlist</loc>
     <changefreq>weekly</changefreq>
     <priority>0.7</priority>

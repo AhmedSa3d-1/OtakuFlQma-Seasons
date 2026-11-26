@@ -132,8 +132,18 @@ export function RankingsView({
   }, []);
 
   useEffect(() => {
+    if (seasons.length === 0) {
+      if (seasonKey !== '') setSeasonKey('');
+      return;
+    }
+    if (!seasons.some((s) => s.key === seasonKey)) {
+      setSeasonKey(seasons[0].key);
+    }
+  }, [seasons, seasonKey]);
+
+  useEffect(() => {
     setGraphicUrl(null);
-    if (isUsingSharedActiveSeason) {
+    if (!seasonKey || isUsingSharedActiveSeason) {
       return;
     }
     void loadRemoteSeasonAndStats(seasonKey, true, false);

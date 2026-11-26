@@ -131,8 +131,12 @@ export default function App() {
   const [searchNavActive, setSearchNavActive] = useState(false);
   const [shareMenuOpen, setShareMenuOpen] = useState(false);
   const [copiedShareMode, setCopiedShareMode] = useState<'summary' | 'link' | null>(null);
+  const [bootstrapReady, setBootstrapReady] = useState(false);
   const shareMenuRef = useRef<HTMLDivElement>(null);
   const pendingHistoryModeRef = useRef<'replace' | 'push'>('replace');
+  const requestedUrlSeasonRef = useRef<string | null>(
+    initialShared?.seasonKey || initialUrlState.seasonKey || null
+  );
 
   const participantId = useMemo(() => getOrCreateParticipantId(), []);
   const [votedSeasons, setVotedSeasons] = useState<Record<string, boolean>>(() => {
@@ -208,33 +212,85 @@ export default function App() {
   const currentSeasonOption = useMemo(() => {
     const found = seasons.find((s) => s.key === selectedSeasonKey);
     if (found) return found;
+    if (!selectedSeasonKey || (bootstrapReady && seasons.length === 0)) {
+      return {
+        key: '',
+        season: 'WINTER' as const,
+        year: 2027,
+        labelAr: 'لا توجد مواسم متاحة',
+        labelEn: 'No Available Seasons',
+        fullLabel: 'No Available Seasons – لا توجد مواسم متاحة',
+      };
+    }
     const parsed = parseSeasonKey(selectedSeasonKey);
     return formatSeasonOption(parsed.season, parsed.year);
-  }, [seasons, selectedSeasonKey]);
+  }, [seasons, selectedSeasonKey, bootstrapReady]);
 
-  const reloadBootstrap = useCallback((isInitial = false) => {
-    setBootstrapError(null);
-    return fetchBootstrap()
-      .then((res) => {
-        setBootstrapError(null);
-        setSettings(res.settings);
-        setSeasons(res.availableSeasons);
-        if (res.siteContent) setSiteContent(res.siteContent);
-        if (res.siteConfig) setSiteConfig(res.siteConfig);
-        if (isInitial) {
-          if (!initialShared) {
-            setSelectedSeasonKey(res.settings.activeSeason);
-            setWishlistIds(loadSeasonWishlist(res.settings.activeSeason));
+  const reloadBootstrap = useCallback(
+    (isInitial = false) => {
+      setBootstrapError(null);
+      return fetchBootstrap()
+        .then((res) => {
+          setBootstrapError(null);
+          setSettings(res.settings);
+          setSeasons(res.availableSeasons);
+          if (res.siteContent) setSiteContent(res.siteContent);
+          if (res.siteConfig) setSiteConfig(res.siteConfig);
+
+          const visibleKeys = new Set(res.availableSeasons.map((s) => s.key));
+          const fallbackPublicKey = visibleKeys.has(res.settings.activeSeason)
+            ? res.settings.activeSeason
+            : (res.availableSeasons[0]?.key || '');
+
+          if (isInitial) {
+            const requestedKey = requestedUrlSeasonRef.current;
+            if (requestedKey) {
+              if (visibleKeys.has(requestedKey)) {
+                setSelectedSeasonKey(requestedKey);
+                setWishlistIds(
+                  initialShared ? initialShared.picks : loadSeasonWishlist(requestedKey)
+                );
+              } else {
+                // Deep link / shared link points to a hidden or archived season: block access & clear inspected anime
+                setPendingAnimeId(null);
+                setHomeInspectedAnime(null);
+                setSelectedSeasonKey(fallbackPublicKey);
+                setWishlistIds(fallbackPublicKey ? loadSeasonWishlist(fallbackPublicKey) : []);
+              }
+            } else {
+              if (!fallbackPublicKey) {
+                setPendingAnimeId(null);
+                setHomeInspectedAnime(null);
+              }
+              setSelectedSeasonKey(fallbackPublicKey);
+              setWishlistIds(fallbackPublicKey ? loadSeasonWishlist(fallbackPublicKey) : []);
+            }
+            if (fallbackPublicKey && res.communitySummary.seasonKey === fallbackPublicKey) {
+              setCommunityStats(res.communitySummary);
+            } else if (!fallbackPublicKey) {
+              setCommunityStats(EMPTY_COMMUNITY);
+            }
+          } else {
+            setSelectedSeasonKey((prev) => {
+              if (prev && visibleKeys.has(prev)) return prev;
+              setHomeInspectedAnime(null);
+              setPendingAnimeId(null);
+              setWishlistIds(fallbackPublicKey ? loadSeasonWishlist(fallbackPublicKey) : []);
+              return fallbackPublicKey;
+            });
           }
-          setCommunityStats(res.communitySummary);
-        }
-      })
-      .catch((err: Error) => {
-        setBootstrapError(
-          err?.message || 'تعذر الاتصال بقاعدة البيانات السحابية (Firestore) لتحميل إعدادات الموقع.'
-        );
-      });
-  }, [initialShared]);
+        })
+        .catch((err: Error) => {
+          setBootstrapError(
+            err?.message || 'تعذر الاتصال بقاعدة البيانات السحابية (Firestore) لتحميل إعدادات الموقع.'
+          );
+        })
+        .finally(() => {
+          setBootstrapReady(true);
+        });
+    },
+    [initialShared]
+  );
 
   // Initial bootstrap: active season, logo, available seasons, CMS content & community summary
   useEffect(() => {
@@ -250,6 +306,15 @@ export default function App() {
 
   // Load season anime whenever selectedSeasonKey, previewMode, or reloadTick changes
   useEffect(() => {
+    if (!bootstrapReady) return;
+    if (!selectedSeasonKey || (seasons.length > 0 && !seasons.some((s) => s.key === selectedSeasonKey))) {
+      setSeasonItems([]);
+      setFetchedAt(null);
+      setSeasonError(null);
+      setSeasonLoading(false);
+      return;
+    }
+
     let cancelled = false;
     setSeasonLoading(true);
     setSeasonError(null);
@@ -279,7 +344,7 @@ export default function App() {
     return () => {
       cancelled = true;
     };
-  }, [selectedSeasonKey, previewMode, adminToken, hasAdminSession, seasonReloadTick]);
+  }, [bootstrapReady, seasons, selectedSeasonKey, previewMode, adminToken, hasAdminSession, seasonReloadTick]);
 
   // Resolve pending deep link anime ID when items load
   useEffect(() => {
@@ -333,12 +398,22 @@ export default function App() {
       pendingHistoryModeRef.current = 'replace';
       setSearchNavActive(false);
       setView(parsed.view || 'home');
-      const targetSeason = parsed.seasonKey || settings.activeSeason;
-      if (targetSeason && targetSeason !== selectedSeasonKey) {
-        setSelectedSeasonKey(targetSeason);
-        setWishlistIds(loadSeasonWishlist(targetSeason));
+      const fallbackPublicKey = seasons.some((s) => s.key === settings.activeSeason)
+        ? settings.activeSeason
+        : (seasons[0]?.key || '');
+      const targetSeason =
+        parsed.seasonKey && seasons.some((s) => s.key === parsed.seasonKey)
+          ? parsed.seasonKey
+          : fallbackPublicKey;
+      if (parsed.seasonKey && !seasons.some((s) => s.key === parsed.seasonKey)) {
+        setHomeInspectedAnime(null);
+        setPendingAnimeId(null);
       }
-      if (parsed.animeId) {
+      if (targetSeason !== selectedSeasonKey) {
+        setSelectedSeasonKey(targetSeason);
+        setWishlistIds(targetSeason ? loadSeasonWishlist(targetSeason) : []);
+      }
+      if (parsed.animeId && (!parsed.seasonKey || seasons.some((s) => s.key === parsed.seasonKey))) {
         const match = seasonItems.find((i) => i.id === parsed.animeId);
         if (match) {
           setHomeInspectedAnime(match);
@@ -351,10 +426,18 @@ export default function App() {
     };
     window.addEventListener('popstate', handlePopState);
     return () => window.removeEventListener('popstate', handlePopState);
-  }, [settings.activeSeason, selectedSeasonKey, seasonItems]);
+  }, [seasons, settings.activeSeason, selectedSeasonKey, seasonItems]);
 
   // Load and periodically refresh community stats for active display season (visibility-gated 60s)
   useEffect(() => {
+    if (!bootstrapReady) return;
+    if (!selectedSeasonKey || (seasons.length > 0 && !seasons.some((s) => s.key === selectedSeasonKey))) {
+      setCommunityStats(EMPTY_COMMUNITY);
+      setCommunityError(null);
+      setCommunityLoading(false);
+      return;
+    }
+
     let cancelled = false;
     setCommunityLoading(true);
     setCommunityError(null);
@@ -391,19 +474,23 @@ export default function App() {
       cancelled = true;
       clearInterval(interval);
     };
-  }, [selectedSeasonKey, seasonReloadTick]);
+  }, [bootstrapReady, seasons, selectedSeasonKey, seasonReloadTick]);
 
   const handleRetryFirestore = useCallback(() => {
     void testConnection(true);
     setSeasonReloadTick((t) => t + 1);
   }, []);
 
-  const handleSelectSeason = useCallback((seasonKey: string) => {
-    pendingHistoryModeRef.current = 'push';
-    setSelectedSeasonKey(seasonKey);
-    setWishlistIds(loadSeasonWishlist(seasonKey));
-    setCommunityNotice(null);
-  }, []);
+  const handleSelectSeason = useCallback(
+    (seasonKey: string) => {
+      if (seasons.length > 0 && !seasons.some((s) => s.key === seasonKey)) return;
+      pendingHistoryModeRef.current = 'push';
+      setSelectedSeasonKey(seasonKey);
+      setWishlistIds(loadSeasonWishlist(seasonKey));
+      setCommunityNotice(null);
+    },
+    [seasons]
+  );
 
   const syncToCommunity = useCallback(
     (seasonKey: string, nextIds: number[]) => {

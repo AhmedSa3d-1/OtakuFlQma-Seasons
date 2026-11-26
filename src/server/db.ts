@@ -197,6 +197,9 @@ const seasonsMetaCols = db.prepare('PRAGMA table_info(seasons_meta)').all() as A
 if (!seasonsMetaCols.some((c) => c.name === 'sort_order')) {
   db.exec('ALTER TABLE seasons_meta ADD COLUMN sort_order INTEGER');
 }
+if (!seasonsMetaCols.some((c) => c.name === 'is_hidden')) {
+  db.exec('ALTER TABLE seasons_meta ADD COLUMN is_hidden INTEGER NOT NULL DEFAULT 0');
+}
 
 const existingSettings = db.prepare('SELECT id FROM admin_settings WHERE id = 1').get();
 if (!existingSettings) {
@@ -931,7 +934,7 @@ export function clearSeasonAnimeData(seasonKey: string): {
 export function listSeasonsMeta(): SeasonMetaRecord[] {
   const rows = db
     .prepare(
-      `SELECT season_key, season_name, year, label_ar, label_en, status, voting_open, voting_start_at, voting_end_at, is_archived, sort_order, updated_at
+      `SELECT season_key, season_name, year, label_ar, label_en, status, voting_open, voting_start_at, voting_end_at, is_archived, is_hidden, sort_order, updated_at
        FROM seasons_meta
        ORDER BY COALESCE(sort_order, 9999) ASC, year ASC, CASE season_name WHEN 'WINTER' THEN 1 WHEN 'SPRING' THEN 2 WHEN 'SUMMER' THEN 3 WHEN 'FALL' THEN 4 ELSE 5 END ASC`
     )
@@ -946,6 +949,7 @@ export function listSeasonsMeta(): SeasonMetaRecord[] {
     voting_start_at: string | null;
     voting_end_at: string | null;
     is_archived: number;
+    is_hidden: number;
     sort_order: number | null;
     updated_at: string;
   }>;
@@ -961,6 +965,7 @@ export function listSeasonsMeta(): SeasonMetaRecord[] {
     votingStartAt: r.voting_start_at,
     votingEndAt: r.voting_end_at,
     isArchived: Boolean(r.is_archived),
+    isHidden: Boolean(r.is_hidden),
     sortOrder: typeof r.sort_order === 'number' ? r.sort_order : null,
     updatedAt: r.updated_at,
   }));
@@ -971,7 +976,7 @@ export function getSeasonMeta(seasonKey: string): SeasonMetaRecord | null {
   const normalized = `${parsed.season}_${parsed.year}`;
   const row = db
     .prepare(
-      `SELECT season_key, season_name, year, label_ar, label_en, status, voting_open, voting_start_at, voting_end_at, is_archived, sort_order, updated_at
+      `SELECT season_key, season_name, year, label_ar, label_en, status, voting_open, voting_start_at, voting_end_at, is_archived, is_hidden, sort_order, updated_at
        FROM seasons_meta WHERE season_key = ?`
     )
     .get(normalized) as
@@ -986,6 +991,7 @@ export function getSeasonMeta(seasonKey: string): SeasonMetaRecord | null {
         voting_start_at: string | null;
         voting_end_at: string | null;
         is_archived: number;
+        is_hidden: number;
         sort_order: number | null;
         updated_at: string;
       }
@@ -1003,6 +1009,7 @@ export function getSeasonMeta(seasonKey: string): SeasonMetaRecord | null {
     votingStartAt: row.voting_start_at,
     votingEndAt: row.voting_end_at,
     isArchived: Boolean(row.is_archived),
+    isHidden: Boolean(row.is_hidden),
     sortOrder: typeof row.sort_order === 'number' ? row.sort_order : null,
     updatedAt: row.updated_at,
   };
@@ -1019,6 +1026,7 @@ export function upsertSeasonMeta(input: {
   votingStartAt?: string | null;
   votingEndAt?: string | null;
   isArchived?: boolean;
+  isHidden?: boolean;
   sortOrder?: number | null;
 }): SeasonMetaRecord {
   const parsed = parseSeasonKey(input.seasonKey);
@@ -1038,6 +1046,10 @@ export function upsertSeasonMeta(input: {
       : status === 'archived'
         ? true
         : (existing?.isArchived ?? false);
+  const isHidden =
+    input.isHidden !== undefined
+      ? Boolean(input.isHidden)
+      : Boolean(existing?.isHidden ?? false);
   const votingOpen =
     input.votingOpen !== undefined ? input.votingOpen : (existing?.votingOpen ?? true);
   const votingStartAt =
@@ -1057,8 +1069,8 @@ export function upsertSeasonMeta(input: {
 
   db.prepare(
     `INSERT INTO seasons_meta
-     (season_key, season_name, year, label_ar, label_en, status, voting_open, voting_start_at, voting_end_at, is_archived, sort_order, updated_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+     (season_key, season_name, year, label_ar, label_en, status, voting_open, voting_start_at, voting_end_at, is_archived, is_hidden, sort_order, updated_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
      ON CONFLICT(season_key) DO UPDATE SET
        season_name = excluded.season_name,
        year = excluded.year,
@@ -1069,6 +1081,7 @@ export function upsertSeasonMeta(input: {
        voting_start_at = excluded.voting_start_at,
        voting_end_at = excluded.voting_end_at,
        is_archived = excluded.is_archived,
+       is_hidden = excluded.is_hidden,
        sort_order = excluded.sort_order,
        updated_at = excluded.updated_at`
   ).run(
@@ -1082,6 +1095,7 @@ export function upsertSeasonMeta(input: {
     votingStartAt,
     votingEndAt,
     isArchived ? 1 : 0,
+    isHidden ? 1 : 0,
     sortOrder,
     now
   );
@@ -1095,7 +1109,7 @@ export function isSeasonVotingOpenNow(seasonKey: string): {
 } {
   const meta = getSeasonMeta(seasonKey);
   if (!meta) return { open: true };
-  if (meta.isArchived || !meta.votingOpen) {
+  if (meta.isArchived || meta.isHidden || !meta.votingOpen) {
     return { open: false, reason: 'تم إغلاق التصويت لهذا الموسم من قبل الإدارة.' };
   }
   const nowMs = Date.now();
@@ -1685,6 +1699,8 @@ export function restoreDatabaseSnapshot(snapshot: {
           votingStartAt: sm.votingStartAt,
           votingEndAt: sm.votingEndAt,
           isArchived: sm.isArchived,
+          isHidden: sm.isHidden,
+          sortOrder: sm.sortOrder,
         });
         restoredSeasons++;
       }

@@ -37,12 +37,13 @@ import {
   claimAdminPasscode,
   fetchAdminAuthStatus,
   fetchAdminNotifications,
+  fetchAdminSeasons,
   fetchGlobalAdminSearch,
   loginAdminPasscode,
   syncLocalDatabaseToFirestore,
   type GlobalSearchResponse,
 } from '../utils/api';
-import type { SeasonOption } from '../utils/season';
+import { sortSeasonOptions, type SeasonOption } from '../utils/season';
 import { AdminActivityLogs } from './admin/AdminActivityLogs';
 import { AdminAnimeManager } from './admin/AdminAnimeManager';
 import { AdminCommunityManager } from './admin/AdminCommunityManager';
@@ -142,6 +143,8 @@ export function AdminDashboardView({
   // Cross-section focus state
   const [animeFocusSeason, setAnimeFocusSeason] = useState<string>(settings.activeSeason);
   const [animeFocusId, setAnimeFocusId] = useState<number | null>(null);
+  const [adminSeasons, setAdminSeasons] = useState<SeasonOption[] | null>(null);
+  const [adminSeasonsTick, setAdminSeasonsTick] = useState(0);
 
   // Global Search
   const [searchQuery, setSearchQuery] = useState('');
@@ -233,6 +236,36 @@ export function AdminDashboardView({
     };
   }, [effectiveToken, effectiveUser]);
 
+  // Load ALL seasons (including hidden/archived) for admin editing tools
+  useEffect(() => {
+    if (!effectiveToken || !effectiveUser) {
+      setAdminSeasons(null);
+      return;
+    }
+    let cancelled = false;
+    fetchAdminSeasons(effectiveToken)
+      .then((res) => {
+        if (cancelled) return;
+        const mapped: SeasonOption[] = sortSeasonOptions(
+          res.seasons.map((s) => ({
+            key: s.seasonKey,
+            season: s.seasonName,
+            year: s.year,
+            labelAr: s.labelAr,
+            labelEn: s.labelEn,
+            fullLabel: `${s.labelEn} – ${s.labelAr}`,
+            sortOrder: s.sortOrder ?? null,
+            isHidden: Boolean(s.isHidden),
+          }))
+        );
+        setAdminSeasons(mapped);
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [effectiveToken, effectiveUser, adminSeasonsTick, seasons]);
+
   // Global Search debounce
   useEffect(() => {
     if (!effectiveToken || !effectiveUser || searchQuery.trim().length < 2) {
@@ -287,6 +320,7 @@ export function AdminDashboardView({
         'success',
         `تمت مزامنة البيانات إلى Cloud Firestore (${res.restoredRecords} أنمي، ${res.restoredSeasons} موسم).`
       );
+      setAdminSeasonsTick((t) => t + 1);
       onOverridesChanged();
     } catch (err) {
       showToast('error', (err as Error).message || 'تعذر مزامنة البيانات إلى السحابة.');
@@ -361,12 +395,19 @@ export function AdminDashboardView({
     [jumpToAnimeEditor]
   );
 
+  const handleAdminDataChanged = useCallback(() => {
+    setAdminSeasonsTick((t) => t + 1);
+    onOverridesChanged();
+  }, [onOverridesChanged]);
+
+  const adminSeasonOptions = useMemo(() => adminSeasons ?? seasons, [adminSeasons, seasons]);
+
   const handleSettingsSaved = useCallback(
     (nextSettings: AdminSettings, nextCfg?: SiteConfigSettings) => {
       onSettingsUpdated(nextSettings, nextCfg);
-      onOverridesChanged();
+      handleAdminDataChanged();
     },
-    [onSettingsUpdated, onOverridesChanged]
+    [onSettingsUpdated, handleAdminDataChanged]
   );
 
   // Auth loading
@@ -912,10 +953,10 @@ export function AdminDashboardView({
               <AdminAnimeManager
                 token={effectiveToken}
                 role={effectiveUser.role}
-                seasons={seasons}
+                seasons={adminSeasonOptions}
                 initialSeasonKey={animeFocusSeason}
                 initialFocusAnimeId={animeFocusId}
-                onDataChanged={onOverridesChanged}
+                onDataChanged={handleAdminDataChanged}
                 onNotify={handleAnimeNotify}
               />
             )}
@@ -926,7 +967,7 @@ export function AdminDashboardView({
                 role={effectiveUser.role}
                 activeSeasonKey={settings.activeSeason}
                 isCloudConnected={firebaseIsAdmin}
-                onSeasonChanged={onOverridesChanged}
+                onSeasonChanged={handleAdminDataChanged}
                 onJumpToAnimeSeason={handleJumpToAnimeSeason}
                 onToast={showToast}
               />
@@ -937,7 +978,7 @@ export function AdminDashboardView({
                 token={effectiveToken}
                 role={effectiveUser.role}
                 initialSeasonKey={settings.activeSeason}
-                onCommunityChanged={onOverridesChanged}
+                onCommunityChanged={handleAdminDataChanged}
                 onToast={showToast}
               />
             )}
@@ -946,7 +987,7 @@ export function AdminDashboardView({
               <AdminContentManager
                 token={effectiveToken}
                 role={effectiveUser.role}
-                onContentSaved={onOverridesChanged}
+                onContentSaved={handleAdminDataChanged}
                 onToast={showToast}
               />
             )}
@@ -955,10 +996,10 @@ export function AdminDashboardView({
               <AdminReviewQuality
                 token={effectiveToken}
                 role={effectiveUser.role}
-                seasons={seasons}
+                seasons={adminSeasonOptions}
                 activeSeasonKey={settings.activeSeason}
                 onJumpToAnime={jumpToAnimeEditor}
-                onDataUpdated={onOverridesChanged}
+                onDataUpdated={handleAdminDataChanged}
                 onToast={showToast}
               />
             )}
@@ -989,10 +1030,10 @@ export function AdminDashboardView({
               <AdminDataBackup
                 token={effectiveToken}
                 role={effectiveUser.role}
-                seasons={seasons}
+                seasons={adminSeasonOptions}
                 activeSeasonKey={settings.activeSeason}
                 isCloudConnected={firebaseIsAdmin}
-                onDataRestored={onOverridesChanged}
+                onDataRestored={handleAdminDataChanged}
                 onToast={showToast}
               />
             )}
@@ -1001,7 +1042,7 @@ export function AdminDashboardView({
               <AdminSettingsPanel
                 token={effectiveToken}
                 role={effectiveUser.role}
-                seasons={seasons}
+                seasons={adminSeasonOptions}
                 onSettingsSaved={handleSettingsSaved}
                 onToast={showToast}
               />

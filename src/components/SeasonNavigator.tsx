@@ -70,6 +70,17 @@ export function SeasonNavigator({
     }
   };
 
+  if (seasons.length === 0) {
+    return (
+      <div
+        data-testid="season-navigator"
+        className="rounded-2xl border border-[#101318]/10 bg-white p-6 text-center text-sm font-semibold text-[#646B7A] dark:border-white/[0.08] dark:bg-[#1E222B] dark:text-[#9297A2]"
+      >
+        لا توجد مواسم منشورة متاحة للعرض حاليًا.
+      </div>
+    );
+  }
+
   return (
     <div
       data-testid="season-navigator"

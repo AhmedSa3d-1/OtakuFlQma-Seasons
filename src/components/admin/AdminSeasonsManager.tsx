@@ -6,6 +6,8 @@ import {
   Clock,
   Edit3,
   ExternalLink,
+  Eye,
+  EyeOff,
   Layers,
   Lock,
   Plus,
@@ -107,6 +109,9 @@ export function AdminSeasonsManager({
   const [seasons, setSeasons] = useState<AdminSeasonEnriched[]>([]);
   const [loading, setLoading] = useState(true);
   const [tab, setTab] = useState<'list' | 'calendar'>('list');
+  const [statusFilter, setStatusFilter] = useState<'all' | 'active' | 'hidden' | 'archived'>('all');
+  const [confirmHideSeason, setConfirmHideSeason] = useState<AdminSeasonEnriched | null>(null);
+  const [togglingHideKey, setTogglingHideKey] = useState<string | null>(null);
   const [quickCreatingKey, setQuickCreatingKey] = useState<string | null>(null);
 
   // Create Modal
@@ -131,6 +136,7 @@ export function AdminSeasonsManager({
   const [editVotingStart, setEditVotingStart] = useState('');
   const [editVotingEnd, setEditVotingEnd] = useState('');
   const [editArchived, setEditArchived] = useState(false);
+  const [editHidden, setEditHidden] = useState(false);
   const [savingEdit, setSavingEdit] = useState(false);
   const [modalError, setModalError] = useState<string | null>(null);
 
@@ -188,6 +194,7 @@ export function AdminSeasonsManager({
     setEditVotingStart(toDatetimeLocalValue(s.votingStartAt));
     setEditVotingEnd(toDatetimeLocalValue(s.votingEndAt));
     setEditArchived(s.isArchived);
+    setEditHidden(Boolean(s.isHidden));
   };
 
   const parseSortOrderInput = (raw: string): { valid: boolean; value: number | null } => {
@@ -298,6 +305,7 @@ export function AdminSeasonsManager({
         votingStartAt: editVotingStart ? new Date(editVotingStart).toISOString() : null,
         votingEndAt: editVotingEnd ? new Date(editVotingEnd).toISOString() : null,
         isArchived: editArchived,
+        isHidden: editHidden,
         sortOrder: sortParsed.value,
       });
       onToast('success', `تم تحديث بيانات موسم ${editLabelAr}.`);
@@ -357,6 +365,60 @@ export function AdminSeasonsManager({
       onToast('error', (err as Error).message || 'تعذر تغيير حالة الأرشفة.');
     }
   };
+
+  const handleToggleHide = async (s: AdminSeasonEnriched, nextHidden: boolean) => {
+    if (!canManage) return;
+    setTogglingHideKey(s.seasonKey);
+    try {
+      await updateAdminSeason(token, s.seasonKey, {
+        isHidden: nextHidden,
+      });
+      setConfirmHideSeason(null);
+      onToast(
+        'success',
+        nextHidden
+          ? `تم إخفاء موسم ${s.labelAr} عن الزوار دون المساس بالبيانات.`
+          : `تم إظهار موسم ${s.labelAr} للزوار واستعادة وضعه السابق.`
+      );
+      await loadSeasons();
+      onSeasonChanged();
+    } catch (err) {
+      onToast('error', (err as Error).message || 'تعذر تحديث حالة إخفاء الموسم.');
+    } finally {
+      setTogglingHideKey(null);
+    }
+  };
+
+  const filterCounts = useMemo(() => {
+    let active = 0;
+    let hidden = 0;
+    let archived = 0;
+    for (const s of seasons) {
+      if (s.isArchived || s.status === 'archived') {
+        archived++;
+      } else if (s.isHidden) {
+        hidden++;
+      } else {
+        active++;
+      }
+    }
+    return {
+      all: seasons.length,
+      active,
+      hidden,
+      archived,
+    };
+  }, [seasons]);
+
+  const filteredSeasons = useMemo(() => {
+    return seasons.filter((s) => {
+      const archived = s.isArchived || s.status === 'archived';
+      if (statusFilter === 'archived') return archived;
+      if (statusFilter === 'hidden') return !archived && Boolean(s.isHidden);
+      if (statusFilter === 'active') return !archived && !s.isHidden;
+      return true;
+    });
+  }, [seasons, statusFilter]);
 
   const groupedByWeekday = useMemo(() => {
     const map = new Map<WeekdayKey, AnimeItem[]>();
@@ -491,9 +553,50 @@ export function AdminSeasonsManager({
               </div>
             </div>
 
+            {/* Status Filter Bar */}
+            <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[#101318]/10 bg-white dark:border-white/[0.08] dark:bg-[#181B22] px-4 py-2.5">
+              <span className="text-xs font-semibold text-[#4B5563] dark:text-[#BEBBB5]">
+                تصفية حسب حالة الظهور:
+              </span>
+              <div className="flex flex-wrap items-center gap-1.5">
+                {(
+                  [
+                    { key: 'all', label: 'الكل', count: filterCounts.all },
+                    { key: 'active', label: 'النشطة', count: filterCounts.active },
+                    { key: 'hidden', label: 'المخفية', count: filterCounts.hidden },
+                    { key: 'archived', label: 'المؤرشفة', count: filterCounts.archived },
+                  ] as const
+                ).map((item) => (
+                  <button
+                    key={item.key}
+                    type="button"
+                    data-testid={`season-filter-${item.key}`}
+                    onClick={() => setStatusFilter(item.key)}
+                    className={`inline-flex items-center gap-1.5 rounded-lg border px-3 py-1.5 text-xs font-semibold transition-colors ${
+                      statusFilter === item.key
+                        ? 'border-[#E60066] bg-[#E60066] text-white'
+                        : 'border-[#101318]/12 bg-[#F6F7F9] text-[#4B5563] hover:text-[#101318] dark:border-white/12 dark:bg-[#101318] dark:text-[#BEBBB5] dark:hover:text-[#F5F5F5]'
+                    }`}
+                  >
+                    <span>{item.label}</span>
+                    <span className="font-mono-nums rounded-full bg-black/15 px-1.5 py-0.5 text-[10px]">
+                      {item.count}
+                    </span>
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            {filteredSeasons.length === 0 ? (
+              <div className="rounded-xl border border-[#101318]/10 bg-white dark:border-white/[0.08] dark:bg-[#181B22] p-10 text-center text-xs font-semibold text-[#4B5563] dark:text-[#BEBBB5]">
+                لا توجد مواسم ضمن هذا التصنيف حاليًا.
+              </div>
+            ) : (
             <div className="grid grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-3">
-            {seasons.map((s) => {
+            {filteredSeasons.map((s) => {
               const isActiveDefault = s.seasonKey === activeSeasonKey;
+              const isArchived = s.isArchived || s.status === 'archived';
+              const isHidden = !isArchived && Boolean(s.isHidden);
               const publishedCount = s.publishedCount ?? s.animeCount;
               const hiddenCount = s.hiddenCount ?? 0;
               const deletedCount = s.deletedCount ?? 0;
@@ -502,9 +605,11 @@ export function AdminSeasonsManager({
                   key={s.seasonKey}
                   data-testid={`admin-season-card-${s.seasonKey}`}
                   className={`rounded-xl border bg-white dark:bg-[#181B22] p-5 flex flex-col justify-between gap-4 transition-colors ${
-                    isActiveDefault
-                      ? 'border-[#E60066]/60 ring-1 ring-[#E60066]/20'
-                      : 'border-[#101318]/10 dark:border-white/[0.08]'
+                    isHidden
+                      ? 'border-amber-500/45 bg-amber-500/[0.03]'
+                      : isActiveDefault
+                        ? 'border-[#E60066]/60 ring-1 ring-[#E60066]/20'
+                        : 'border-[#101318]/10 dark:border-white/[0.08]'
                   }`}
                 >
                   <div className="space-y-3">
@@ -514,6 +619,33 @@ export function AdminSeasonsManager({
                           <h3 className="font-display text-base font-bold text-[#101318] dark:text-[#F5F5F5]">
                             {s.labelAr}
                           </h3>
+                          <span
+                            data-testid={`season-visibility-badge-${s.seasonKey}`}
+                            className={`inline-flex items-center gap-1 rounded-md border px-2 py-0.5 text-[10px] font-bold ${
+                              isArchived
+                                ? 'border-rose-500/40 bg-rose-500/15 text-rose-700 dark:text-rose-300'
+                                : isHidden
+                                  ? 'border-amber-500/45 bg-amber-500/15 text-amber-800 dark:text-amber-300'
+                                  : 'border-emerald-500/40 bg-emerald-500/15 text-emerald-700 dark:text-emerald-300'
+                            }`}
+                          >
+                            {isArchived ? (
+                              <>
+                                <Archive className="h-3 w-3" />
+                                مؤرشف
+                              </>
+                            ) : isHidden ? (
+                              <>
+                                <EyeOff className="h-3 w-3" />
+                                مخفي
+                              </>
+                            ) : (
+                              <>
+                                <Eye className="h-3 w-3" />
+                                نشط
+                              </>
+                            )}
+                          </span>
                           {isActiveDefault && (
                             <span className="inline-flex items-center gap-1 rounded-md bg-[#E60066] px-2 py-0.5 text-[10px] font-bold text-white">
                               <Sparkles className="h-3 w-3" />
@@ -615,7 +747,36 @@ export function AdminSeasonsManager({
                           )}
                         </button>
                       )}
-                      {canManage && !isActiveDefault && !s.isArchived && (
+                      {canManage && !isArchived && (
+                        <button
+                          type="button"
+                          data-testid={`toggle-hide-season-${s.seasonKey}`}
+                          disabled={togglingHideKey === s.seasonKey}
+                          onClick={() =>
+                            isHidden
+                              ? void handleToggleHide(s, false)
+                              : setConfirmHideSeason(s)
+                          }
+                          className={`inline-flex items-center gap-1 rounded-md border px-2.5 py-1 text-[11px] font-semibold transition-colors disabled:opacity-50 ${
+                            isHidden
+                              ? 'border-emerald-500/45 bg-emerald-500/12 text-emerald-700 dark:text-emerald-300 hover:bg-emerald-500/20'
+                              : 'border-amber-500/45 bg-amber-500/12 text-amber-800 dark:text-amber-300 hover:bg-amber-500/20'
+                          }`}
+                        >
+                          {isHidden ? (
+                            <>
+                              <Eye className="h-3 w-3" />
+                              إظهار الموسم
+                            </>
+                          ) : (
+                            <>
+                              <EyeOff className="h-3 w-3" />
+                              إخفاء الموسم
+                            </>
+                          )}
+                        </button>
+                      )}
+                      {canManage && !isActiveDefault && !isArchived && !isHidden && (
                         <button
                           type="button"
                           onClick={() => handleSetActive(s)}
@@ -653,6 +814,7 @@ export function AdminSeasonsManager({
               );
             })}
             </div>
+            )}
           </div>
         )
       ) : (
@@ -1063,6 +1225,15 @@ export function AdminSeasonsManager({
               <label className="inline-flex items-center gap-2 text-xs font-semibold text-[#101318] dark:text-[#F5F5F5]">
                 <input
                   type="checkbox"
+                  checked={editHidden}
+                  onChange={(e) => setEditHidden(e.target.checked)}
+                  className="accent-[#D4AF37]"
+                />
+                إخفاء الموسم عن الزوار (مخفي)
+              </label>
+              <label className="inline-flex items-center gap-2 text-xs font-semibold text-[#101318] dark:text-[#F5F5F5]">
+                <input
+                  type="checkbox"
                   checked={editArchived}
                   onChange={(e) => setEditArchived(e.target.checked)}
                   className="accent-[#E60066]"
@@ -1088,6 +1259,69 @@ export function AdminSeasonsManager({
               </button>
             </div>
           </form>
+        </div>
+      )}
+
+      {/* Confirm Hide Season Modal */}
+      {confirmHideSeason && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          onClick={() => setConfirmHideSeason(null)}
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4 backdrop-blur-sm"
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="w-full max-w-md rounded-2xl border border-amber-500/35 bg-white dark:border-amber-500/35 dark:bg-[#181B22] p-6 space-y-4 shadow-2xl"
+          >
+            <div className="flex items-start justify-between gap-3">
+              <div className="flex items-center gap-2.5">
+                <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-amber-500/15 text-amber-600 dark:text-amber-300">
+                  <EyeOff className="h-5 w-5" />
+                </div>
+                <div>
+                  <h3 className="font-display text-base font-bold text-[#101318] dark:text-[#F5F5F5]">
+                    تأكيد إخفاء الموسم عن الزوار
+                  </h3>
+                  <p className="text-xs text-[#4B5563] dark:text-[#BEBBB5]">
+                    {confirmHideSeason.labelAr} ({confirmHideSeason.seasonKey})
+                  </p>
+                </div>
+              </div>
+              <button type="button" onClick={() => setConfirmHideSeason(null)}>
+                <X className="h-4 w-4 text-[#4B5563] dark:text-[#BEBBB5]" />
+              </button>
+            </div>
+
+            <div className="rounded-xl border border-amber-500/25 bg-amber-500/8 p-3.5 text-xs leading-relaxed text-[#374151] dark:text-[#D4D2CD] space-y-1.5">
+              <p>
+                سيختفي هذا الموسم وجميع أنمياته فورًا من واجهة الزوار، البحث، جدول العرض، التصويت العام، ونتائج SEO و Sitemap.
+              </p>
+              <p className="font-semibold text-[#101318] dark:text-[#F5F5F5]">
+                لن يتم حذف أي أنميات أو بيانات أو أصوات مجتمعية، وسيظل الموسم ظاهرًا وقابلًا للتعديل بالكامل داخل لوحة الإدارة.
+              </p>
+            </div>
+
+            <div className="flex justify-end gap-2 pt-2">
+              <button
+                type="button"
+                onClick={() => setConfirmHideSeason(null)}
+                className="rounded-lg border border-[#101318]/15 px-4 py-2 text-xs font-semibold text-[#4B5563] dark:border-white/15 dark:text-[#BEBBB5]"
+              >
+                إلغاء
+              </button>
+              <button
+                type="button"
+                data-testid="confirm-hide-season-btn"
+                disabled={togglingHideKey === confirmHideSeason.seasonKey}
+                onClick={() => void handleToggleHide(confirmHideSeason, true)}
+                className="inline-flex items-center gap-1.5 rounded-lg bg-amber-600 px-4 py-2 text-xs font-bold text-white hover:bg-amber-500 disabled:opacity-60"
+              >
+                <EyeOff className="h-3.5 w-3.5" />
+                {togglingHideKey === confirmHideSeason.seasonKey ? 'جارٍ الإخفاء...' : 'تأكيد إخفاء الموسم'}
+              </button>
+            </div>
+          </div>
         </div>
       )}
     </div>

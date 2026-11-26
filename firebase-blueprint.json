@@ -178,6 +178,7 @@
         "votingStartAt": { "type": "string", "maxLength": 40 },
         "votingEndAt": { "type": "string", "maxLength": 40 },
         "isArchived": { "type": "boolean" },
+        "isHidden": { "type": "boolean" },
         "sortOrder": { "type": "integer" },
         "updatedAt": { "type": "string", "format": "date-time" }
       },
