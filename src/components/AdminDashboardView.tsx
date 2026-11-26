@@ -153,13 +153,29 @@ export function AdminDashboardView({
   // Toast Feedback
   const [toast, setToast] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
 
-  const showToast = useCallback((type: 'success' | 'error', text: string) => {
-    setToast({ type, text });
-  }, []);
+  const showToast = useCallback(
+    (type: 'success' | 'error', text: string) => {
+      let finalText = text;
+      if (
+        type === 'success' &&
+        !firebaseIsAdmin &&
+        effectiveToken &&
+        !text.includes('SQLite') &&
+        !text.includes('Google') &&
+        !text.includes('تصدير') &&
+        !text.includes('تنزيل') &&
+        !text.includes('تسجيل الدخول')
+      ) {
+        finalText = `${text} (حُفظ محليًا في SQLite فقط — لن يظهر للزوار السحابيين قبل ربط Google)`;
+      }
+      setToast({ type, text: finalText });
+    },
+    [firebaseIsAdmin, effectiveToken]
+  );
 
   useEffect(() => {
     if (!toast) return;
-    const t = setTimeout(() => setToast(null), 4200);
+    const t = setTimeout(() => setToast(null), 4600);
     return () => clearTimeout(t);
   }, [toast]);
 
@@ -385,19 +401,31 @@ export function AdminDashboardView({
             </div>
           </div>
 
-          <button
-            type="button"
-            onClick={handleGoogleLogin}
-            disabled={googleAuthLoading}
-            className="flex w-full items-center justify-center gap-2.5 rounded-xl border border-[#D4AF65]/45 bg-[#101318] dark:bg-white/[0.06] py-2.5 text-sm font-bold text-white hover:bg-[#1E222B] dark:hover:bg-white/[0.12] disabled:opacity-60 transition-colors"
-          >
-            <Cloud className="h-4 w-4 text-[#D4AF65]" />
-            <span>
-              {googleAuthLoading
-                ? 'جارٍ الاتصال بحساب Google...'
-                : 'تسجيل الدخول عبر Google (Firebase Cloud)'}
-            </span>
-          </button>
+          <div className="space-y-2.5">
+            <div className="rounded-xl border border-[#D4AF65]/35 bg-[#D4AF65]/8 px-3.5 py-2.5 text-[11px] text-[#101318] dark:text-[#F5F5F5]">
+              <p className="font-bold text-[#9A721E] dark:text-[#D4AF65]">
+                1. الدخول السحابي عبر Google (موصى به للنشر العام)
+              </p>
+              <p className="mt-0.5 text-[#4B5563] dark:text-[#BEBBB5] leading-relaxed">
+                يكتب التعديلات مباشرة في Cloud Firestore وتظهر فورًا لجميع زوار الموقع.
+              </p>
+            </div>
+
+            <button
+              type="button"
+              onClick={handleGoogleLogin}
+              disabled={googleAuthLoading}
+              data-testid="admin-google-login-btn"
+              className="flex w-full items-center justify-center gap-2.5 rounded-xl border border-[#D4AF65]/45 bg-[#101318] dark:bg-white/[0.06] py-2.5 text-sm font-bold text-white hover:bg-[#1E222B] dark:hover:bg-white/[0.12] disabled:opacity-60 transition-colors"
+            >
+              <Cloud className="h-4 w-4 text-[#D4AF65]" />
+              <span>
+                {googleAuthLoading
+                  ? 'جارٍ الاتصال بحساب Google...'
+                  : 'تسجيل الدخول عبر Google (Firebase Cloud)'}
+              </span>
+            </button>
+          </div>
 
           {firebaseUser && !firebaseIsAdmin && (
             <div className="rounded-lg border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-xs text-amber-800 dark:text-amber-200 flex items-center justify-between gap-2">
@@ -414,10 +442,18 @@ export function AdminDashboardView({
 
           <div className="relative flex items-center py-1">
             <div className="flex-grow border-t border-[#101318]/10 dark:border-white/10" />
-            <span className="mx-3 shrink text-[11px] text-[#4B5563] dark:text-[#BEBBB5]">
-              أو عبر رمز الإدارة المحلي
+            <span className="mx-3 shrink text-[11px] font-semibold text-[#4B5563] dark:text-[#BEBBB5]">
+              2. أو رمز الإدارة المحلي (SQLite فقط)
             </span>
             <div className="flex-grow border-t border-[#101318]/10 dark:border-white/10" />
+          </div>
+
+          <div
+            data-testid="admin-local-passcode-warning"
+            className="rounded-lg border border-amber-500/35 bg-amber-500/10 px-3 py-2 text-[11px] leading-relaxed text-amber-900 dark:text-amber-200"
+          >
+            <strong>ملاحظة هامة:</strong> الدخول عبر رمز المرور يدير قاعدة SQLite المحلية على السيرفر فقط،{' '}
+            <strong>ولا ينشر التعديلات لزوار Cloud Firestore</strong> ما لم تربط حساب Google الإداري.
           </div>
 
           {authError && (
@@ -798,6 +834,43 @@ export function AdminDashboardView({
             </div>
           </header>
 
+          {/* Persistent Cloud vs Local Storage Status Banner */}
+          {firebaseIsAdmin ? (
+            <div
+              data-testid="admin-cloud-connected-banner"
+              className="mx-4 mt-3 sm:mx-6 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-emerald-500/35 bg-emerald-500/10 px-3.5 py-2 text-xs text-emerald-900 dark:text-emerald-200"
+            >
+              <span className="flex items-center gap-2 font-semibold">
+                <CheckCircle2 className="h-4 w-4 shrink-0 text-emerald-600 dark:text-emerald-400" />
+                <span>
+                  متصل سحابيًا عبر Google ({firebaseUser?.email || 'حساب الإدارة'}) — جميع التعديلات تُحفظ في Cloud Firestore وتظهر للزوار مباشرة.
+                </span>
+              </span>
+            </div>
+          ) : (
+            <div
+              data-testid="admin-local-only-banner"
+              role="status"
+              className="mx-4 mt-3 sm:mx-6 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-amber-500/45 bg-amber-500/12 px-4 py-2.5 text-xs text-amber-950 dark:text-amber-100"
+            >
+              <span className="flex items-center gap-2 font-semibold leading-relaxed">
+                <AlertCircle className="h-4 w-4 shrink-0 text-amber-600 dark:text-amber-400" />
+                <span>
+                  <strong>وضع محلي فقط (SQLite):</strong> أنت مسجّل برمز الإدارة المحلي دون ربط Google — التعديلات تُحفظ محليًا فقط ولن تنعكس في الموقع العام (Cloud Firestore) قبل تسجيل الدخول بحساب Google الإداري.
+                </span>
+              </span>
+              <button
+                type="button"
+                onClick={handleGoogleLogin}
+                disabled={googleAuthLoading}
+                className="inline-flex shrink-0 items-center gap-1.5 rounded-lg bg-[#101318] px-3 py-1.5 text-[11px] font-bold text-white hover:bg-[#1E222B] dark:bg-[#D4AF65] dark:text-[#101318] disabled:opacity-60"
+              >
+                <Cloud className="h-3.5 w-3.5" />
+                {googleAuthLoading ? 'جارٍ الاتصال...' : 'تسجيل الدخول عبر Google للنشر السحابي'}
+              </button>
+            </div>
+          )}
+
           {/* Global Floating Toast (stays visible above z-50 modals) */}
           {toast && (
             <div className="fixed top-4 left-4 right-4 sm:right-auto sm:w-full sm:max-w-md z-[80]">
@@ -852,6 +925,7 @@ export function AdminDashboardView({
                 token={effectiveToken}
                 role={effectiveUser.role}
                 activeSeasonKey={settings.activeSeason}
+                isCloudConnected={firebaseIsAdmin}
                 onSeasonChanged={onOverridesChanged}
                 onJumpToAnimeSeason={handleJumpToAnimeSeason}
                 onToast={showToast}
@@ -917,6 +991,7 @@ export function AdminDashboardView({
                 role={effectiveUser.role}
                 seasons={seasons}
                 activeSeasonKey={settings.activeSeason}
+                isCloudConnected={firebaseIsAdmin}
                 onDataRestored={onOverridesChanged}
                 onToast={showToast}
               />

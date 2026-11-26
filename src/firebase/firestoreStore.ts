@@ -2,15 +2,20 @@ import {
   Timestamp,
   collection,
   doc,
+  getCountFromServer,
   getDoc,
+  getDocFromServer,
   getDocs,
+  getDocsFromServer,
   limit,
   orderBy,
   query,
   serverTimestamp,
   setDoc,
+  updateDoc,
   where,
   writeBatch,
+  type DocumentReference,
 } from 'firebase/firestore';
 import type {
   ActivityLogEntry,
@@ -33,11 +38,12 @@ import type {
   WeekdayKey,
 } from '../types/anime';
 import { getDisplayTitle } from '../utils/animeFilter';
+import { reconcileCommunityStatsWithSeasonItems } from '../utils/communityFilter';
 import {
-  buildAvailableSeasons,
   deriveWeekday,
   formatSeasonOption,
   parseSeasonKey,
+  sortSeasonOptions,
 } from '../utils/season';
 import {
   sanitizeExternalLinkUrl,
@@ -497,10 +503,10 @@ export async function fetchFirestoreBootstrapOverlay(): Promise<{
 
   try {
     const [settingsSnap, contentSnap, configSnap, seasonsSnap] = await Promise.all([
-      getDoc(doc(db, 'site_settings', 'global')),
-      getDoc(doc(db, 'site_content', 'global')),
-      getDoc(doc(db, 'site_config', 'global')),
-      getDocs(query(collection(db, 'seasons_meta'), where('isArchived', '==', false))),
+      getDocFromServer(doc(db, 'site_settings', 'global')),
+      getDocFromServer(doc(db, 'site_content', 'global')),
+      getDocFromServer(doc(db, 'site_config', 'global')),
+      getDocsFromServer(query(collection(db, 'seasons_meta'), where('isArchived', '==', false))),
     ]);
 
     if (settingsSnap.exists()) {
@@ -533,17 +539,21 @@ export async function fetchFirestoreBootstrapOverlay(): Promise<{
 
     seasonsSnap.forEach((docSnap) => {
       const d = docSnap.data();
+      const status = (d.status as SeasonLifecycleStatus) || 'upcoming';
+      const isArchived = Boolean(d.isArchived) || status === 'archived';
+      if (isArchived) return;
       seasonsMeta.push({
         seasonKey: String(d.seasonKey || docSnap.id),
         seasonName: (d.seasonName as SeasonName) || 'WINTER',
         year: Number(d.year) || 2027,
         labelAr: String(d.labelAr || ''),
         labelEn: String(d.labelEn || ''),
-        status: (d.status as SeasonLifecycleStatus) || 'upcoming',
+        status,
         votingOpen: Boolean(d.votingOpen),
         votingStartAt: (d.votingStartAt as string | null) ?? null,
         votingEndAt: (d.votingEndAt as string | null) ?? null,
-        isArchived: Boolean(d.isArchived),
+        isArchived: false,
+        sortOrder: typeof d.sortOrder === 'number' && Number.isFinite(d.sortOrder) ? d.sortOrder : null,
         updatedAt: toIsoString(d.updatedAt),
       });
     });
@@ -552,6 +562,9 @@ export async function fetchFirestoreBootstrapOverlay(): Promise<{
     if (msg.includes('Missing or insufficient permissions')) {
       handleFirestoreError(err, OperationType.GET, 'site_settings/global');
     }
+    throw new Error(
+      'تعذر الاتصال بقاعدة البيانات السحابية (Firestore) لتحميل المواسم والإعدادات. يرجى التحقق من الاتصال والمحاولة مرة أخرى.'
+    );
   }
 
   return { settings, siteContent, siteConfig, seasonsMeta };
@@ -568,7 +581,7 @@ export async function fetchFirestoreSeasonRecords(
   try {
     const colRef = collection(db, 'seasons_meta', normalizedKey, 'anime');
     const q = includeHidden ? query(colRef) : query(colRef, where('hidden', '==', false));
-    const snap = await getDocs(q);
+    const snap = await getDocsFromServer(q);
     snap.forEach((docSnap) => {
       const d = docSnap.data() as FirestoreAnimeDoc;
       const id = Number(d.animeId || docSnap.id);
@@ -590,9 +603,115 @@ export async function fetchFirestoreSeasonRecords(
     if (msg.includes('Missing or insufficient permissions')) {
       handleFirestoreError(err, OperationType.LIST, path);
     }
+    console.error(`Firestore season fetch failed (${path}):`, err);
+    throw new Error(
+      'تعذر الاتصال بقاعدة البيانات السحابية (Firestore) لتحميل بيانات الموسم. يرجى المحاولة مرة أخرى.'
+    );
   }
 
   return map;
+}
+
+export function firestoreDocToAnimeItem(
+  rec: FirestoreAnimeDoc,
+  season: SeasonName,
+  year: number
+): AnimeItem {
+  const cleared = new Set(rec.clearedFields || []);
+  const startDate = {
+    year: rec.startYear ?? null,
+    month: rec.startMonth ?? null,
+    day: rec.startDay ?? null,
+  };
+
+  return {
+    id: rec.animeId,
+    title: {
+      romaji: rec.titleRomaji || rec.titleEnglish || rec.arabicTitle || `Anime #${rec.animeId}`,
+      english: cleared.has('titleEnglish') ? null : rec.titleEnglish ?? null,
+      native: cleared.has('titleNative') ? null : rec.titleNative ?? null,
+    },
+    arabicTitle: cleared.has('arabicTitle') ? null : rec.arabicTitle ?? null,
+    arabicSynopsis: cleared.has('arabicSynopsis') ? null : rec.arabicSynopsis ?? null,
+    description: cleared.has('description') ? null : rec.description ?? null,
+    format: rec.format || 'TV',
+    category: rec.category || 'new',
+    genres: Array.isArray(rec.genres) ? rec.genres : [],
+    studios: Array.isArray(rec.studios) ? rec.studios : [],
+    startDate,
+    datePrecision: rec.datePrecision || 'tba',
+    weekday: rec.weekday || deriveWeekday(startDate, null),
+    episodes: cleared.has('episodes') ? null : rec.episodes ?? null,
+    episodesEstimated: Boolean(rec.episodesEstimated),
+    season,
+    seasonYear: year,
+    status: rec.productionStatus || 'NOT_YET_RELEASED',
+    coverImage: cleared.has('coverImage') ? null : rec.coverImage ?? null,
+    bannerImage: cleared.has('bannerImage') ? null : rec.bannerImage ?? null,
+    popularity: rec.popularity ?? 5000,
+    nextAiringAt: null,
+    hidden: Boolean(rec.hidden),
+    pinned: Boolean(rec.pinned),
+    broadcastOverride: cleared.has('broadcastOverride') ? null : rec.broadcastOverride ?? null,
+    sourceMaterial: rec.sourceMaterial ?? null,
+    productionStatus: rec.productionStatus ?? null,
+    officialSiteUrl: cleared.has('officialSiteUrl') ? null : rec.officialSiteUrl ?? null,
+    externalLinks: Array.isArray(rec.externalLinks) ? rec.externalLinks : [],
+    score: cleared.has('score') ? null : rec.score ?? null,
+    reviewStatus: rec.reviewStatus || 'published',
+    dataSource: rec.dataSource || 'manual',
+    lastVerifiedAt: rec.lastVerifiedAt ?? null,
+    isCustom: Boolean(rec.isCustom),
+    updatedAt: typeof rec.updatedAt === 'string' ? rec.updatedAt : new Date().toISOString(),
+  };
+}
+
+export function buildSeasonResponseFromFirestore(
+  seasonKey: string,
+  fsRecords: Map<number, FirestoreAnimeDoc>,
+  includeHidden: boolean
+): SeasonDataResponse {
+  const normalizedKey = normalizeSeasonKeyStrict(seasonKey);
+  const { season, year } = parseSeasonKey(normalizedKey);
+  const items: AnimeItem[] = [];
+  let latestUpdatedMs = 0;
+  let latestUpdatedIso = '';
+
+  for (const rec of fsRecords.values()) {
+    if (rec.isDeleted) continue;
+    if (
+      !includeHidden &&
+      (rec.hidden || rec.reviewStatus === 'draft' || rec.reviewStatus === 'archived')
+    ) {
+      continue;
+    }
+
+    const item = firestoreDocToAnimeItem(rec, season, year);
+    items.push(item);
+
+    if (item.updatedAt) {
+      const ms = new Date(item.updatedAt).getTime();
+      if (!Number.isNaN(ms) && ms > latestUpdatedMs) {
+        latestUpdatedMs = ms;
+        latestUpdatedIso = item.updatedAt;
+      }
+    }
+  }
+
+  items.sort((a, b) => {
+    if (a.pinned !== b.pinned) return a.pinned ? -1 : 1;
+    return (b.popularity || 0) - (a.popularity || 0);
+  });
+
+  return {
+    seasonKey: normalizedKey,
+    season,
+    year,
+    items,
+    fetchedAt: latestUpdatedIso,
+    isLive: true,
+    totalBeforeOverrides: fsRecords.size,
+  };
 }
 
 export function mergeSeasonResponseWithFirestore(
@@ -773,6 +892,196 @@ export function mergeSeasonResponseWithFirestore(
 // Authenticated Admin Writes
 // ===========================================================================
 
+export interface UpdateAnimeSynopsisInput {
+  arabicSynopsis: string | null;
+  description: string | null;
+}
+
+export interface UpdateAnimeSynopsisResult {
+  seasonKey: string;
+  animeId: number;
+  arabicSynopsis: string | null;
+  description: string | null;
+  updatedAt: string;
+  verified: true;
+}
+
+export interface UpdateAnimeSynopsisDeps {
+  getCurrentUser?: () => { uid: string; email?: string | null; emailVerified?: boolean } | null;
+  checkIsAdmin?: (uid: string, email: string | null | undefined) => Promise<boolean>;
+  docRefFactory?: (seasonKey: string, animeId: string) => unknown;
+  updateDocFn?: (ref: unknown, data: Record<string, unknown>) => Promise<void>;
+  getDocFromServerFn?: (
+    ref: unknown
+  ) => Promise<{ exists: () => boolean; data: () => Record<string, unknown> | undefined }>;
+  serverTimestampFn?: () => unknown;
+  handleErrorFn?: (error: unknown, operationType: OperationType, path: string | null) => never;
+}
+
+function isPermissionDeniedError(err: unknown): boolean {
+  if (!err || typeof err !== 'object') {
+    const text = String(err ?? '').toLowerCase();
+    return text.includes('permission-denied') || text.includes('missing or insufficient permissions');
+  }
+  const code = 'code' in err ? String((err as { code?: unknown }).code).toLowerCase() : '';
+  const msg = 'message' in err ? String((err as { message?: unknown }).message).toLowerCase() : '';
+  return (
+    code === 'permission-denied' ||
+    code.endsWith('/permission-denied') ||
+    msg.includes('permission-denied') ||
+    msg.includes('missing or insufficient permissions')
+  );
+}
+
+export function formatFirestoreWriteErrorMessage(err: unknown): string {
+  const raw = err instanceof Error ? err.message : String(err ?? '');
+  if (isPermissionDeniedError(err)) {
+    return 'تم رفض العملية من قواعد Firestore (permission-denied): الحساب الحالي لا يملك صلاحية التعديل أو أن جلسة Google Authentication غير مفعّلة.';
+  }
+  try {
+    const parsed = JSON.parse(raw) as { error?: string };
+    if (
+      parsed &&
+      typeof parsed.error === 'string' &&
+      (parsed.error.toLowerCase().includes('permission-denied') ||
+        parsed.error.toLowerCase().includes('missing or insufficient permissions'))
+    ) {
+      return 'تم رفض العملية من قواعد Firestore (permission-denied): الحساب الحالي لا يملك صلاحية التعديل أو أن جلسة Google Authentication غير مفعّلة.';
+    }
+  } catch {
+    // Non-JSON error message; fall through to raw message
+  }
+  return raw || 'تعذر حفظ البيانات في Firestore. حاول مرة أخرى.';
+}
+
+/**
+ * Updates ONLY `arabicSynopsis`, `description`, and `updatedAt` via Firestore `updateDoc`
+ * using the currently authenticated Firebase Admin session, without replacing the document
+ * or modifying `clearedFields` or any other field. Re-reads from server after saving to verify.
+ */
+export async function updateAnimeSynopsisFields(
+  seasonKey: string,
+  animeId: number,
+  input: UpdateAnimeSynopsisInput,
+  deps?: UpdateAnimeSynopsisDeps
+): Promise<UpdateAnimeSynopsisResult> {
+  const normalizedKey = normalizeSeasonKeyStrict(seasonKey);
+  const normalizedId = Math.round(Number(animeId));
+  if (!Number.isInteger(normalizedId) || normalizedId <= 0) {
+    throw new Error('معرف الأنمي غير صالح للتحديث.');
+  }
+
+  const path = `seasons_meta/${normalizedKey}/anime/${normalizedId}`;
+
+  // 1. Pre-execution check against the active Firebase Authentication session (no ID token copying).
+  const currentUser = (deps?.getCurrentUser ?? (() => auth.currentUser))();
+  if (!currentUser || !currentUser.emailVerified) {
+    throw new Error(
+      'يجب تسجيل الدخول بحساب Google الإداري الموثّق في لوحة الإدارة قبل حفظ النبذة.'
+    );
+  }
+
+  const checkAdmin =
+    deps?.checkIsAdmin ??
+    (async (uid: string, email: string | null | undefined): Promise<boolean> => {
+      if (email?.toLowerCase() === BOOTSTRAPPED_ADMIN_EMAIL) return true;
+      if (firebaseAdminSessionActive) return true;
+      try {
+        const adminSnap = await getDocFromServer(doc(db, 'admins', uid));
+        if (!adminSnap.exists()) return false;
+        const role = (adminSnap.data() as { role?: unknown })?.role;
+        return role === 'super_admin' || role === 'admin' || role === 'editor';
+      } catch (err) {
+        if (isPermissionDeniedError(err)) return false;
+        throw err;
+      }
+    });
+
+  const hasWritePermission = await checkAdmin(currentUser.uid, currentUser.email);
+  if (!hasWritePermission) {
+    throw new Error(
+      'تم رفض التنفيذ (permission-denied): حساب Google الحالي لا يملك صلاحيات الإدارة المطلوبة للكتابة في Firestore.'
+    );
+  }
+
+  // 2. Build strict 3-key partial update payload (no clearedFields, no other fields).
+  const nextArabicSynopsis = clampStr(input.arabicSynopsis, 2500);
+  const nextDescription = clampStr(input.description, 2500);
+  const timestampToken = (deps?.serverTimestampFn ?? serverTimestamp)();
+
+  const patch: Record<string, unknown> = {
+    arabicSynopsis: nextArabicSynopsis,
+    description: nextDescription,
+    updatedAt: timestampToken,
+  };
+
+  const docRef = (
+    deps?.docRefFactory ??
+    ((key: string, id: string) => doc(db, 'seasons_meta', key, 'anime', id))
+  )(normalizedKey, String(normalizedId));
+
+  // 3. Partial write via updateDoc (never replaces the document).
+  try {
+    await (
+      deps?.updateDocFn ??
+      ((ref, data) => updateDoc(ref as DocumentReference, data))
+    )(docRef, patch);
+  } catch (err) {
+    if (isPermissionDeniedError(err)) {
+      (deps?.handleErrorFn ?? handleFirestoreError)(err, OperationType.UPDATE, path);
+    }
+    throw err;
+  }
+
+  // 4. Re-read directly from Firestore server and verify all 3 target fields.
+  let verifiedSnap: {
+    exists: () => boolean;
+    data: () => Record<string, unknown> | undefined;
+  };
+  try {
+    verifiedSnap = await (
+      deps?.getDocFromServerFn ??
+      ((ref) => getDocFromServer(ref as DocumentReference))
+    )(docRef);
+  } catch (err) {
+    if (isPermissionDeniedError(err)) {
+      (deps?.handleErrorFn ?? handleFirestoreError)(err, OperationType.GET, path);
+    }
+    throw err;
+  }
+
+  if (!verifiedSnap.exists()) {
+    throw new Error(`المستند ${path} غير موجود في Firestore بعد الحفظ.`);
+  }
+
+  const savedData = verifiedSnap.data() || {};
+  const savedArabicSynopsis =
+    typeof savedData.arabicSynopsis === 'string' ? savedData.arabicSynopsis : null;
+  const savedDescription =
+    typeof savedData.description === 'string' ? savedData.description : null;
+  const savedUpdatedAt = savedData.updatedAt;
+
+  if (
+    savedArabicSynopsis !== nextArabicSynopsis ||
+    savedDescription !== nextDescription ||
+    savedUpdatedAt === null ||
+    savedUpdatedAt === undefined
+  ) {
+    throw new Error(
+      'تم إرسال التحديث ولكن لم تتطابق القيم الثلاث (arabicSynopsis, description, updatedAt) عند إعادة قراءة المستند مباشرة من Firestore.'
+    );
+  }
+
+  return {
+    seasonKey: normalizedKey,
+    animeId: normalizedId,
+    arabicSynopsis: savedArabicSynopsis,
+    description: savedDescription,
+    updatedAt: toIsoString(savedUpdatedAt),
+    verified: true,
+  };
+}
+
 export async function saveAnimeRecordToFirestore(
   seasonKey: string,
   animeId: number,
@@ -798,6 +1107,172 @@ export async function saveAnimeRecordToFirestore(
         summary: logSummary,
       });
     }
+  } catch (err) {
+    handleFirestoreError(err, OperationType.WRITE, path);
+  }
+}
+
+export function mergeFetchedItemIntoExistingFirestoreDoc(
+  existing: FirestoreAnimeDoc | undefined,
+  item: AnimeItem
+): Partial<FirestoreAnimeDoc> | null {
+  if (existing?.isDeleted) {
+    return null;
+  }
+
+  if (!existing) {
+    return {
+      titleRomaji: item.title.romaji,
+      titleEnglish: item.title.english ?? null,
+      titleNative: item.title.native ?? null,
+      arabicTitle: item.arabicTitle ?? null,
+      arabicSynopsis: item.arabicSynopsis ?? null,
+      description: item.description ?? null,
+      coverImage: item.coverImage ?? null,
+      bannerImage: item.bannerImage ?? null,
+      format: item.format ?? 'TV',
+      category: item.category ?? 'new',
+      genres: item.genres ?? [],
+      studios: item.studios ?? [],
+      startYear: item.startDate?.year ?? null,
+      startMonth: item.startDate?.month ?? null,
+      startDay: item.startDate?.day ?? null,
+      datePrecision: item.datePrecision ?? 'tba',
+      weekday: item.weekday ?? 'tba',
+      episodes: item.episodes ?? null,
+      episodesEstimated: Boolean(item.episodesEstimated),
+      sourceMaterial: item.sourceMaterial ?? null,
+      productionStatus: item.productionStatus ?? item.status ?? null,
+      popularity: item.popularity ?? null,
+      score: item.score ?? null,
+      officialSiteUrl: item.officialSiteUrl ?? null,
+      externalLinks: item.externalLinks ?? [],
+      broadcastOverride: item.broadcastOverride ?? null,
+      hidden: false,
+      pinned: false,
+      reviewStatus: 'published',
+      dataSource: item.dataSource === 'imported' || item.dataSource === 'manual' ? item.dataSource : 'anilist',
+      lastVerifiedAt: item.lastVerifiedAt ?? new Date().toISOString(),
+      isCustom: Boolean(item.isCustom),
+      isDeleted: false,
+      clearedFields: [],
+    };
+  }
+
+  const cleared = new Set(existing.clearedFields || []);
+  const pickIfMissing = <T>(
+    current: T | null | undefined,
+    incoming: T | null | undefined,
+    clearedKey?: string
+  ): T | null => {
+    if (clearedKey && cleared.has(clearedKey)) return null;
+    if (current !== null && current !== undefined && current !== '') return current;
+    return incoming ?? null;
+  };
+
+  const mergedLinks = (() => {
+    const existingLinks = Array.isArray(existing.externalLinks) ? existing.externalLinks : [];
+    const seen = new Set(existingLinks.map((l) => l.url));
+    const combined = [...existingLinks];
+    for (const lnk of item.externalLinks || []) {
+      if (lnk?.url && !seen.has(lnk.url)) {
+        seen.add(lnk.url);
+        combined.push(lnk);
+      }
+    }
+    return combined;
+  })();
+
+  return {
+    titleRomaji: pickIfMissing(existing.titleRomaji, item.title.romaji),
+    titleEnglish: pickIfMissing(existing.titleEnglish, item.title.english, 'titleEnglish'),
+    titleNative: pickIfMissing(existing.titleNative, item.title.native, 'titleNative'),
+    arabicTitle: pickIfMissing(existing.arabicTitle, item.arabicTitle, 'arabicTitle'),
+    arabicSynopsis: pickIfMissing(existing.arabicSynopsis, item.arabicSynopsis, 'arabicSynopsis'),
+    description: pickIfMissing(existing.description, item.description, 'description'),
+    coverImage: pickIfMissing(existing.coverImage, item.coverImage, 'coverImage'),
+    bannerImage: pickIfMissing(existing.bannerImage, item.bannerImage, 'bannerImage'),
+    format: existing.format || item.format || 'TV',
+    category: existing.category || item.category || 'new',
+    genres: existing.genres?.length ? existing.genres : (item.genres ?? []),
+    studios: existing.studios?.length ? existing.studios : (item.studios ?? []),
+    startYear: existing.startYear ?? item.startDate?.year ?? null,
+    startMonth: existing.startMonth ?? item.startDate?.month ?? null,
+    startDay: existing.startDay ?? item.startDate?.day ?? null,
+    datePrecision: existing.datePrecision && existing.datePrecision !== 'tba' ? existing.datePrecision : (item.datePrecision ?? 'tba'),
+    weekday: existing.weekday && existing.weekday !== 'tba' ? existing.weekday : (item.weekday ?? 'tba'),
+    episodes: pickIfMissing(existing.episodes, item.episodes, 'episodes'),
+    episodesEstimated:
+      existing.episodes !== null && existing.episodes !== undefined
+        ? existing.episodesEstimated
+        : Boolean(item.episodesEstimated),
+    sourceMaterial: existing.sourceMaterial || item.sourceMaterial || null,
+    productionStatus: item.productionStatus ?? item.status ?? existing.productionStatus ?? null,
+    popularity: item.popularity ?? existing.popularity ?? null,
+    score: pickIfMissing(existing.score, item.score, 'score'),
+    officialSiteUrl: pickIfMissing(existing.officialSiteUrl, item.officialSiteUrl, 'officialSiteUrl'),
+    externalLinks: mergedLinks,
+    broadcastOverride: cleared.has('broadcastOverride') ? null : existing.broadcastOverride ?? null,
+    hidden: Boolean(existing.hidden),
+    pinned: Boolean(existing.pinned),
+    reviewStatus: existing.reviewStatus || 'published',
+    dataSource: existing.dataSource || 'anilist',
+    lastVerifiedAt: item.lastVerifiedAt ?? new Date().toISOString(),
+    isCustom: Boolean(existing.isCustom),
+    isDeleted: false,
+    clearedFields: Array.from(cleared),
+  };
+}
+
+export async function mergeFetchedAnimeSafelyToFirestore(
+  seasonKey: string,
+  fetchedItems: AnimeItem[]
+): Promise<{ createdCount: number; updatedCount: number; skippedProtectedCount: number }> {
+  const normalizedKey = normalizeSeasonKeyStrict(seasonKey);
+  await ensureFirestoreSeasonMeta(normalizedKey);
+  const path = `seasons_meta/${normalizedKey}/anime`;
+  let createdCount = 0;
+  let updatedCount = 0;
+  let skippedProtectedCount = 0;
+
+  try {
+    const existingMap = await fetchFirestoreSeasonRecords(normalizedKey, true);
+    const toWrite: Array<{ animeId: number; payload: Record<string, unknown> }> = [];
+
+    for (const item of fetchedItems) {
+      if (!item || !Number.isInteger(item.id) || item.id <= 0) continue;
+      const existing = existingMap.get(item.id);
+      const mergedPatch = mergeFetchedItemIntoExistingFirestoreDoc(existing, item);
+      if (!mergedPatch) {
+        skippedProtectedCount++;
+        continue;
+      }
+      const payload = buildStrictAnimePayload(normalizedKey, item.id, mergedPatch);
+      toWrite.push({ animeId: item.id, payload });
+      if (existing) updatedCount++;
+      else createdCount++;
+    }
+
+    for (let i = 0; i < toWrite.length; i += 350) {
+      const chunk = toWrite.slice(i, i + 350);
+      const batch = writeBatch(db);
+      for (const entry of chunk) {
+        batch.set(
+          doc(db, 'seasons_meta', normalizedKey, 'anime', String(entry.animeId)),
+          entry.payload
+        );
+      }
+      await batch.commit();
+    }
+
+    await logActivityToFirestore({
+      actionType: 'import_data',
+      entityType: 'season',
+      entityId: normalizedKey,
+      summary: `جلب ودمج بيانات AniList + MAL إلى السحابة لموسم ${normalizedKey} (جديد: ${createdCount}، تحديث آمن: ${updatedCount}، محمي: ${skippedProtectedCount})`,
+    });
+
+    return { createdCount, updatedCount, skippedProtectedCount };
   } catch (err) {
     handleFirestoreError(err, OperationType.WRITE, path);
   }
@@ -880,8 +1355,17 @@ export async function saveSeasonMetaToFirestore(
 
   try {
     const ref = doc(db, 'seasons_meta', normalizedKey);
-    const snap = await getDoc(ref);
+    const snap = await getDocFromServer(ref);
     const existing = snap.exists() ? (snap.data() as Partial<SeasonMetaRecord>) : {};
+
+    const resolvedSortOrder =
+      meta.sortOrder !== undefined
+        ? meta.sortOrder === null
+          ? null
+          : Math.max(0, Math.min(10000, Math.round(Number(meta.sortOrder))))
+        : typeof existing.sortOrder === 'number'
+          ? existing.sortOrder
+          : null;
 
     const nextDoc = {
       seasonKey: normalizedKey,
@@ -900,6 +1384,7 @@ export async function saveSeasonMetaToFirestore(
           ? clampStr(meta.votingEndAt, 40)
           : clampStr(existing.votingEndAt ?? null, 40),
       isArchived: meta.isArchived !== undefined ? Boolean(meta.isArchived) : Boolean(existing.isArchived ?? false),
+      sortOrder: resolvedSortOrder,
       updatedAt: serverTimestamp(),
     };
 
@@ -999,7 +1484,10 @@ export async function saveSiteConfigToFirestore(
 export async function listAllFirestoreSeasons(): Promise<SeasonMetaRecord[]> {
   const path = 'seasons_meta';
   try {
-    const snap = await getDocs(collection(db, 'seasons_meta'));
+    const q = isFirebaseAdminSignedIn()
+      ? collection(db, 'seasons_meta')
+      : query(collection(db, 'seasons_meta'), where('isArchived', '==', false));
+    const snap = await getDocsFromServer(q);
     const list: SeasonMetaRecord[] = [];
     snap.forEach((docSnap) => {
       const d = docSnap.data();
@@ -1014,27 +1502,18 @@ export async function listAllFirestoreSeasons(): Promise<SeasonMetaRecord[]> {
         votingStartAt: (d.votingStartAt as string | null) ?? null,
         votingEndAt: (d.votingEndAt as string | null) ?? null,
         isArchived: Boolean(d.isArchived),
+        sortOrder: typeof d.sortOrder === 'number' && Number.isFinite(d.sortOrder) ? d.sortOrder : null,
         updatedAt: toIsoString(d.updatedAt),
       });
     });
 
     if (list.length === 0) {
-      return buildAvailableSeasons(2027, 3).map((s) => ({
-        seasonKey: s.key,
-        seasonName: s.season,
-        year: s.year,
-        labelAr: s.labelAr,
-        labelEn: s.labelEn,
-        status: 'upcoming',
-        votingOpen: true,
-        votingStartAt: null,
-        votingEndAt: null,
-        isArchived: false,
-        updatedAt: new Date().toISOString(),
-      }));
+      return [];
     }
 
-    return list.sort((a, b) => b.year - a.year || a.seasonKey.localeCompare(b.seasonKey));
+    return sortSeasonOptions(
+      list.map((item) => ({ ...item, season: item.seasonName }))
+    ).map(({ season: _season, ...rest }) => rest);
   } catch (err) {
     handleFirestoreError(err, OperationType.LIST, path);
   }
@@ -1092,7 +1571,7 @@ export async function fetchFirestoreCommunityStats(
   const normalizedKey = normalizeSeasonKeyStrict(seasonKey);
   const path = `community_stats/${normalizedKey}`;
   try {
-    const snap = await getDoc(doc(db, 'community_stats', normalizedKey));
+    const snap = await getDocFromServer(doc(db, 'community_stats', normalizedKey));
     if (!snap.exists()) return null;
     const d = snap.data();
     return {
@@ -1108,8 +1587,64 @@ export async function fetchFirestoreCommunityStats(
     if (msg.includes('Missing or insufficient permissions')) {
       handleFirestoreError(err, OperationType.GET, path);
     }
-    return null;
+    throw new Error(
+      'تعذر الاتصال بقاعدة البيانات السحابية (Firestore) لتحميل إحصائيات التصويت. يرجى المحاولة مرة أخرى.'
+    );
   }
+}
+
+export interface FirestoreSeasonAggregateCounts {
+  publishedCount: number;
+  hiddenCount: number;
+  deletedCount: number;
+  animeCount: number;
+  participantsCount: number;
+  votesCount: number;
+}
+
+export async function fetchFirestoreAdminSeasonCounts(
+  seasonKeys: string[]
+): Promise<Map<string, FirestoreSeasonAggregateCounts>> {
+  const result = new Map<string, FirestoreSeasonAggregateCounts>();
+  const canQueryRestricted = isFirebaseAdminSignedIn();
+
+  await Promise.all(
+    seasonKeys.map(async (rawKey) => {
+      const normalizedKey = normalizeSeasonKeyStrict(rawKey);
+      const colRef = collection(db, 'seasons_meta', normalizedKey, 'anime');
+
+      const [publishedSnap, hiddenSnap, deletedSnap, communitySnap] = await Promise.all([
+        getCountFromServer(
+          query(colRef, where('isDeleted', '==', false), where('hidden', '==', false))
+        ),
+        canQueryRestricted
+          ? getCountFromServer(
+              query(colRef, where('isDeleted', '==', false), where('hidden', '==', true))
+            ).catch(() => null)
+          : Promise.resolve(null),
+        canQueryRestricted
+          ? getCountFromServer(query(colRef, where('isDeleted', '==', true))).catch(() => null)
+          : Promise.resolve(null),
+        getDocFromServer(doc(db, 'community_stats', normalizedKey)).catch(() => null),
+      ]);
+
+      const publishedCount = publishedSnap.data().count;
+      const hiddenCount = hiddenSnap ? hiddenSnap.data().count : 0;
+      const deletedCount = deletedSnap ? deletedSnap.data().count : 0;
+      const communityData = communitySnap && communitySnap.exists() ? communitySnap.data() : null;
+
+      result.set(normalizedKey, {
+        publishedCount,
+        hiddenCount,
+        deletedCount,
+        animeCount: publishedCount + hiddenCount,
+        participantsCount: Number(communityData?.totalParticipants) || 0,
+        votesCount: Number(communityData?.totalSelections) || 0,
+      });
+    })
+  );
+
+  return result;
 }
 
 export async function saveCommunityStatsToFirestore(stats: CommunityStats): Promise<void> {
@@ -1274,6 +1809,73 @@ export function normalizeImportedAnimeForFirestore(
   };
 }
 
+export function mergeImportedPatchWithExistingFirestoreDoc(
+  existingData: FirestoreAnimeDoc | undefined,
+  incomingPatch: Partial<FirestoreAnimeDoc>
+): Partial<FirestoreAnimeDoc> | null {
+  if (!existingData) {
+    return incomingPatch;
+  }
+  if (existingData.isDeleted) {
+    return null;
+  }
+
+  const pickNonEmpty = <T>(
+    current: T | null | undefined,
+    incoming: T | null | undefined
+  ): T | null | undefined => {
+    if (current !== null && current !== undefined && current !== '') return current;
+    return incoming;
+  };
+
+  return {
+    ...existingData,
+    titleRomaji: pickNonEmpty(existingData.titleRomaji, incomingPatch.titleRomaji),
+    titleEnglish: pickNonEmpty(existingData.titleEnglish, incomingPatch.titleEnglish),
+    titleNative: pickNonEmpty(existingData.titleNative, incomingPatch.titleNative),
+    arabicTitle: pickNonEmpty(existingData.arabicTitle, incomingPatch.arabicTitle),
+    arabicSynopsis: pickNonEmpty(existingData.arabicSynopsis, incomingPatch.arabicSynopsis),
+    description: pickNonEmpty(existingData.description, incomingPatch.description),
+    coverImage: pickNonEmpty(existingData.coverImage, incomingPatch.coverImage),
+    bannerImage: pickNonEmpty(existingData.bannerImage, incomingPatch.bannerImage),
+    format: existingData.format || incomingPatch.format,
+    category: existingData.category || incomingPatch.category,
+    genres: existingData.genres?.length ? existingData.genres : incomingPatch.genres,
+    studios: existingData.studios?.length ? existingData.studios : incomingPatch.studios,
+    startYear: existingData.startYear ?? incomingPatch.startYear,
+    startMonth: existingData.startMonth ?? incomingPatch.startMonth,
+    startDay: existingData.startDay ?? incomingPatch.startDay,
+    datePrecision:
+      existingData.datePrecision && existingData.datePrecision !== 'tba'
+        ? existingData.datePrecision
+        : incomingPatch.datePrecision,
+    weekday:
+      existingData.weekday && existingData.weekday !== 'tba'
+        ? existingData.weekday
+        : incomingPatch.weekday,
+    episodes: existingData.episodes ?? incomingPatch.episodes,
+    episodesEstimated:
+      existingData.episodes !== null && existingData.episodes !== undefined
+        ? existingData.episodesEstimated
+        : incomingPatch.episodesEstimated,
+    sourceMaterial: existingData.sourceMaterial || incomingPatch.sourceMaterial,
+    productionStatus: existingData.productionStatus || incomingPatch.productionStatus,
+    popularity: existingData.popularity ?? incomingPatch.popularity,
+    score: existingData.score ?? incomingPatch.score,
+    officialSiteUrl: pickNonEmpty(existingData.officialSiteUrl, incomingPatch.officialSiteUrl),
+    externalLinks: existingData.externalLinks?.length
+      ? existingData.externalLinks
+      : incomingPatch.externalLinks,
+    broadcastOverride: pickNonEmpty(existingData.broadcastOverride, incomingPatch.broadcastOverride),
+    hidden: existingData.hidden ? true : Boolean(incomingPatch.hidden),
+    pinned: existingData.pinned ? true : Boolean(incomingPatch.pinned),
+    reviewStatus: existingData.reviewStatus || incomingPatch.reviewStatus,
+    isCustom: Boolean(existingData.isCustom),
+    isDeleted: false,
+    clearedFields: existingData.clearedFields || [],
+  };
+}
+
 export async function restoreFirestoreSnapshot(
   snapshot: {
     adminSettings?: Partial<AdminSettings>;
@@ -1342,6 +1944,10 @@ export async function restoreFirestoreSnapshot(
       const toWrite: Array<{ animeId: number; payload: Record<string, unknown> }> = [];
       for (const entry of entries) {
         const existingData = existingMap.get(entry.animeId);
+        if (!options?.replaceSeasonData && existingData?.isDeleted) {
+          skippedRecords++;
+          continue;
+        }
         if (
           existingData &&
           !existingData.isDeleted &&
@@ -1351,10 +1957,14 @@ export async function restoreFirestoreSnapshot(
           skippedRecords++;
           continue;
         }
-        const payload = buildStrictAnimePayload(seasonKey, entry.animeId, {
-          ...(existingData || {}),
-          ...entry.patch,
-        });
+        const mergedInput = options?.replaceSeasonData
+          ? entry.patch
+          : mergeImportedPatchWithExistingFirestoreDoc(existingData, entry.patch);
+        if (!mergedInput) {
+          skippedRecords++;
+          continue;
+        }
+        const payload = buildStrictAnimePayload(seasonKey, entry.animeId, mergedInput);
         toWrite.push({ animeId: entry.animeId, payload });
       }
 
@@ -1389,8 +1999,19 @@ export async function buildFirestoreOverviewAnalytics(
   seasonItems: AnimeItem[],
   seasonsMeta: SeasonMetaRecord[]
 ): Promise<AdminOverviewAnalytics> {
-  const logsRes = await fetchFirestoreActivityLogs({ limitCount: 15 });
+  const [logsRes, activeCommunity, countsMap] = await Promise.all([
+    fetchFirestoreActivityLogs({ limitCount: 15 }),
+    fetchFirestoreCommunityStats(activeSeasonKey).catch(() => null),
+    fetchFirestoreAdminSeasonCounts(seasonsMeta.slice(0, 12).map((s) => s.seasonKey)).catch(
+      () => new Map<string, FirestoreSeasonAggregateCounts>()
+    ),
+  ]);
   const visible = seasonItems.filter((i) => !i.hidden);
+  const reconciledCommunity = reconcileCommunityStatsWithSeasonItems(
+    activeCommunity,
+    seasonItems,
+    { seasonReady: true }
+  );
 
   const catCounts = new Map<string, number>();
   const statusCounts = new Map<string, number>();
@@ -1419,8 +2040,8 @@ export async function buildFirestoreOverviewAnalytics(
       upcomingAnime: upcoming,
       completedAnime: completed,
       postponedOrCancelledAnime: postponed,
-      totalCommunityVotes: 0,
-      totalParticipants: 0,
+      totalCommunityVotes: activeCommunity?.totalSelections ?? 0,
+      totalParticipants: activeCommunity?.totalParticipants ?? 0,
       pendingReviewCount,
       needsUpdateCount,
     },
@@ -1435,22 +2056,29 @@ export async function buildFirestoreOverviewAnalytics(
         label: key,
         count,
       })),
-      seasonComparison: seasonsMeta.slice(0, 6).map((s) => ({
-        seasonKey: s.seasonKey,
-        label: s.labelAr,
-        animeCount: s.seasonKey === activeSeasonKey ? seasonItems.length : 0,
-        votesCount: 0,
-        participantsCount: 0,
-      })),
+      seasonComparison: seasonsMeta.slice(0, 6).map((s) => {
+        const agg = countsMap.get(s.seasonKey);
+        return {
+          seasonKey: s.seasonKey,
+          label: s.labelAr,
+          animeCount:
+            agg?.animeCount ?? (s.seasonKey === activeSeasonKey ? seasonItems.length : 0),
+          votesCount: agg?.votesCount ?? 0,
+          participantsCount: agg?.participantsCount ?? 0,
+        };
+      }),
       votingTimeline: [],
-      databaseGrowth: [
-        { label: activeSeasonKey, count: seasonItems.length },
-      ],
+      databaseGrowth: seasonsMeta.slice(0, 6).map((s) => ({
+        label: s.labelAr || s.seasonKey,
+        count:
+          countsMap.get(s.seasonKey)?.animeCount ??
+          (s.seasonKey === activeSeasonKey ? seasonItems.length : 0),
+      })),
     },
     latestAnime: [...seasonItems].slice(0, 6),
     latestEdits: logsRes.items,
     mostPopularAnime: [...visible].sort((a, b) => (b.popularity || 0) - (a.popularity || 0)).slice(0, 6),
-    mostWishlistedAnime: [],
+    mostWishlistedAnime: reconciledCommunity?.topPicks.slice(0, 6) ?? [],
   };
 }
 

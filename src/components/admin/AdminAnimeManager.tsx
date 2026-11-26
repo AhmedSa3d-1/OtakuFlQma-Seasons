@@ -25,6 +25,10 @@ import type {
   WeekdayKey,
 } from '../../types/anime';
 import {
+  formatFirestoreWriteErrorMessage,
+  updateAnimeSynopsisFields,
+} from '../../firebase/firestoreStore';
+import {
   bulkAnimeAction,
   createAdminAnime,
   deleteAdminAnime,
@@ -228,6 +232,7 @@ export function AdminAnimeManager({
   const [seasonKey, setSeasonKey] = useState(initialSeasonKey);
   const [items, setItems] = useState<AnimeItem[]>([]);
   const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState<string | null>(null);
   const [search, setSearch] = useState('');
   const [filterCategory, setFilterCategory] = useState<'all' | AnimeCategory>('all');
   const [filterReview, setFilterReview] = useState<'all' | ContentReviewStatus>('all');
@@ -243,6 +248,7 @@ export function AdminAnimeManager({
   const [formState, setFormState] = useState<AnimeFormState | null>(null);
   const [formError, setFormError] = useState<string | null>(null);
   const [savingForm, setSavingForm] = useState(false);
+  const [savingSynopsisOnly, setSavingSynopsisOnly] = useState(false);
 
   const [inspectedItem, setInspectedItem] = useState<AnimeItem | null>(null);
   const [confirmDelete, setConfirmDelete] = useState<{
@@ -259,13 +265,17 @@ export function AdminAnimeManager({
 
   const loadSeason = useCallback(async () => {
     setLoading(true);
+    setLoadError(null);
     try {
       const res = await fetchSeasonData(seasonKey, { includeHidden: true, token });
       setItems(res.items);
       setSelectedIds([]);
       setPage(1);
     } catch (err) {
-      onNotifyRef.current((err as Error).message, 'error');
+      const msg = (err as Error).message || 'تعذر تحميل بيانات الموسم من قاعدة البيانات.';
+      setItems([]);
+      setLoadError(msg);
+      onNotifyRef.current(msg, 'error');
     } finally {
       setLoading(false);
     }
@@ -597,6 +607,50 @@ export function AdminAnimeManager({
       onNotify(msg, 'error');
     } finally {
       setSavingForm(false);
+    }
+  };
+
+  const handleSaveSynopsisOnly = async () => {
+    if (!formState || formState.mode !== 'edit' || !formState.animeId || !allowEdit) return;
+    setFormError(null);
+    setSavingSynopsisOnly(true);
+    try {
+      const verified = await updateAnimeSynopsisFields(seasonKey, formState.animeId, {
+        arabicSynopsis: formState.arabicSynopsis,
+        description: formState.description,
+      });
+      setItems((prev) =>
+        prev.map((item) =>
+          item.id === verified.animeId
+            ? {
+                ...item,
+                arabicSynopsis: verified.arabicSynopsis,
+                description: verified.description,
+                updatedAt: verified.updatedAt,
+              }
+            : item
+        )
+      );
+      setFormState((prev) =>
+        prev && prev.animeId === verified.animeId
+          ? {
+              ...prev,
+              arabicSynopsis: verified.arabicSynopsis ?? '',
+              description: verified.description ?? '',
+            }
+          : prev
+      );
+      onNotify(
+        'تم حفظ النبذة فقط (arabicSynopsis و description و updatedAt) والتحقق منها مباشرة من Firestore.',
+        'success'
+      );
+      onDataChanged();
+    } catch (err) {
+      const msg = formatFirestoreWriteErrorMessage(err);
+      setFormError(msg);
+      onNotify(msg, 'error');
+    } finally {
+      setSavingSynopsisOnly(false);
     }
   };
 
@@ -950,6 +1004,20 @@ export function AdminAnimeManager({
                 className="h-12 animate-pulse rounded-lg bg-[#EFF1F5] dark:bg-[#101318]"
               />
             ))}
+          </div>
+        ) : loadError ? (
+          <div className="p-10 text-center space-y-3">
+            <p className="text-sm font-semibold text-rose-600 dark:text-rose-400">
+              {loadError}
+            </p>
+            <button
+              type="button"
+              onClick={() => void loadSeason()}
+              className="inline-flex items-center gap-1.5 rounded-lg bg-[#E60066] px-4 py-2 text-xs font-bold text-white hover:bg-[#FF1A75]"
+            >
+              <RotateCcw className="h-3.5 w-3.5" />
+              <span>إعادة المحاولة</span>
+            </button>
           </div>
         ) : filteredSorted.length === 0 ? (
           <div className="p-10 text-center space-y-3">
@@ -1726,6 +1794,23 @@ export function AdminAnimeManager({
                 />
               </div>
             </div>
+
+            {formState.mode === 'edit' && formState.animeId && allowEdit && (
+              <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-[#101318]/10 bg-[#F6F7F9]/70 px-3 py-2 dark:border-white/10 dark:bg-[#101318]/60">
+                <span className="text-[11px] text-[#4B5563] dark:text-[#BEBBB5]">
+                  تحديث جزئي يحفظ النبذة العربية والإنجليزية ووقت التحديث فقط دون تعديل clearedFields أو أي حقل آخر.
+                </span>
+                <button
+                  type="button"
+                  data-testid="save-synopsis-only-btn"
+                  disabled={savingSynopsisOnly || savingForm}
+                  onClick={handleSaveSynopsisOnly}
+                  className="rounded-lg border border-[#D4AF65]/50 bg-[#D4AF65]/15 px-3.5 py-1.5 text-xs font-semibold text-[#8A6B22] hover:bg-[#D4AF65]/25 disabled:opacity-50 dark:text-[#F0D391]"
+                >
+                  {savingSynopsisOnly ? 'جاري حفظ النبذة...' : 'حفظ النبذة فقط (تحديث جزئي)'}
+                </button>
+              </div>
+            )}
 
             {/* Flags */}
             <div className="flex flex-wrap items-center gap-6 border-t border-[#101318]/10 dark:border-white/10 pt-3">

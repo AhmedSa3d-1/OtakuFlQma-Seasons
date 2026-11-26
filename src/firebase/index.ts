@@ -14,14 +14,23 @@ export const FIRESTORE_DATABASE_ID = firebaseConfig.firestoreDatabaseId;
 
 let connectionTested = false;
 
-export async function testConnection(): Promise<void> {
-  if (connectionTested) return;
-  connectionTested = true;
+export async function testConnection(force = false): Promise<boolean> {
+  if (connectionTested && !force) return true;
   try {
     await getDocFromServer(doc(db, 'test', 'connection'));
+    connectionTested = true;
+    return true;
   } catch (error) {
-    if (error instanceof Error && error.message.includes('the client is offline')) {
-      console.error('Please check your Firebase configuration.');
+    const msg = error instanceof Error ? error.message.toLowerCase() : String(error).toLowerCase();
+    // If permission-denied is returned, the server actually responded cleanly.
+    if (msg.includes('permission') || msg.includes('insufficient')) {
+      connectionTested = true;
+      return true;
     }
+    connectionTested = false;
+    if (msg.includes('offline') || msg.includes('network')) {
+      console.error('Please check your Firebase configuration or network connection.');
+    }
+    return false;
   }
 }

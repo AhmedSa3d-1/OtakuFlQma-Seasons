@@ -18,6 +18,7 @@ import type {
   SiteConfigSettings,
   SiteContentData,
 } from './types/anime';
+import { testConnection } from './firebase';
 import { useFirebaseAuth } from './firebase/FirebaseProvider';
 import {
   loadUserWishlistFromFirestore,
@@ -27,12 +28,11 @@ import {
   fetchBootstrap,
   fetchCommunityStats,
   fetchSeasonData,
-  mergeSeasonWithMal,
-  refreshSeasonData,
   syncCommunityPicks,
 } from './utils/api';
 import { moveWishlistItem, toggleWishlistId } from './utils/animeFilter';
-import { buildAvailableSeasons, formatSeasonOption, parseSeasonKey, type SeasonOption } from './utils/season';
+import { reconcileCommunityStatsWithSeasonItems } from './utils/communityFilter';
+import { formatSeasonOption, parseSeasonKey, type SeasonOption } from './utils/season';
 import {
   getOrCreateParticipantId,
   loadSeasonWishlist,
@@ -104,6 +104,9 @@ export default function App() {
     initialShared ? initialShared.picks : loadSeasonWishlist('WINTER_2027')
   );
   const [communityStats, setCommunityStats] = useState<CommunityStats>(EMPTY_COMMUNITY);
+  const [communityLoading, setCommunityLoading] = useState(true);
+  const [communityError, setCommunityError] = useState<string | null>(null);
+  const [bootstrapError, setBootstrapError] = useState<string | null>(null);
   const [communityNotice, setCommunityNotice] = useState<string | null>(null);
 
   const [adminToken, setAdminToken] = useState<string | null>(null);
@@ -199,8 +202,10 @@ export default function App() {
   }, [seasons, selectedSeasonKey]);
 
   const reloadBootstrap = useCallback((isInitial = false) => {
+    setBootstrapError(null);
     return fetchBootstrap()
       .then((res) => {
+        setBootstrapError(null);
         setSettings(res.settings);
         setSeasons(res.availableSeasons);
         if (res.siteContent) setSiteContent(res.siteContent);
@@ -213,8 +218,10 @@ export default function App() {
           setCommunityStats(res.communitySummary);
         }
       })
-      .catch(() => {
-        // Continue with defaults if bootstrap fails temporarily
+      .catch((err: Error) => {
+        setBootstrapError(
+          err?.message || 'تعذر الاتصال بقاعدة البيانات السحابية (Firestore) لتحميل إعدادات الموقع.'
+        );
       });
   }, [initialShared]);
 
@@ -235,6 +242,7 @@ export default function App() {
     let cancelled = false;
     setSeasonLoading(true);
     setSeasonError(null);
+    setSeasonItems([]);
 
     fetchSeasonData(selectedSeasonKey, {
       includeHidden: previewMode && hasAdminSession,
@@ -243,11 +251,15 @@ export default function App() {
       .then((res) => {
         if (cancelled) return;
         setSeasonItems(res.items);
-        setFetchedAt(res.fetchedAt);
+        setFetchedAt(res.fetchedAt || null);
       })
       .catch((err: Error) => {
         if (cancelled) return;
-        setSeasonError(err.message || 'تعذر تحميل بيانات الموسم.');
+        setSeasonItems([]);
+        setFetchedAt(null);
+        setSeasonError(
+          err.message || 'تعذر الاتصال بقاعدة البيانات لتحميل بيانات الموسم.'
+        );
       })
       .finally(() => {
         if (!cancelled) setSeasonLoading(false);
@@ -261,18 +273,38 @@ export default function App() {
   // Load and periodically refresh community stats for the active display season
   useEffect(() => {
     let cancelled = false;
+    setCommunityLoading(true);
+    setCommunityError(null);
+
     fetchCommunityStats(selectedSeasonKey)
       .then((stats) => {
-        if (!cancelled) setCommunityStats(stats);
+        if (cancelled) return;
+        setCommunityStats(stats);
+        setCommunityError(null);
       })
-      .catch(() => {});
+      .catch((err: Error) => {
+        if (cancelled) return;
+        setCommunityError(
+          err?.message || 'تعذر الاتصال بقاعدة البيانات السحابية لتحميل إحصائيات الجمهور.'
+        );
+      })
+      .finally(() => {
+        if (!cancelled) setCommunityLoading(false);
+      });
 
     const interval = setInterval(() => {
       fetchCommunityStats(selectedSeasonKey)
         .then((stats) => {
-          if (!cancelled) setCommunityStats(stats);
+          if (cancelled) return;
+          setCommunityStats(stats);
+          setCommunityError(null);
         })
-        .catch(() => {});
+        .catch((err: Error) => {
+          if (cancelled) return;
+          setCommunityError(
+            err?.message || 'تعذر الاتصال بقاعدة البيانات السحابية لتحميل إحصائيات الجمهور.'
+          );
+        });
     }, 15000);
 
     return () => {
@@ -280,6 +312,11 @@ export default function App() {
       clearInterval(interval);
     };
   }, [selectedSeasonKey, seasonReloadTick]);
+
+  const handleRetryFirestore = useCallback(() => {
+    void testConnection(true);
+    setSeasonReloadTick((t) => t + 1);
+  }, []);
 
   const handleSelectSeason = useCallback((seasonKey: string) => {
     setSelectedSeasonKey(seasonKey);
@@ -401,12 +438,21 @@ export default function App() {
     window.scrollTo({ top: 0, behavior: 'smooth' });
   }, []);
 
+  const reconciledCommunityStats = useMemo(
+    () =>
+      reconcileCommunityStatsWithSeasonItems(communityStats, seasonItems, {
+        seasonReady: !seasonLoading && !seasonError,
+        seasonError: seasonError || communityError,
+      }) ?? EMPTY_COMMUNITY,
+    [communityStats, seasonItems, seasonLoading, seasonError, communityError]
+  );
+
   const homeInspectedPick = useMemo(() => {
     if (!homeInspectedAnime) return null;
     return (
-      communityStats.allRankings.find((r) => r.animeId === homeInspectedAnime.id) ?? null
+      reconciledCommunityStats.allRankings.find((r) => r.animeId === homeInspectedAnime.id) ?? null
     );
-  }, [homeInspectedAnime, communityStats]);
+  }, [homeInspectedAnime, reconciledCommunityStats]);
 
   const homeRelatedAnime = useMemo(() => {
     if (!homeInspectedAnime) return [];
@@ -609,16 +655,36 @@ export default function App() {
             >
               {view === 'home' && (
                 <>
+                  {(seasonError || bootstrapError) && !seasonLoading && (
+                    <div
+                      role="alert"
+                      data-testid="home-season-error"
+                      className="border-b border-[#E60066]/35 bg-[#E60066]/10 px-4 py-3 text-xs sm:text-sm font-semibold text-[#101318] dark:text-[#F5F5F5]"
+                    >
+                      <div className="mx-auto flex max-w-7xl flex-wrap items-center justify-between gap-3">
+                        <span>{seasonError || bootstrapError}</span>
+                        <button
+                          type="button"
+                          onClick={handleRetryFirestore}
+                          className="rounded-lg bg-[#E60066] px-4 py-1.5 text-xs font-bold text-white hover:bg-[#FF1A75]"
+                        >
+                          إعادة المحاولة
+                        </button>
+                      </div>
+                    </div>
+                  )}
                   <HeroSection
                     seasonKey={selectedSeasonKey}
                     seasonFullLabel={currentSeasonOption.fullLabel}
                     seasonLabelAr={currentSeasonOption.labelAr}
-                    totalSeasonAnime={seasonItems.length}
+                    totalSeasonAnime={seasonItems.filter((i) => !i.hidden).length}
                     wishlistCount={wishlistIds.length}
-                    communityStats={communityStats}
+                    communityStats={reconciledCommunityStats}
                     featuredAnime={featuredAnime}
                     wishlistIds={wishlistIds}
                     siteContent={siteContent}
+                    seasonLoading={seasonLoading}
+                    seasonError={seasonError || communityError || bootstrapError}
                     onStartSelecting={() => handleNavigate('explore')}
                     onViewRankings={() => handleNavigate('rankings')}
                     onToggleWishlist={handleToggleWishlist}
@@ -627,8 +693,11 @@ export default function App() {
 
                   <CommunitySection
                     seasonLabelAr={currentSeasonOption.labelAr}
-                    stats={communityStats}
+                    stats={reconciledCommunityStats}
                     seasonItems={seasonItems}
+                    loading={seasonLoading || communityLoading}
+                    error={seasonError || communityError || bootstrapError}
+                    onRetry={handleRetryFirestore}
                     wishlistIds={wishlistIds}
                     onToggleWishlist={handleToggleWishlist}
                     onInspectAnime={setHomeInspectedAnime}
@@ -657,8 +726,9 @@ export default function App() {
                   onItemEnriched={handleItemEnriched}
                   wishlistIds={wishlistIds}
                   onToggleWishlist={handleToggleWishlist}
-                  communityStats={communityStats}
+                  communityStats={reconciledCommunityStats}
                   focusSearchTrigger={focusSearchTrigger}
+                  onRefreshSeason={handleRetryFirestore}
                 />
               )}
 

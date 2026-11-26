@@ -35,6 +35,7 @@ interface AdminSeasonsManagerProps {
   token: string;
   role: AdminRole;
   activeSeasonKey: string;
+  isCloudConnected?: boolean;
   onSeasonChanged: () => void;
   onJumpToAnimeSeason: (seasonKey: string) => void;
   onToast: (type: 'success' | 'error', text: string) => void;
@@ -80,10 +81,25 @@ function toDatetimeLocalValue(iso: string | null | undefined): string {
   return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
 }
 
+const PRESET_2027_SEASONS: Array<{
+  seasonKey: string;
+  seasonName: SeasonName;
+  year: number;
+  labelAr: string;
+  labelEn: string;
+  sortOrder: number;
+}> = [
+  { seasonKey: 'WINTER_2027', seasonName: 'WINTER', year: 2027, labelAr: 'شتاء 2027', labelEn: 'Winter 2027', sortOrder: 1 },
+  { seasonKey: 'SPRING_2027', seasonName: 'SPRING', year: 2027, labelAr: 'ربيع 2027', labelEn: 'Spring 2027', sortOrder: 2 },
+  { seasonKey: 'SUMMER_2027', seasonName: 'SUMMER', year: 2027, labelAr: 'صيف 2027', labelEn: 'Summer 2027', sortOrder: 3 },
+  { seasonKey: 'FALL_2027', seasonName: 'FALL', year: 2027, labelAr: 'خريف 2027', labelEn: 'Fall 2027', sortOrder: 4 },
+];
+
 export function AdminSeasonsManager({
   token,
   role,
   activeSeasonKey,
+  isCloudConnected = true,
   onSeasonChanged,
   onJumpToAnimeSeason,
   onToast,
@@ -91,6 +107,7 @@ export function AdminSeasonsManager({
   const [seasons, setSeasons] = useState<AdminSeasonEnriched[]>([]);
   const [loading, setLoading] = useState(true);
   const [tab, setTab] = useState<'list' | 'calendar'>('list');
+  const [quickCreatingKey, setQuickCreatingKey] = useState<string | null>(null);
 
   // Create Modal
   const [showCreate, setShowCreate] = useState(false);
@@ -99,6 +116,7 @@ export function AdminSeasonsManager({
   const [newLabelAr, setNewLabelAr] = useState('');
   const [newLabelEn, setNewLabelEn] = useState('');
   const [newStatus, setNewStatus] = useState<SeasonLifecycleStatus>('upcoming');
+  const [newSortOrder, setNewSortOrder] = useState('');
   const [newVotingOpen, setNewVotingOpen] = useState(true);
   const [newSetActive, setNewSetActive] = useState(false);
   const [creating, setCreating] = useState(false);
@@ -108,6 +126,7 @@ export function AdminSeasonsManager({
   const [editLabelAr, setEditLabelAr] = useState('');
   const [editLabelEn, setEditLabelEn] = useState('');
   const [editStatus, setEditStatus] = useState<SeasonLifecycleStatus>('upcoming');
+  const [editSortOrder, setEditSortOrder] = useState('');
   const [editVotingOpen, setEditVotingOpen] = useState(true);
   const [editVotingStart, setEditVotingStart] = useState('');
   const [editVotingEnd, setEditVotingEnd] = useState('');
@@ -164,10 +183,46 @@ export function AdminSeasonsManager({
     setEditLabelAr(s.labelAr);
     setEditLabelEn(s.labelEn);
     setEditStatus(s.status);
+    setEditSortOrder(typeof s.sortOrder === 'number' ? String(s.sortOrder) : '');
     setEditVotingOpen(s.votingOpen);
     setEditVotingStart(toDatetimeLocalValue(s.votingStartAt));
     setEditVotingEnd(toDatetimeLocalValue(s.votingEndAt));
     setEditArchived(s.isArchived);
+  };
+
+  const parseSortOrderInput = (raw: string): { valid: boolean; value: number | null } => {
+    const trimmed = raw.trim();
+    if (!trimmed) return { valid: true, value: null };
+    const parsed = Number(trimmed);
+    if (!Number.isInteger(parsed) || parsed < 0 || parsed > 10000) {
+      return { valid: false, value: null };
+    }
+    return { valid: true, value: parsed };
+  };
+
+  const handleQuickInit2027 = async (preset: (typeof PRESET_2027_SEASONS)[number]) => {
+    if (!canManage) return;
+    if (seasons.some((s) => s.seasonKey === preset.seasonKey)) return;
+    setQuickCreatingKey(preset.seasonKey);
+    try {
+      await createAdminSeason(token, {
+        seasonName: preset.seasonName,
+        year: preset.year,
+        labelAr: preset.labelAr,
+        labelEn: preset.labelEn,
+        status: 'upcoming',
+        votingOpen: true,
+        setAsActive: false,
+        sortOrder: preset.sortOrder,
+      });
+      onToast('success', `تمت تهيئة موسم ${preset.labelAr} فارغًا بنجاح.`);
+      await loadSeasons();
+      onSeasonChanged();
+    } catch (err) {
+      onToast('error', (err as Error).message || `تعذر إنشاء موسم ${preset.labelAr}.`);
+    } finally {
+      setQuickCreatingKey(null);
+    }
   };
 
   const handleCreate = async (e: React.FormEvent) => {
@@ -177,6 +232,13 @@ export function AdminSeasonsManager({
     const yr = Number(newYear);
     if (!Number.isInteger(yr) || yr < 2020 || yr > 2040) {
       const msg = 'يرجى إدخال سنة صالحة بين 2020 و 2040.';
+      setModalError(msg);
+      onToast('error', msg);
+      return;
+    }
+    const sortParsed = parseSortOrderInput(newSortOrder);
+    if (!sortParsed.valid) {
+      const msg = 'ترتيب العرض (sortOrder) يجب أن يكون رقمًا صحيحًا بين 0 و 10000.';
       setModalError(msg);
       onToast('error', msg);
       return;
@@ -191,11 +253,13 @@ export function AdminSeasonsManager({
         status: newStatus,
         votingOpen: newVotingOpen,
         setAsActive: newSetActive,
+        sortOrder: sortParsed.value,
       });
       onToast('success', 'تم إنشاء الموسم الجديد بنجاح.');
       setShowCreate(false);
       setNewLabelAr('');
       setNewLabelEn('');
+      setNewSortOrder('');
       await loadSeasons();
       onSeasonChanged();
     } catch (err) {
@@ -217,6 +281,13 @@ export function AdminSeasonsManager({
       onToast('error', msg);
       return;
     }
+    const sortParsed = parseSortOrderInput(editSortOrder);
+    if (!sortParsed.valid) {
+      const msg = 'ترتيب العرض (sortOrder) يجب أن يكون رقمًا صحيحًا بين 0 و 10000.';
+      setModalError(msg);
+      onToast('error', msg);
+      return;
+    }
     setSavingEdit(true);
     try {
       await updateAdminSeason(token, editing.seasonKey, {
@@ -227,6 +298,7 @@ export function AdminSeasonsManager({
         votingStartAt: editVotingStart ? new Date(editVotingStart).toISOString() : null,
         votingEndAt: editVotingEnd ? new Date(editVotingEnd).toISOString() : null,
         isArchived: editArchived,
+        sortOrder: sortParsed.value,
       });
       onToast('success', `تم تحديث بيانات موسم ${editLabelAr}.`);
       setEditing(null);
@@ -376,12 +448,59 @@ export function AdminSeasonsManager({
             ))}
           </div>
         ) : (
-          <div className="grid grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-3">
+          <div className="space-y-4">
+            {/* Quick 2027 Season Initialization Toolbar */}
+            <div className="rounded-xl border border-[#101318]/10 bg-white dark:border-white/[0.08] dark:bg-[#181B22] p-4 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+              <div className="space-y-0.5">
+                <h3 className="font-display text-xs font-bold text-[#101318] dark:text-[#F5F5F5]">
+                  مواسم 2027 (تهيئة سريعة للمواسم المفقودة دون المساس بالموجود)
+                </h3>
+                <p className="text-[11px] text-[#4B5563] dark:text-[#BEBBB5]">
+                  إنشاء بيانات المواسم الأربعة بالاسم والترتيب فقط بدون أي أنميات وهمية.
+                </p>
+              </div>
+              <div className="flex flex-wrap items-center gap-2">
+                {PRESET_2027_SEASONS.map((preset) => {
+                  const exists = seasons.some((s) => s.seasonKey === preset.seasonKey);
+                  if (exists) {
+                    return (
+                      <span
+                        key={preset.seasonKey}
+                        className="inline-flex items-center gap-1 rounded-lg border border-emerald-500/30 bg-emerald-500/10 px-2.5 py-1.5 text-[11px] font-semibold text-emerald-700 dark:text-emerald-300"
+                      >
+                        <CheckCircle2 className="h-3 w-3" />
+                        {preset.labelAr}
+                      </span>
+                    );
+                  }
+                  return (
+                    <button
+                      key={preset.seasonKey}
+                      type="button"
+                      disabled={!canManage || quickCreatingKey === preset.seasonKey}
+                      onClick={() => handleQuickInit2027(preset)}
+                      className="inline-flex items-center gap-1 rounded-lg border border-[#E60066]/45 bg-[#E60066]/10 px-2.5 py-1.5 text-[11px] font-bold text-[#C80058] dark:text-[#FF4D94] hover:bg-[#E60066]/20 disabled:opacity-50"
+                    >
+                      <Plus className="h-3 w-3" />
+                      {quickCreatingKey === preset.seasonKey
+                        ? 'جارٍ التهيئة...'
+                        : `تهيئة ${preset.labelAr}`}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
+            <div className="grid grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-3">
             {seasons.map((s) => {
               const isActiveDefault = s.seasonKey === activeSeasonKey;
+              const publishedCount = s.publishedCount ?? s.animeCount;
+              const hiddenCount = s.hiddenCount ?? 0;
+              const deletedCount = s.deletedCount ?? 0;
               return (
                 <div
                   key={s.seasonKey}
+                  data-testid={`admin-season-card-${s.seasonKey}`}
                   className={`rounded-xl border bg-white dark:bg-[#181B22] p-5 flex flex-col justify-between gap-4 transition-colors ${
                     isActiveDefault
                       ? 'border-[#E60066]/60 ring-1 ring-[#E60066]/20'
@@ -399,6 +518,11 @@ export function AdminSeasonsManager({
                             <span className="inline-flex items-center gap-1 rounded-md bg-[#E60066] px-2 py-0.5 text-[10px] font-bold text-white">
                               <Sparkles className="h-3 w-3" />
                               الافتراضي حاليًا
+                            </span>
+                          )}
+                          {typeof s.sortOrder === 'number' && (
+                            <span className="font-mono-nums rounded-md border border-[#101318]/12 bg-[#F6F7F9] dark:border-white/12 dark:bg-[#101318] px-1.5 py-0.5 text-[10px] font-bold text-[#4B5563] dark:text-[#BEBBB5]">
+                              ترتيب #{s.sortOrder}
                             </span>
                           )}
                         </div>
@@ -434,6 +558,25 @@ export function AdminSeasonsManager({
                           {s.votesCount}
                         </p>
                       </div>
+                    </div>
+
+                    <div className="flex flex-wrap items-center gap-2 text-[11px] text-[#4B5563] dark:text-[#BEBBB5]">
+                      <span className="rounded bg-emerald-500/10 px-2 py-0.5 font-semibold text-emerald-700 dark:text-emerald-300 font-mono-nums">
+                        منشور: {publishedCount}
+                      </span>
+                      <span className="rounded bg-amber-500/10 px-2 py-0.5 font-semibold text-amber-800 dark:text-amber-300 font-mono-nums">
+                        مخفي: {hiddenCount}
+                      </span>
+                      {deletedCount > 0 && (
+                        <span className="rounded bg-rose-500/10 px-2 py-0.5 font-semibold text-rose-700 dark:text-rose-300 font-mono-nums">
+                          محذوف: {deletedCount}
+                        </span>
+                      )}
+                      {!isCloudConnected && (
+                        <span className="text-[10px] text-amber-700 dark:text-amber-300">
+                          (عدّ المخفي/المحذوف السحابي يتطلب Google)
+                        </span>
+                      )}
                     </div>
                   </div>
 
@@ -509,6 +652,7 @@ export function AdminSeasonsManager({
                 </div>
               );
             })}
+            </div>
           </div>
         )
       ) : (
@@ -712,19 +856,36 @@ export function AdminSeasonsManager({
               </div>
             </div>
 
-            <div>
-              <label className="mb-1 block text-xs font-semibold text-[#4B5563] dark:text-[#BEBBB5]">
-                حالة الموسم
-              </label>
-              <select
-                value={newStatus}
-                onChange={(e) => setNewStatus(e.target.value as SeasonLifecycleStatus)}
-                className="w-full rounded-lg border border-[#101318]/15 bg-[#F6F7F9] dark:border-white/15 dark:bg-[#101318] px-3 py-2 text-xs text-[#101318] dark:text-[#F5F5F5]"
-              >
-                <option value="upcoming">قادم</option>
-                <option value="active">نشط حاليًا</option>
-                <option value="finished">منتهي</option>
-              </select>
+            <div className="grid grid-cols-2 gap-3">
+              <div>
+                <label className="mb-1 block text-xs font-semibold text-[#4B5563] dark:text-[#BEBBB5]">
+                  حالة الموسم
+                </label>
+                <select
+                  value={newStatus}
+                  onChange={(e) => setNewStatus(e.target.value as SeasonLifecycleStatus)}
+                  className="w-full rounded-lg border border-[#101318]/15 bg-[#F6F7F9] dark:border-white/15 dark:bg-[#101318] px-3 py-2 text-xs text-[#101318] dark:text-[#F5F5F5]"
+                >
+                  <option value="upcoming">قادم</option>
+                  <option value="active">نشط حاليًا</option>
+                  <option value="finished">منتهي</option>
+                </select>
+              </div>
+              <div>
+                <label className="mb-1 block text-xs font-semibold text-[#4B5563] dark:text-[#BEBBB5]">
+                  ترتيب العرض (اختياري)
+                </label>
+                <input
+                  type="number"
+                  min={0}
+                  max={10000}
+                  dir="ltr"
+                  value={newSortOrder}
+                  onChange={(e) => setNewSortOrder(e.target.value)}
+                  placeholder="تلقائي"
+                  className="w-full rounded-lg border border-[#101318]/15 bg-[#F6F7F9] dark:border-white/15 dark:bg-[#101318] px-3 py-2 text-xs text-[#101318] dark:text-[#F5F5F5]"
+                />
+              </div>
             </div>
 
             <div className="flex flex-wrap gap-4 pt-1">
@@ -829,20 +990,37 @@ export function AdminSeasonsManager({
               </div>
             </div>
 
-            <div>
-              <label className="mb-1 block text-xs font-semibold text-[#4B5563] dark:text-[#BEBBB5]">
-                حالة الموسم
-              </label>
-              <select
-                value={editStatus}
-                onChange={(e) => setEditStatus(e.target.value as SeasonLifecycleStatus)}
-                className="w-full rounded-lg border border-[#101318]/15 bg-[#F6F7F9] dark:border-white/15 dark:bg-[#101318] px-3 py-2 text-xs text-[#101318] dark:text-[#F5F5F5]"
-              >
-                <option value="upcoming">قادم</option>
-                <option value="active">نشط حاليًا</option>
-                <option value="finished">منتهي</option>
-                <option value="archived">مؤرشف</option>
-              </select>
+            <div className="grid grid-cols-2 gap-3">
+              <div>
+                <label className="mb-1 block text-xs font-semibold text-[#4B5563] dark:text-[#BEBBB5]">
+                  حالة الموسم
+                </label>
+                <select
+                  value={editStatus}
+                  onChange={(e) => setEditStatus(e.target.value as SeasonLifecycleStatus)}
+                  className="w-full rounded-lg border border-[#101318]/15 bg-[#F6F7F9] dark:border-white/15 dark:bg-[#101318] px-3 py-2 text-xs text-[#101318] dark:text-[#F5F5F5]"
+                >
+                  <option value="upcoming">قادم</option>
+                  <option value="active">نشط حاليًا</option>
+                  <option value="finished">منتهي</option>
+                  <option value="archived">مؤرشف</option>
+                </select>
+              </div>
+              <div>
+                <label className="mb-1 block text-xs font-semibold text-[#4B5563] dark:text-[#BEBBB5]">
+                  ترتيب العرض (اختياري)
+                </label>
+                <input
+                  type="number"
+                  min={0}
+                  max={10000}
+                  dir="ltr"
+                  value={editSortOrder}
+                  onChange={(e) => setEditSortOrder(e.target.value)}
+                  placeholder="تلقائي"
+                  className="w-full rounded-lg border border-[#101318]/15 bg-[#F6F7F9] dark:border-white/15 dark:bg-[#101318] px-3 py-2 text-xs text-[#101318] dark:text-[#F5F5F5]"
+                />
+              </div>
             </div>
 
             <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">

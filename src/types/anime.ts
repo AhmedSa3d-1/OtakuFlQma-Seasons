@@ -183,7 +183,11 @@ export interface SeasonMetaRecord {
   votingStartAt: string | null;
   votingEndAt: string | null;
   isArchived: boolean;
+  sortOrder?: number | null;
   animeCount?: number;
+  publishedCount?: number;
+  hiddenCount?: number;
+  deletedCount?: number;
   updatedAt: string;
 }
 
@@ -349,6 +353,7 @@ export interface BootstrapResponse {
     fullLabel: string;
     status?: SeasonLifecycleStatus;
     votingOpen?: boolean;
+    sortOrder?: number | null;
   }>;
   communitySummary: CommunityStats;
   siteContent?: SiteContentData;

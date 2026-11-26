@@ -9,6 +9,7 @@ import type {
   CommunityPickRank,
   CommunityStats,
   ContentReviewStatus,
+  DatePrecision,
   ExternalLinkItem,
   SeasonLifecycleStatus,
   SeasonName,
@@ -230,7 +231,9 @@ async function startServer() {
         updatedAt: stored.updatedAt,
       };
 
-      const seasonsMeta = listSeasonsMeta().filter((s) => !s.isArchived && s.seasonKey === 'WINTER_2027');
+      const seasonsMeta = listSeasonsMeta().filter(
+        (s) => !s.isArchived && s.status !== 'archived'
+      );
       const availableSeasons = seasonsMeta.map((s) => ({
         key: s.seasonKey,
         season: s.seasonName,
@@ -240,6 +243,7 @@ async function startServer() {
         fullLabel: `${s.labelEn} – ${s.labelAr}`,
         status: s.status,
         votingOpen: s.votingOpen,
+        sortOrder: s.sortOrder ?? null,
       }));
 
       const communitySummary = await buildCommunityStats(settings.activeSeason);
@@ -333,35 +337,74 @@ async function startServer() {
 
       saveSeasonCache(normalizedKey, JSON.stringify(mergedItems), new Date().toISOString());
 
+      const existingRecords = getAnimeRecordsForSeason(normalizedKey);
       for (const item of mergedItems) {
+        const existing = existingRecords.get(item.id);
+        if (existing?.is_deleted) continue;
+
+        let cleared = new Set<string>();
+        if (existing?.cleared_fields_json) {
+          try {
+            const parsed = JSON.parse(existing.cleared_fields_json);
+            if (Array.isArray(parsed)) {
+              cleared = new Set(parsed.filter((v): v is string => typeof v === 'string'));
+            }
+          } catch {
+            cleared = new Set();
+          }
+        }
+
         upsertAnimeRecord({
           seasonKey: normalizedKey,
           animeId: item.id,
-          titleRomaji: item.title.romaji,
-          titleEnglish: item.title.english,
-          titleNative: item.title.native,
-          arabicTitle: item.arabicTitle,
-          arabicSynopsis: item.arabicSynopsis,
-          description: item.description,
-          format: item.format,
-          category: item.category,
-          genres: item.genres,
-          studios: item.studios,
-          startDate: item.startDate,
-          datePrecision: item.datePrecision,
-          weekday: item.weekday,
-          episodes: item.episodes,
-          episodesEstimated: item.episodesEstimated,
-          sourceMaterial: item.sourceMaterial,
-          productionStatus: item.productionStatus,
-          popularity: item.popularity,
-          score: item.score,
-          officialSiteUrl: item.officialSiteUrl,
-          externalLinks: item.externalLinks,
-          reviewStatus: item.reviewStatus,
-          dataSource: item.dataSource,
-          hidden: item.hidden,
-          pinned: item.pinned,
+          titleRomaji: existing?.title_romaji ?? item.title.romaji,
+          titleEnglish: cleared.has('titleEnglish')
+            ? null
+            : (existing?.title_english ?? item.title.english),
+          titleNative: cleared.has('titleNative')
+            ? null
+            : (existing?.title_native ?? item.title.native),
+          arabicTitle: cleared.has('arabicTitle')
+            ? null
+            : (existing?.arabic_title ?? item.arabicTitle),
+          arabicSynopsis: cleared.has('arabicSynopsis')
+            ? null
+            : (existing?.arabic_synopsis ?? item.arabicSynopsis),
+          description: cleared.has('description')
+            ? null
+            : (existing?.description ?? item.description),
+          format: existing?.format ?? item.format,
+          category: (existing?.category as AnimeCategory) ?? item.category,
+          genres: existing?.genres_json ? undefined : item.genres,
+          studios: existing?.studios_json ? undefined : item.studios,
+          startDate:
+            existing &&
+            (existing.start_year !== null ||
+              existing.start_month !== null ||
+              existing.start_day !== null)
+              ? undefined
+              : item.startDate,
+          datePrecision: (existing?.date_precision as DatePrecision) ?? item.datePrecision,
+          weekday: (existing?.weekday as WeekdayKey) ?? item.weekday,
+          episodes: cleared.has('episodes') ? null : (existing?.episodes ?? item.episodes),
+          episodesEstimated:
+            existing?.episodes !== null && existing?.episodes !== undefined
+              ? Boolean(existing.episodes_estimated)
+              : item.episodesEstimated,
+          sourceMaterial: existing?.source_material ?? item.sourceMaterial,
+          productionStatus: item.productionStatus ?? existing?.production_status ?? null,
+          popularity: item.popularity ?? existing?.popularity ?? undefined,
+          score: cleared.has('score') ? null : (existing?.score ?? item.score),
+          officialSiteUrl: cleared.has('officialSiteUrl')
+            ? null
+            : (existing?.official_site_url ?? item.officialSiteUrl),
+          externalLinks: existing?.external_links_json ? undefined : item.externalLinks,
+          reviewStatus: (existing?.review_status as ContentReviewStatus) ?? item.reviewStatus,
+          dataSource: (existing?.data_source as 'anilist' | 'manual' | 'imported') ?? item.dataSource,
+          hidden: existing ? Boolean(existing.hidden) : item.hidden,
+          pinned: existing ? Boolean(existing.pinned) : item.pinned,
+          isDeleted: false,
+          clearedFields: Array.from(cleared),
         });
       }
 
@@ -1319,10 +1362,15 @@ async function startServer() {
     const metas = listSeasonsMeta();
     const enriched = metas.map((m) => {
       const snap = getLocalSeasonSnapshot(m.seasonKey, true);
+      const publishedCount = snap.items.filter((i) => !i.hidden).length;
+      const hiddenCount = snap.items.filter((i) => i.hidden).length;
       const agg = queryCommunityAggregates(m.seasonKey);
       return {
         ...m,
         animeCount: snap.items.length,
+        publishedCount,
+        hiddenCount,
+        deletedCount: 0,
         participantsCount: agg.totalParticipants,
         votesCount: agg.totalSelections,
       };
@@ -1342,6 +1390,15 @@ async function startServer() {
       const year = Math.min(2040, Math.max(2000, Number(req.body?.year) || 2027));
       const key = `${seasonName}_${year}`;
       const formatted = formatSeasonOption(seasonName, year);
+      const rawSortOrder = req.body?.sortOrder;
+      const sortOrder =
+        rawSortOrder === null || rawSortOrder === ''
+          ? null
+          : typeof rawSortOrder === 'number' || typeof rawSortOrder === 'string'
+            ? Number.isFinite(Number(rawSortOrder))
+              ? Math.max(0, Math.min(10000, Math.round(Number(rawSortOrder))))
+              : undefined
+            : undefined;
 
       const created = upsertSeasonMeta({
         seasonKey: key,
@@ -1353,6 +1410,7 @@ async function startServer() {
         votingOpen: req.body?.votingOpen !== undefined ? Boolean(req.body.votingOpen) : true,
         votingStartAt: cleanOptionalText(req.body?.votingStartAt, 40) ?? null,
         votingEndAt: cleanOptionalText(req.body?.votingEndAt, 40) ?? null,
+        sortOrder,
       });
 
       if (req.body?.setAsActive) {
@@ -1385,6 +1443,15 @@ async function startServer() {
         ? (body.status as SeasonLifecycleStatus)
         : undefined;
 
+      const sortOrder =
+        body.sortOrder === undefined
+          ? undefined
+          : body.sortOrder === null || body.sortOrder === ''
+            ? null
+            : Number.isFinite(Number(body.sortOrder))
+              ? Math.max(0, Math.min(10000, Math.round(Number(body.sortOrder))))
+              : undefined;
+
       const updated = upsertSeasonMeta({
         seasonKey: normalizedKey,
         labelAr: cleanOptionalText(body.labelAr, 60) ?? undefined,
@@ -1400,6 +1467,7 @@ async function startServer() {
             ? cleanOptionalText(body.votingEndAt, 40) ?? null
             : undefined,
         isArchived: typeof body.isArchived === 'boolean' ? body.isArchived : undefined,
+        sortOrder,
       });
 
       if (body.setAsActive === true) {
@@ -2008,6 +2076,7 @@ async function startServer() {
         replacedCount = cleared.deletedRecords;
       }
 
+      const existingRecords = replaceSeasonData ? new Map() : getAnimeRecordsForSeason(seasonKey);
       const existing = replaceSeasonData ? [] : getLocalSeasonSnapshot(seasonKey, true).items;
       const existingById = new Map(existing.map((i) => [i.id, i]));
       const existingByTitle = new Map<string, AnimeItem>();
@@ -2039,6 +2108,13 @@ async function startServer() {
         }
 
         const suppliedId = Number(obj.id ?? obj.animeId ?? obj.anime_id);
+        if (!replaceSeasonData && Number.isInteger(suppliedId) && suppliedId > 0) {
+          const existingDbRow = existingRecords.get(suppliedId);
+          if (existingDbRow?.is_deleted) {
+            skippedCount++;
+            continue;
+          }
+        }
         const existingMatch =
           (Number.isInteger(suppliedId) && suppliedId > 0 ? existingById.get(suppliedId) : undefined) ||
           existingByTitle.get(romaji.toLowerCase());
@@ -2061,6 +2137,11 @@ async function startServer() {
             : existingMatch
               ? existingMatch.id
               : allocateNextCustomAnimeId();
+        const existingDbRow = !replaceSeasonData ? existingRecords.get(animeId) : undefined;
+        if (existingDbRow?.is_deleted) {
+          skippedCount++;
+          continue;
+        }
 
         const startDateObj = (obj.startDate || {}) as {
           year?: number | null;
@@ -2087,9 +2168,8 @@ async function startServer() {
             : deriveWeekday(startDate, null);
         const rawReview = (obj.reviewStatus ?? obj.review_status) as ContentReviewStatus | undefined;
         const reviewStatus: ContentReviewStatus =
-          rawReview && VALID_REVIEW_STATUSES.includes(rawReview)
-            ? rawReview
-            : (existingMatch?.reviewStatus ?? 'published');
+          existingMatch?.reviewStatus ??
+          (rawReview && VALID_REVIEW_STATUSES.includes(rawReview) ? rawReview : 'published');
 
         const titleEnglish =
           cleanOptionalText(obj.titleEnglish ?? obj.title_english, 250) ??
@@ -2106,46 +2186,88 @@ async function startServer() {
         upsertAnimeRecord({
           seasonKey,
           animeId,
-          titleRomaji: romaji,
-          titleEnglish,
-          titleNative,
-          arabicTitle,
-          arabicSynopsis,
-          description: cleanOptionalText(obj.description, 2500) ?? null,
-          coverImage: sanitizeHttpUrl(obj.coverImage ?? obj.cover_image),
-          bannerImage: sanitizeHttpUrl(obj.bannerImage ?? obj.banner_image),
-          format: cleanOptionalText(obj.format, 40) ?? 'TV',
-          category: VALID_CATEGORIES.includes(obj.category as AnimeCategory)
-            ? (obj.category as AnimeCategory)
-            : 'new',
-          genres: cleanStringArray(obj.genres) ?? [],
-          studios: cleanStringArray(obj.studios) ?? [],
-          startDate,
-          datePrecision,
-          weekday,
-          episodes: parsedEpisodes,
+          titleRomaji: existingMatch?.title.romaji || romaji,
+          titleEnglish: existingMatch?.title.english ?? titleEnglish,
+          titleNative: existingMatch?.title.native ?? titleNative,
+          arabicTitle: existingMatch?.arabicTitle ?? arabicTitle,
+          arabicSynopsis: existingMatch?.arabicSynopsis ?? arabicSynopsis,
+          description: existingMatch?.description ?? cleanOptionalText(obj.description, 2500) ?? null,
+          coverImage: existingMatch?.coverImage ?? sanitizeHttpUrl(obj.coverImage ?? obj.cover_image),
+          bannerImage:
+            existingMatch?.bannerImage ?? sanitizeHttpUrl(obj.bannerImage ?? obj.banner_image),
+          format: existingMatch?.format ?? cleanOptionalText(obj.format, 40) ?? 'TV',
+          category:
+            existingMatch?.category ??
+            (VALID_CATEGORIES.includes(obj.category as AnimeCategory)
+              ? (obj.category as AnimeCategory)
+              : 'new'),
+          genres: existingMatch?.genres?.length
+            ? existingMatch.genres
+            : (cleanStringArray(obj.genres) ?? []),
+          studios: existingMatch?.studios?.length
+            ? existingMatch.studios
+            : (cleanStringArray(obj.studios) ?? []),
+          startDate:
+            existingMatch?.startDate?.year !== null && existingMatch?.startDate?.year !== undefined
+              ? existingMatch.startDate
+              : startDate,
+          datePrecision:
+            existingMatch?.datePrecision && existingMatch.datePrecision !== 'tba'
+              ? existingMatch.datePrecision
+              : datePrecision,
+          weekday:
+            existingMatch?.weekday && existingMatch.weekday !== 'tba'
+              ? existingMatch.weekday
+              : weekday,
+          episodes: existingMatch?.episodes ?? parsedEpisodes,
           episodesEstimated:
-            typeof obj.episodesEstimated === 'boolean'
-              ? obj.episodesEstimated
-              : parsedEpisodes === null,
-          sourceMaterial: cleanOptionalText(obj.sourceMaterial ?? obj.source_material, 40) ?? 'OTHER',
+            existingMatch?.episodes !== null && existingMatch?.episodes !== undefined
+              ? existingMatch.episodesEstimated
+              : typeof obj.episodesEstimated === 'boolean'
+                ? obj.episodesEstimated
+                : parsedEpisodes === null,
+          sourceMaterial:
+            existingMatch?.sourceMaterial ??
+            cleanOptionalText(obj.sourceMaterial ?? obj.source_material, 40) ??
+            'OTHER',
           productionStatus:
-            cleanOptionalText(obj.productionStatus ?? obj.production_status, 40) ?? 'NOT_YET_RELEASED',
+            existingMatch?.productionStatus ??
+            cleanOptionalText(obj.productionStatus ?? obj.production_status, 40) ??
+            'NOT_YET_RELEASED',
           popularity:
-            obj.popularity !== null && obj.popularity !== undefined && Number.isFinite(Number(obj.popularity))
+            existingMatch?.popularity ??
+            (obj.popularity !== null &&
+            obj.popularity !== undefined &&
+            Number.isFinite(Number(obj.popularity))
               ? Math.max(0, Math.round(Number(obj.popularity)))
-              : undefined,
+              : undefined),
           score:
-            obj.score !== null && obj.score !== undefined && Number.isFinite(Number(obj.score))
+            existingMatch?.score ??
+            (obj.score !== null && obj.score !== undefined && Number.isFinite(Number(obj.score))
               ? Math.min(100, Math.max(0, Number(obj.score)))
-              : null,
-          officialSiteUrl: sanitizeLinkUrl(obj.officialSiteUrl ?? obj.official_site_url),
-          externalLinks:
-            obj.externalLinks !== undefined ? cleanExternalLinks(obj.externalLinks) : undefined,
+              : null),
+          officialSiteUrl:
+            existingMatch?.officialSiteUrl ??
+            sanitizeLinkUrl(obj.officialSiteUrl ?? obj.official_site_url),
+          externalLinks: existingMatch?.externalLinks?.length
+            ? existingMatch.externalLinks
+            : obj.externalLinks !== undefined
+              ? cleanExternalLinks(obj.externalLinks)
+              : undefined,
           broadcastOverride:
-            cleanOptionalText(obj.broadcastOverride ?? obj.broadcast_override, 120) ?? null,
-          hidden: typeof obj.hidden === 'boolean' ? obj.hidden : existingMatch?.hidden ?? false,
-          pinned: typeof obj.pinned === 'boolean' ? obj.pinned : existingMatch?.pinned ?? false,
+            existingMatch?.broadcastOverride ??
+            cleanOptionalText(obj.broadcastOverride ?? obj.broadcast_override, 120) ??
+            null,
+          hidden: existingMatch?.hidden
+            ? true
+            : typeof obj.hidden === 'boolean'
+              ? obj.hidden
+              : false,
+          pinned: existingMatch?.pinned
+            ? true
+            : typeof obj.pinned === 'boolean'
+              ? obj.pinned
+              : false,
           reviewStatus,
           dataSource:
             obj.dataSource === 'anilist' || obj.dataSource === 'manual' || obj.dataSource === 'imported'
@@ -2159,7 +2281,7 @@ async function startServer() {
               ? obj.isCustom
               : !(Number.isInteger(suppliedId) && suppliedId > 0 && suppliedId < 9_000_000),
           isDeleted: false,
-          clearedFields: [],
+          clearedFields: existingDbRow?.cleared_fields_json ? undefined : [],
         });
         importedCount++;
       }

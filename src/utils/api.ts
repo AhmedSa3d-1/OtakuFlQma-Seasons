@@ -1,16 +1,18 @@
 import {
   allocateCloudAnimeId,
   buildFirestoreOverviewAnalytics,
+  buildSeasonResponseFromFirestore,
   bulkUpdateAnimeInFirestore,
   clearFirestoreSeasonAnimeRecords,
   exportFirestoreSnapshot,
   fetchFirestoreActivityLogs,
+  fetchFirestoreAdminSeasonCounts,
   fetchFirestoreBootstrapOverlay,
   fetchFirestoreCommunityStats,
   fetchFirestoreSeasonRecords,
   isFirebaseAdminSignedIn,
   listAllFirestoreSeasons,
-  mergeSeasonResponseWithFirestore,
+  mergeFetchedAnimeSafelyToFirestore,
   restoreFirestoreSnapshot,
   saveAnimeRecordToFirestore,
   saveCommunityStatsToFirestore,
@@ -45,7 +47,7 @@ import type {
   WeekdayKey,
 } from '../types/anime';
 import { getDisplayTitle } from './animeFilter';
-import { deriveWeekday, parseSeasonKey } from './season';
+import { deriveWeekday, parseSeasonKey, sortSeasonOptions } from './season';
 
 export const FIREBASE_CLOUD_TOKEN = 'firebase-cloud-session';
 
@@ -148,11 +150,12 @@ export async function fetchBootstrap(): Promise<BootstrapResponse> {
   const siteContent = fsOverlay.siteContent ?? serverRes.siteContent;
   const siteConfig = fsOverlay.siteConfig ?? serverRes.siteConfig;
 
-  let availableSeasons = serverRes.availableSeasons;
-  if (fsOverlay.seasonsMeta.length > 0) {
-    const mergedMap = new Map(serverRes.availableSeasons.map((s) => [s.key, s]));
-    for (const sm of fsOverlay.seasonsMeta) {
-      mergedMap.set(sm.seasonKey, {
+  // Firestore seasons_meta is the sole authority for public seasons when Firestore responds cleanly.
+  // Archived seasons are strictly excluded from visitor navigation.
+  const availableSeasons = sortSeasonOptions(
+    fsOverlay.seasonsMeta
+      .filter((sm) => !sm.isArchived && sm.status !== 'archived')
+      .map((sm) => ({
         key: sm.seasonKey,
         season: sm.seasonName,
         year: sm.year,
@@ -161,20 +164,23 @@ export async function fetchBootstrap(): Promise<BootstrapResponse> {
         fullLabel: `${sm.labelEn} – ${sm.labelAr}`,
         status: sm.status,
         votingOpen: sm.votingOpen,
-      });
-    }
-    availableSeasons = Array.from(mergedMap.values()).sort(
-      (a, b) => b.year - a.year || a.key.localeCompare(b.key)
-    );
-  }
+        sortOrder: sm.sortOrder ?? null,
+      }))
+  );
 
-  let communitySummary = serverRes.communitySummary;
-  if (communitySummary.totalParticipants === 0) {
-    const fsStats = await fetchFirestoreCommunityStats(settings.activeSeason);
-    if (fsStats && fsStats.totalParticipants > 0) {
-      communitySummary = fsStats;
-    }
-  }
+  const fsStats = await fetchFirestoreCommunityStats(settings.activeSeason);
+  const communitySummary =
+    fsStats ??
+    (serverRes.communitySummary.seasonKey === settings.activeSeason
+      ? serverRes.communitySummary
+      : {
+          seasonKey: settings.activeSeason,
+          totalParticipants: 0,
+          totalSelections: 0,
+          lastUpdatedAt: null,
+          topPicks: [],
+          allRankings: [],
+        });
 
   return {
     settings,
@@ -191,35 +197,9 @@ export async function fetchSeasonData(
 ): Promise<SeasonDataResponse> {
   const { season, year } = parseSeasonKey(seasonKey);
   const normalizedKey = `${season}_${year}`;
-  const hasRealServerToken = Boolean(options?.token && !isCloudOnlyToken(options.token));
-  const includeHidden = Boolean(
-    options?.includeHidden && (hasRealServerToken || isFirebaseAdminSignedIn())
-  );
-  const qs = hasRealServerToken && includeHidden ? '?includeHidden=1' : '';
-  const headers: Record<string, string> = {};
-  if (hasRealServerToken && options?.token) {
-    headers.Authorization = `Bearer ${options.token}`;
-  }
-
-  const [baseRes, fsRecords] = await Promise.all([
-    requestJson<SeasonDataResponse>(
-      `/api/season/${encodeURIComponent(normalizedKey)}${qs}`,
-      { headers }
-    ).catch(
-      (): SeasonDataResponse => ({
-        seasonKey: normalizedKey,
-        season,
-        year,
-        items: [],
-        fetchedAt: new Date().toISOString(),
-        isLive: false,
-        totalBeforeOverrides: 0,
-      })
-    ),
-    fetchFirestoreSeasonRecords(normalizedKey, includeHidden),
-  ]);
-
-  return mergeSeasonResponseWithFirestore(baseRes, fsRecords, includeHidden);
+  const canQueryHidden = Boolean(options?.includeHidden && isFirebaseAdminSignedIn());
+  const fsRecords = await fetchFirestoreSeasonRecords(normalizedKey, canQueryHidden);
+  return buildSeasonResponseFromFirestore(normalizedKey, fsRecords, canQueryHidden);
 }
 
 export async function refreshSeasonData(
@@ -238,15 +218,16 @@ export async function refreshSeasonData(
     headers.Authorization = `Bearer ${options.token}`;
   }
 
-  const [baseRes, fsRecords] = await Promise.all([
-    requestJson<SeasonDataResponse>(
-      `/api/season/${encodeURIComponent(normalizedKey)}/refresh${qs}`,
-      { method: 'POST', headers }
-    ),
-    fetchFirestoreSeasonRecords(normalizedKey, includeHidden),
-  ]);
+  const fetched = await requestJson<SeasonDataResponse>(
+    `/api/season/${encodeURIComponent(normalizedKey)}/refresh${qs}`,
+    { method: 'POST', headers }
+  );
 
-  return mergeSeasonResponseWithFirestore(baseRes, fsRecords, includeHidden);
+  if (isFirebaseAdminSignedIn() && Array.isArray(fetched.items) && fetched.items.length > 0) {
+    await mergeFetchedAnimeSafelyToFirestore(normalizedKey, fetched.items);
+  }
+
+  return fetchSeasonData(normalizedKey, { includeHidden, token: options?.token });
 }
 
 export async function fetchCombinedSeasonData(
@@ -256,15 +237,61 @@ export async function fetchCombinedSeasonData(
   const { season, year } = parseSeasonKey(seasonKey);
   const normalizedKey = `${season}_${year}`;
   const hasRealServerToken = Boolean(token && !isCloudOnlyToken(token));
-  const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+
+  let result: {
+    success: boolean;
+    seasonKey: string;
+    totalItems: number;
+    mergedCount: number;
+    fetchedAt: string;
+    items: AnimeItem[];
+  };
+
   if (hasRealServerToken && token) {
-    headers.Authorization = `Bearer ${token}`;
+    result = await requestJson<{
+      success: boolean;
+      seasonKey: string;
+      totalItems: number;
+      mergedCount: number;
+      fetchedAt: string;
+      items: AnimeItem[];
+    }>(`/api/admin/season/${encodeURIComponent(normalizedKey)}/fetch-combined`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${token}`,
+      },
+    });
+  } else if (isFirebaseAdminSignedIn()) {
+    const refreshed = await requestJson<SeasonDataResponse>(
+      `/api/season/${encodeURIComponent(normalizedKey)}/refresh`,
+      { method: 'POST', headers: { 'Content-Type': 'application/json' } }
+    );
+    const enrichedCount = refreshed.items.filter((i) => Boolean(i.malId || i.crossSource?.malId)).length;
+    result = {
+      success: true,
+      seasonKey: normalizedKey,
+      totalItems: refreshed.items.length,
+      mergedCount: enrichedCount,
+      fetchedAt: refreshed.fetchedAt,
+      items: refreshed.items,
+    };
+  } else {
+    throw new Error('يرجى تسجيل الدخول كمسؤول أولاً لتنفيذ الجلب والدمج.');
   }
 
-  return requestJson<{ success: boolean; seasonKey: string; totalItems: number; mergedCount: number; fetchedAt: string; items: AnimeItem[] }>(
-    `/api/admin/season/${encodeURIComponent(normalizedKey)}/fetch-combined`,
-    { method: 'POST', headers }
-  );
+  if (isFirebaseAdminSignedIn() && Array.isArray(result.items) && result.items.length > 0) {
+    const cloudStats = await mergeFetchedAnimeSafelyToFirestore(normalizedKey, result.items);
+    const syncedSeason = await fetchSeasonData(normalizedKey, { includeHidden: true, token });
+    return {
+      ...result,
+      totalItems: syncedSeason.items.length,
+      mergedCount: Math.max(result.mergedCount, cloudStats.createdCount + cloudStats.updatedCount),
+      items: syncedSeason.items,
+    };
+  }
+
+  return result;
 }
 
 export async function mergeSeasonWithMal(
@@ -282,7 +309,15 @@ export async function enrichAnimeWithMal(seasonKey: string, animeId: number): Pr
 export async function fetchCommunityStats(seasonKey: string): Promise<CommunityStats> {
   const { season, year } = parseSeasonKey(seasonKey);
   const normalizedKey = `${season}_${year}`;
-  const serverStats = await requestJson<CommunityStats>(
+
+  // Read live from Firestore first so offline/unreachable failures throw cleanly
+  // rather than returning misleading 0-participant empty stats.
+  const fsStats = await fetchFirestoreCommunityStats(normalizedKey);
+  if (fsStats) {
+    return fsStats;
+  }
+
+  return requestJson<CommunityStats>(
     `/api/community/stats/${encodeURIComponent(normalizedKey)}`
   ).catch((): CommunityStats => ({
     seasonKey: normalizedKey,
@@ -292,12 +327,6 @@ export async function fetchCommunityStats(seasonKey: string): Promise<CommunityS
     topPicks: [],
     allRankings: [],
   }));
-
-  if (serverStats.totalParticipants === 0) {
-    const fsStats = await fetchFirestoreCommunityStats(normalizedKey);
-    if (fsStats && fsStats.totalParticipants > 0) return fsStats;
-  }
-  return serverStats;
 }
 
 export async function syncCommunityPicks(params: {
@@ -967,6 +996,9 @@ export async function resetAnimeOverrideApi(
 
 export interface AdminSeasonEnriched extends SeasonMetaRecord {
   animeCount: number;
+  publishedCount?: number;
+  hiddenCount?: number;
+  deletedCount?: number;
   participantsCount: number;
   votesCount: number;
 }
@@ -976,30 +1008,46 @@ export async function fetchAdminSeasons(
 ): Promise<{ seasons: AdminSeasonEnriched[] }> {
   if (isCloudOnlyToken(token)) {
     const metas = await listAllFirestoreSeasons();
-    const enriched: AdminSeasonEnriched[] = metas.map((m) => ({
-      ...m,
-      animeCount: 0,
-      participantsCount: 0,
-      votesCount: 0,
-    }));
+    const countsMap = await fetchFirestoreAdminSeasonCounts(metas.map((m) => m.seasonKey));
+    const enriched: AdminSeasonEnriched[] = metas.map((m) => {
+      const agg = countsMap.get(m.seasonKey);
+      return {
+        ...m,
+        animeCount: agg?.animeCount ?? 0,
+        publishedCount: agg?.publishedCount ?? 0,
+        hiddenCount: agg?.hiddenCount ?? 0,
+        deletedCount: agg?.deletedCount ?? 0,
+        participantsCount: agg?.participantsCount ?? 0,
+        votesCount: agg?.votesCount ?? 0,
+      };
+    });
     return { seasons: enriched };
   }
+
   const serverRes = await requestJson<{ seasons: AdminSeasonEnriched[] }>('/api/admin/seasons', {
     headers: authHeaders(token),
   });
   if (isFirebaseAdminSignedIn()) {
     const fsMetas = await listAllFirestoreSeasons();
+    const countsMap = await fetchFirestoreAdminSeasonCounts(fsMetas.map((m) => m.seasonKey));
     const map = new Map(serverRes.seasons.map((s) => [s.seasonKey, s]));
     for (const fm of fsMetas) {
+      const agg = countsMap.get(fm.seasonKey);
       const existing = map.get(fm.seasonKey);
       map.set(fm.seasonKey, {
         ...fm,
-        animeCount: existing?.animeCount ?? 0,
-        participantsCount: existing?.participantsCount ?? 0,
-        votesCount: existing?.votesCount ?? 0,
+        animeCount: agg ? agg.animeCount : (existing?.animeCount ?? 0),
+        publishedCount: agg ? agg.publishedCount : (existing?.publishedCount ?? 0),
+        hiddenCount: agg ? agg.hiddenCount : (existing?.hiddenCount ?? 0),
+        deletedCount: agg ? agg.deletedCount : (existing?.deletedCount ?? 0),
+        participantsCount: agg ? agg.participantsCount : (existing?.participantsCount ?? 0),
+        votesCount: agg ? agg.votesCount : (existing?.votesCount ?? 0),
       });
     }
-    return { seasons: Array.from(map.values()) };
+    const sorted = sortSeasonOptions(
+      Array.from(map.values()).map((s) => ({ ...s, season: s.seasonName }))
+    ).map(({ season: _season, ...rest }) => rest);
+    return { seasons: sorted };
   }
   return serverRes;
 }
@@ -1015,6 +1063,7 @@ export async function createAdminSeason(
     votingOpen?: boolean;
     votingStartAt?: string | null;
     votingEndAt?: string | null;
+    sortOrder?: number | null;
     setAsActive?: boolean;
   }
 ): Promise<{ season: SeasonMetaRecord }> {
@@ -1041,6 +1090,7 @@ export async function createAdminSeason(
         votingOpen: payload.votingOpen,
         votingStartAt: payload.votingStartAt,
         votingEndAt: payload.votingEndAt,
+        sortOrder: payload.sortOrder,
       },
       Boolean(payload.setAsActive)
     );
@@ -1061,6 +1111,7 @@ export async function updateAdminSeason(
     votingStartAt?: string | null;
     votingEndAt?: string | null;
     isArchived?: boolean;
+    sortOrder?: number | null;
     setAsActive?: boolean;
   }
 ): Promise<{ season: SeasonMetaRecord }> {
@@ -1088,6 +1139,7 @@ export async function updateAdminSeason(
         votingStartAt: payload.votingStartAt,
         votingEndAt: payload.votingEndAt,
         isArchived: payload.isArchived,
+        sortOrder: payload.sortOrder,
       },
       Boolean(payload.setAsActive)
     );
@@ -1115,16 +1167,23 @@ export async function fetchAdminCommunitySummary(
   if (isCloudOnlyToken(token)) {
     const bootstrap = await fetchBootstrap();
     const targetKey = seasonKey || bootstrap.settings.activeSeason;
-    const stats = await fetchCommunityStats(targetKey);
-    const seasons = (await listAllFirestoreSeasons()).map((s) => ({
-      seasonKey: s.seasonKey,
-      labelAr: s.labelAr,
-      votingOpen: s.votingOpen,
-      votingStartAt: s.votingStartAt,
-      votingEndAt: s.votingEndAt,
-      participantsCount: s.seasonKey === targetKey ? stats.totalParticipants : 0,
-      votesCount: s.seasonKey === targetKey ? stats.totalSelections : 0,
-    }));
+    const [stats, allMetas] = await Promise.all([
+      fetchCommunityStats(targetKey),
+      listAllFirestoreSeasons(),
+    ]);
+    const countsMap = await fetchFirestoreAdminSeasonCounts(allMetas.map((m) => m.seasonKey));
+    const seasons = allMetas.map((s) => {
+      const agg = countsMap.get(s.seasonKey);
+      return {
+        seasonKey: s.seasonKey,
+        labelAr: s.labelAr,
+        votingOpen: s.votingOpen,
+        votingStartAt: s.votingStartAt,
+        votingEndAt: s.votingEndAt,
+        participantsCount: agg?.participantsCount ?? (s.seasonKey === targetKey ? stats.totalParticipants : 0),
+        votesCount: agg?.votesCount ?? (s.seasonKey === targetKey ? stats.totalSelections : 0),
+      };
+    });
     return { stats, seasons };
   }
   const qs = seasonKey ? `?seasonKey=${encodeURIComponent(seasonKey)}` : '';

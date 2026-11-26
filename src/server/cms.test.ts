@@ -3,7 +3,13 @@ import path from 'node:path';
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { escapeCsvCell } from '../components/admin/adminTypes';
-import { normalizeImportedAnimeForFirestore } from '../firebase/firestoreStore';
+import {
+  buildSeasonResponseFromFirestore,
+  type FirestoreAnimeDoc,
+  mergeFetchedItemIntoExistingFirestoreDoc,
+  mergeImportedPatchWithExistingFirestoreDoc,
+  normalizeImportedAnimeForFirestore,
+} from '../firebase/firestoreStore';
 import {
   hashPasscode,
   issueAdminToken,
@@ -11,7 +17,7 @@ import {
   verifyAdminTokenSession,
   verifyPasscodeHash,
 } from './auth';
-import { applyOverrides } from './anilist';
+import { applyOverrides, getLocalSeasonSnapshot, getSeasonAnime } from './anilist';
 import { isValidHttpLink, sanitizeHttpUrl, sanitizeLinkUrl } from './cmsAnalytics';
 import {
   clearSeasonAnimeData,
@@ -442,6 +448,201 @@ test('normalizeImportedAnimeForFirestore parses exported AnimeItem season JSON w
   assert.equal(normalized.patch.startDay, 9);
   assert.equal(normalized.patch.isDeleted, false);
 });
+
+test('all 4 static seed JSON files remain preserved on disk while disconnected from runtime season loading', async () => {
+  const seasons = ['WINTER_2027', 'SPRING_2027', 'SUMMER_2027', 'FALL_2027'];
+  for (const key of seasons) {
+    const seedPath = path.resolve(process.cwd(), 'src', 'server', 'seed', `${key}.json`);
+    assert.equal(fs.existsSync(seedPath), true, `Expected ${key}.json to remain preserved on disk`);
+
+    // Clear any cached/DB entries only in test-safe way if none exist for WINTER/SPRING/SUMMER/FALL
+    // Check getLocalSeasonSnapshot when cache is not populated for that season:
+    const hasRecords = getAnimeRecordsForSeason(key).size > 0;
+    const hasCache = Boolean(
+      db.prepare('SELECT 1 FROM seasons_cache WHERE season_key = ?').get(key)
+    );
+    if (!hasRecords && !hasCache) {
+      const snap = getLocalSeasonSnapshot(key, false);
+      assert.equal(snap.items.length, 0, `getLocalSeasonSnapshot(${key}) must NOT fallback to seed JSON`);
+      const seasonRes = await getSeasonAnime(key, { forceRefresh: false, includeHidden: false });
+      assert.equal(seasonRes.items.length, 0, `getSeasonAnime(${key}) must NOT fallback to seed JSON`);
+    }
+  }
+});
+
+test('buildSeasonResponseFromFirestore keeps Arabic edits, hides hidden/deleted anime for visitors, and shows hidden anime for admins', () => {
+  const fsRecords = new Map<number, FirestoreAnimeDoc>();
+  const baseDoc = (overrides: Partial<FirestoreAnimeDoc>): FirestoreAnimeDoc => ({
+    seasonKey: 'WINTER_2027',
+    animeId: 1,
+    titleRomaji: 'Visible Anime',
+    titleEnglish: 'Visible Anime EN',
+    titleNative: null,
+    arabicTitle: 'أنمي ظاهر',
+    arabicSynopsis: 'نبذة عربية',
+    description: null,
+    coverImage: null,
+    bannerImage: null,
+    format: 'TV',
+    category: 'new',
+    genres: ['Action'],
+    studios: ['Studio A'],
+    startYear: 2027,
+    startMonth: 1,
+    startDay: 10,
+    datePrecision: 'exact',
+    weekday: 'sunday',
+    episodes: 12,
+    episodesEstimated: false,
+    sourceMaterial: 'MANGA',
+    productionStatus: 'NOT_YET_RELEASED',
+    popularity: 5000,
+    score: 80,
+    officialSiteUrl: null,
+    externalLinks: [],
+    broadcastOverride: null,
+    hidden: false,
+    pinned: true,
+    reviewStatus: 'published',
+    dataSource: 'manual',
+    lastVerifiedAt: null,
+    isCustom: false,
+    isDeleted: false,
+    clearedFields: [],
+    updatedAt: '2026-11-24T12:00:00.000Z',
+    ...overrides,
+  });
+
+  fsRecords.set(101, baseDoc({ animeId: 101, arabicTitle: 'العمل الأول', hidden: false, isDeleted: false }));
+  fsRecords.set(102, baseDoc({ animeId: 102, arabicTitle: 'العمل المخفي', hidden: true, isDeleted: false }));
+  fsRecords.set(103, baseDoc({ animeId: 103, arabicTitle: 'العمل المحذوف', hidden: true, isDeleted: true }));
+
+  const visitorView = buildSeasonResponseFromFirestore('WINTER_2027', fsRecords, false);
+  assert.deepEqual(visitorView.items.map((i) => i.id), [101]);
+  assert.equal(visitorView.items[0].arabicTitle, 'العمل الأول');
+
+  const adminView = buildSeasonResponseFromFirestore('WINTER_2027', fsRecords, true);
+  assert.deepEqual(adminView.items.map((i) => i.id), [101, 102]);
+  assert.equal(adminView.items[1].hidden, true);
+  assert.equal(adminView.items[1].arabicTitle, 'العمل المخفي');
+});
+
+test('AniList/MAL fetch merge & JSON import merge never restore deleted/hidden anime or overwrite existing admin edits', () => {
+  const existingHiddenDoc: FirestoreAnimeDoc = {
+    seasonKey: 'WINTER_2027',
+    animeId: 201,
+    titleRomaji: 'Admin Romaji',
+    titleEnglish: 'Admin English',
+    titleNative: null,
+    arabicTitle: 'عنوان إداري محفوظ',
+    arabicSynopsis: 'نبذة إدارية محفوظة',
+    description: null,
+    coverImage: 'https://s4.anilist.co/custom.jpg',
+    bannerImage: null,
+    format: 'TV',
+    category: 'sequel',
+    genres: ['Action'],
+    studios: ['Custom Studio'],
+    startYear: 2027,
+    startMonth: 1,
+    startDay: 5,
+    datePrecision: 'exact',
+    weekday: 'tuesday',
+    episodes: null,
+    episodesEstimated: true,
+    sourceMaterial: 'MANGA',
+    productionStatus: 'NOT_YET_RELEASED',
+    popularity: 9000,
+    score: null,
+    officialSiteUrl: null,
+    externalLinks: [],
+    broadcastOverride: 'كل ثلاثاء',
+    hidden: true,
+    pinned: true,
+    reviewStatus: 'in_review',
+    dataSource: 'manual',
+    lastVerifiedAt: null,
+    isCustom: false,
+    isDeleted: false,
+    clearedFields: ['description'],
+  };
+
+  const existingDeletedDoc: FirestoreAnimeDoc = {
+    ...existingHiddenDoc,
+    animeId: 202,
+    isDeleted: true,
+  };
+
+  const incomingFromApi = {
+    id: 201,
+    title: { romaji: 'AniList Romaji', english: 'AniList English', native: 'JP' },
+    arabicTitle: null,
+    arabicSynopsis: null,
+    description: 'AniList description should stay blocked because clearedFields includes description',
+    format: 'TV',
+    category: 'new' as const,
+    genres: ['Comedy'],
+    studios: ['AniList Studio'],
+    startDate: { year: 2027, month: 2, day: 1 },
+    datePrecision: 'exact' as const,
+    weekday: 'monday' as const,
+    episodes: 24,
+    episodesEstimated: false,
+    season: 'WINTER' as const,
+    seasonYear: 2027,
+    status: 'NOT_YET_RELEASED',
+    coverImage: 'https://s4.anilist.co/other.jpg',
+    bannerImage: null,
+    popularity: 12000,
+    nextAiringAt: null,
+    hidden: false,
+    pinned: false,
+    broadcastOverride: null,
+    score: 85,
+    externalLinks: [{ label: 'MyAnimeList', url: 'https://myanimelist.net/anime/1' }],
+  };
+
+  // Deleted record must be skipped completely
+  assert.equal(mergeFetchedItemIntoExistingFirestoreDoc(existingDeletedDoc, incomingFromApi), null);
+
+  // Hidden + admin-edited record preserves hidden, pinned, arabicTitle, arabicSynopsis, broadcastOverride, and clearedFields
+  const safeApiMerge = mergeFetchedItemIntoExistingFirestoreDoc(existingHiddenDoc, incomingFromApi);
+  assert.ok(safeApiMerge);
+  assert.equal(safeApiMerge.hidden, true);
+  assert.equal(safeApiMerge.pinned, true);
+  assert.equal(safeApiMerge.arabicTitle, 'عنوان إداري محفوظ');
+  assert.equal(safeApiMerge.arabicSynopsis, 'نبذة إدارية محفوظة');
+  assert.equal(safeApiMerge.broadcastOverride, 'كل ثلاثاء');
+  assert.equal(safeApiMerge.reviewStatus, 'in_review');
+  assert.equal(safeApiMerge.description, null); // respected clearedFields!
+  assert.equal(safeApiMerge.episodes, 24); // filled missing enrichment field!
+  assert.equal(safeApiMerge.score, 85); // filled missing enrichment field!
+
+  // Manual JSON import protection
+  assert.equal(
+    mergeImportedPatchWithExistingFirestoreDoc(existingDeletedDoc, { hidden: false, isDeleted: false }),
+    null
+  );
+  const safeImportMerge = mergeImportedPatchWithExistingFirestoreDoc(existingHiddenDoc, {
+    arabicTitle: 'محاولة استبدال',
+    hidden: false,
+    pinned: false,
+    isDeleted: false,
+  });
+  assert.ok(safeImportMerge);
+  assert.equal(safeImportMerge.hidden, true);
+  assert.equal(safeImportMerge.pinned, true);
+  assert.equal(safeImportMerge.arabicTitle, 'عنوان إداري محفوظ');
+
+  // Filling missing arabicTitle when existing record has null arabicTitle still works cleanly
+  const unTranslatedDoc: FirestoreAnimeDoc = { ...existingHiddenDoc, arabicTitle: null, hidden: false };
+  const filledImport = mergeImportedPatchWithExistingFirestoreDoc(unTranslatedDoc, {
+    arabicTitle: 'الاسم العربي الجديد',
+    hidden: false,
+  });
+  assert.equal(filledImport?.arabicTitle, 'الاسم العربي الجديد');
+});
+
 
 
 

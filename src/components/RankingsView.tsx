@@ -1,9 +1,11 @@
-import { Download, Image as ImageIcon, RefreshCw, Search, Trophy } from 'lucide-react';
-import { useEffect, useMemo, useState } from 'react';
+import { AlertCircle, Download, Image as ImageIcon, RefreshCw, Search, Trophy } from 'lucide-react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
+import { testConnection } from '../firebase';
 import type { CommunityStats } from '../types/anime';
-import { fetchCommunityStats } from '../utils/api';
+import { fetchCommunityStats, fetchSeasonData } from '../utils/api';
 import { renderCommunityRankingsCanvas } from '../utils/canvasRenderer';
-import type { SeasonOption } from '../utils/season';
+import { reconcileCommunityStatsWithSeasonItems } from '../utils/communityFilter';
+import { formatSeasonOption, parseSeasonKey, type SeasonOption } from '../utils/season';
 
 interface RankingsViewProps {
   seasons: SeasonOption[];
@@ -19,6 +21,7 @@ export function RankingsView({
   const [seasonKey, setSeasonKey] = useState(initialSeasonKey);
   const [stats, setStats] = useState<CommunityStats | null>(null);
   const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
   const [query, setQuery] = useState('');
   const [graphicFormat, setGraphicFormat] = useState<'post_1080x1350' | 'story_1080x1920'>(
     'post_1080x1350'
@@ -26,28 +29,49 @@ export function RankingsView({
   const [graphicUrl, setGraphicUrl] = useState<string | null>(null);
   const [generating, setGenerating] = useState(false);
 
-  const selectedSeason =
-    seasons.find((s) => s.key === seasonKey) ?? seasons[0];
+  const selectedSeason = useMemo(() => {
+    const found = seasons.find((s) => s.key === seasonKey) ?? seasons[0];
+    if (found) return found;
+    const parsed = parseSeasonKey(seasonKey);
+    return formatSeasonOption(parsed.season, parsed.year);
+  }, [seasons, seasonKey]);
 
-  const loadStats = async (key: string) => {
+  const loadStats = useCallback(async (key: string, showLoading = false) => {
+    if (showLoading) {
+      setLoading(true);
+    }
     try {
-      const res = await fetchCommunityStats(key);
-      setStats(res);
+      const [statsRes, seasonRes] = await Promise.all([
+        fetchCommunityStats(key),
+        fetchSeasonData(key),
+      ]);
+      const reconciled = reconcileCommunityStatsWithSeasonItems(
+        statsRes,
+        seasonRes.items,
+        { seasonReady: true }
+      );
+      setStats(reconciled);
+      setError(null);
+    } catch (err) {
+      setStats(null);
+      setError(
+        (err as Error)?.message ||
+          'تعذر الاتصال بقاعدة البيانات السحابية (Firestore) لتحميل ترتيب الجمهور.'
+      );
     } finally {
       setLoading(false);
     }
-  };
+  }, []);
 
   useEffect(() => {
-    setLoading(true);
     setGraphicUrl(null);
-    loadStats(seasonKey);
+    void loadStats(seasonKey, true);
 
     const timer = setInterval(() => {
-      loadStats(seasonKey);
+      void loadStats(seasonKey, false);
     }, 15000);
     return () => clearInterval(timer);
-  }, [seasonKey]);
+  }, [seasonKey, loadStats]);
 
   const handleGenerateCommunityGraphic = async () => {
     if (!stats || stats.topPicks.length === 0) return;
@@ -141,7 +165,10 @@ export function RankingsView({
 
           <button
             type="button"
-            onClick={() => loadStats(seasonKey)}
+            onClick={() => {
+              void testConnection(true);
+              void loadStats(seasonKey, true);
+            }}
             className="inline-flex items-center gap-2 rounded-lg border border-[#101318]/15 bg-white px-4 py-2.5 text-sm font-medium text-[#101318] hover:border-[#9A721E]/70 dark:border-white/[0.1] dark:bg-[#181B22] dark:text-[#F5F5F5] dark:hover:border-[#D4AF65]/60 min-h-[44px]"
           >
             <RefreshCw className="h-4 w-4" />
@@ -152,8 +179,33 @@ export function RankingsView({
 
       {loading ? (
         <div className="h-64 animate-pulse rounded-2xl bg-[#EFF1F5] dark:bg-[#181B22]" />
+      ) : error ? (
+        <div
+          role="alert"
+          data-testid="rankings-error"
+          className="rounded-2xl border border-[#E60066]/40 bg-white dark:bg-[#181B22] p-10 text-center space-y-4 surface-elevated"
+        >
+          <AlertCircle className="mx-auto h-9 w-9 text-[#E60066]" />
+          <p className="font-display text-base font-bold text-[#101318] dark:text-[#F5F5F5]">
+            {error}
+          </p>
+          <button
+            type="button"
+            onClick={() => {
+              void testConnection(true);
+              void loadStats(seasonKey, true);
+            }}
+            className="inline-flex items-center gap-2 rounded-lg bg-[#E60066] px-5 py-2.5 text-sm font-bold text-white hover:bg-[#FF1A75]"
+          >
+            <RefreshCw className="h-4 w-4" />
+            <span>إعادة المحاولة</span>
+          </button>
+        </div>
       ) : !stats || stats.allRankings.length === 0 ? (
-        <div className="rounded-2xl border border-[#101318]/10 bg-white dark:border-white/[0.08] dark:bg-[#181B22] p-12 text-center space-y-2">
+        <div
+          data-testid="rankings-empty"
+          className="rounded-2xl border border-[#101318]/10 bg-white dark:border-white/[0.08] dark:bg-[#181B22] p-12 text-center space-y-2"
+        >
           <p className="font-display text-lg font-bold text-[#101318] dark:text-[#F5F5F5]">
             لا توجد بيانات تصويت مسجلة لموسم {selectedSeason.labelAr} بعد
           </p>
@@ -168,6 +220,7 @@ export function RankingsView({
             {top3.map((entry) => (
               <div
                 key={entry.animeId}
+                data-anime-id={entry.animeId}
                 className={`flex items-center gap-4 rounded-2xl border p-4 surface-elevated ${
                   entry.rank === 1
                     ? 'border-[#9A721E]/60 bg-white dark:border-[#D4AF65]/65 dark:bg-[#222630]'
@@ -238,7 +291,11 @@ export function RankingsView({
                 </p>
               ) : (
                 filteredRankings.map((entry) => (
-                  <div key={entry.animeId} className="flex items-center gap-4 px-5 py-3.5">
+                  <div
+                    key={entry.animeId}
+                    data-anime-id={entry.animeId}
+                    className="flex items-center gap-4 px-5 py-3.5"
+                  >
                     <span className="font-mono-nums w-10 text-base font-bold text-[#9A721E] dark:text-[#D4AF65] tabular-nums">
                       #{entry.rank}
                     </span>

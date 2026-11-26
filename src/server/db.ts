@@ -193,6 +193,11 @@ if (!animeRecordCols.some((c) => c.name === 'cleared_fields_json')) {
   db.exec('ALTER TABLE anime_records ADD COLUMN cleared_fields_json TEXT');
 }
 
+const seasonsMetaCols = db.prepare('PRAGMA table_info(seasons_meta)').all() as Array<{ name: string }>;
+if (!seasonsMetaCols.some((c) => c.name === 'sort_order')) {
+  db.exec('ALTER TABLE seasons_meta ADD COLUMN sort_order INTEGER');
+}
+
 const existingSettings = db.prepare('SELECT id FROM admin_settings WHERE id = 1').get();
 if (!existingSettings) {
   db.prepare(
@@ -926,9 +931,9 @@ export function clearSeasonAnimeData(seasonKey: string): {
 export function listSeasonsMeta(): SeasonMetaRecord[] {
   const rows = db
     .prepare(
-      `SELECT season_key, season_name, year, label_ar, label_en, status, voting_open, voting_start_at, voting_end_at, is_archived, updated_at
+      `SELECT season_key, season_name, year, label_ar, label_en, status, voting_open, voting_start_at, voting_end_at, is_archived, sort_order, updated_at
        FROM seasons_meta
-       ORDER BY year ASC, CASE season_name WHEN 'WINTER' THEN 1 WHEN 'SPRING' THEN 2 WHEN 'SUMMER' THEN 3 WHEN 'FALL' THEN 4 ELSE 5 END ASC`
+       ORDER BY COALESCE(sort_order, 9999) ASC, year ASC, CASE season_name WHEN 'WINTER' THEN 1 WHEN 'SPRING' THEN 2 WHEN 'SUMMER' THEN 3 WHEN 'FALL' THEN 4 ELSE 5 END ASC`
     )
     .all() as Array<{
     season_key: string;
@@ -941,6 +946,7 @@ export function listSeasonsMeta(): SeasonMetaRecord[] {
     voting_start_at: string | null;
     voting_end_at: string | null;
     is_archived: number;
+    sort_order: number | null;
     updated_at: string;
   }>;
 
@@ -955,6 +961,7 @@ export function listSeasonsMeta(): SeasonMetaRecord[] {
     votingStartAt: r.voting_start_at,
     votingEndAt: r.voting_end_at,
     isArchived: Boolean(r.is_archived),
+    sortOrder: typeof r.sort_order === 'number' ? r.sort_order : null,
     updatedAt: r.updated_at,
   }));
 }
@@ -964,7 +971,7 @@ export function getSeasonMeta(seasonKey: string): SeasonMetaRecord | null {
   const normalized = `${parsed.season}_${parsed.year}`;
   const row = db
     .prepare(
-      `SELECT season_key, season_name, year, label_ar, label_en, status, voting_open, voting_start_at, voting_end_at, is_archived, updated_at
+      `SELECT season_key, season_name, year, label_ar, label_en, status, voting_open, voting_start_at, voting_end_at, is_archived, sort_order, updated_at
        FROM seasons_meta WHERE season_key = ?`
     )
     .get(normalized) as
@@ -979,6 +986,7 @@ export function getSeasonMeta(seasonKey: string): SeasonMetaRecord | null {
         voting_start_at: string | null;
         voting_end_at: string | null;
         is_archived: number;
+        sort_order: number | null;
         updated_at: string;
       }
     | undefined;
@@ -995,6 +1003,7 @@ export function getSeasonMeta(seasonKey: string): SeasonMetaRecord | null {
     votingStartAt: row.voting_start_at,
     votingEndAt: row.voting_end_at,
     isArchived: Boolean(row.is_archived),
+    sortOrder: typeof row.sort_order === 'number' ? row.sort_order : null,
     updatedAt: row.updated_at,
   };
 }
@@ -1010,6 +1019,7 @@ export function upsertSeasonMeta(input: {
   votingStartAt?: string | null;
   votingEndAt?: string | null;
   isArchived?: boolean;
+  sortOrder?: number | null;
 }): SeasonMetaRecord {
   const parsed = parseSeasonKey(input.seasonKey);
   const normalizedKey = `${parsed.season}_${parsed.year}`;
@@ -1038,11 +1048,17 @@ export function upsertSeasonMeta(input: {
     input.votingEndAt !== undefined
       ? input.votingEndAt
       : (existing?.votingEndAt ?? null);
+  const sortOrder =
+    input.sortOrder !== undefined
+      ? input.sortOrder === null
+        ? null
+        : Math.max(0, Math.min(10000, Math.round(Number(input.sortOrder))))
+      : (existing?.sortOrder ?? null);
 
   db.prepare(
     `INSERT INTO seasons_meta
-     (season_key, season_name, year, label_ar, label_en, status, voting_open, voting_start_at, voting_end_at, is_archived, updated_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+     (season_key, season_name, year, label_ar, label_en, status, voting_open, voting_start_at, voting_end_at, is_archived, sort_order, updated_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
      ON CONFLICT(season_key) DO UPDATE SET
        season_name = excluded.season_name,
        year = excluded.year,
@@ -1053,6 +1069,7 @@ export function upsertSeasonMeta(input: {
        voting_start_at = excluded.voting_start_at,
        voting_end_at = excluded.voting_end_at,
        is_archived = excluded.is_archived,
+       sort_order = excluded.sort_order,
        updated_at = excluded.updated_at`
   ).run(
     normalizedKey,
@@ -1065,6 +1082,7 @@ export function upsertSeasonMeta(input: {
     votingStartAt,
     votingEndAt,
     isArchived ? 1 : 0,
+    sortOrder,
     now
   );
 

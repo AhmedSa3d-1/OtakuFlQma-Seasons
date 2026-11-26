@@ -1,10 +1,15 @@
-import { ArrowLeft, Check, Plus, Users } from 'lucide-react';
+import { AlertCircle, ArrowLeft, Check, Plus, RefreshCw, Users } from 'lucide-react';
 import type { AnimeItem, CommunityStats } from '../types/anime';
+import { getDisplayTitle } from '../utils/animeFilter';
+import { isPublicAnimeItem } from '../utils/communityFilter';
 
 interface CommunitySectionProps {
   seasonLabelAr: string;
   stats: CommunityStats;
   seasonItems?: AnimeItem[];
+  loading?: boolean;
+  error?: string | null;
+  onRetry?: () => void;
   wishlistIds?: number[];
   onToggleWishlist?: (animeId: number) => void;
   onInspectAnime?: (anime: AnimeItem) => void;
@@ -16,6 +21,9 @@ export function CommunitySection({
   seasonLabelAr,
   stats,
   seasonItems = [],
+  loading = false,
+  error = null,
+  onRetry,
   wishlistIds = [],
   onToggleWishlist,
   onInspectAnime,
@@ -24,8 +32,15 @@ export function CommunitySection({
 }: CommunitySectionProps) {
   const itemById = new Map<number, AnimeItem>();
   for (const item of seasonItems) {
-    itemById.set(item.id, item);
+    if (isPublicAnimeItem(item)) {
+      itemById.set(item.id, item);
+    }
   }
+
+  // Strictly match against currently published Firestore seasonItems and never render hidden/missing IDs
+  const verifiedTopPicks = loading || error
+    ? []
+    : stats.topPicks.filter((entry) => itemById.has(entry.animeId));
 
   return (
     <section
@@ -70,30 +85,62 @@ export function CommunitySection({
           <div className="px-6 py-4">
             <p className="text-xs text-[#4B5563] dark:text-[#A5A7AE]">المشاركون في الاستفتاء</p>
             <p className="mt-1 font-mono-nums text-2xl font-bold text-[#101318] dark:text-[#F5F5F5] tabular-nums">
-              {stats.totalParticipants}
+              {loading ? '...' : error ? '—' : stats.totalParticipants}
             </p>
           </div>
           <div className="px-6 py-4">
             <p className="text-xs text-[#4B5563] dark:text-[#A5A7AE]">إجمالي الاختيارات المسجلة</p>
             <p className="mt-1 font-mono-nums text-2xl font-bold text-[#E60066] tabular-nums">
-              {stats.totalSelections}
+              {loading ? '...' : error ? '—' : stats.totalSelections}
             </p>
           </div>
           <div className="px-6 py-4">
             <p className="text-xs text-[#4B5563] dark:text-[#A5A7AE]">آخر تحديث للإحصائيات</p>
             <p className="mt-1 font-mono-nums text-sm font-semibold text-[#9A721E] dark:text-[#D4AF65]">
-              {stats.lastUpdatedAt
-                ? new Date(stats.lastUpdatedAt).toLocaleString('ar-EG', {
-                    dateStyle: 'medium',
-                    timeStyle: 'short',
-                  })
-                : 'بانتظار أول مشاركة'}
+              {loading
+                ? 'جارٍ التحميل...'
+                : error
+                  ? 'غير متاح'
+                  : stats.lastUpdatedAt
+                    ? new Date(stats.lastUpdatedAt).toLocaleString('ar-EG', {
+                        dateStyle: 'medium',
+                        timeStyle: 'short',
+                      })
+                    : 'بانتظار أول مشاركة'}
             </p>
           </div>
         </div>
 
-        {/* Top 10 List */}
-        {stats.topPicks.length === 0 ? (
+        {/* Loading / Error / Empty / Top 10 List */}
+        {loading ? (
+          <div className="grid grid-cols-1 gap-3.5 md:grid-cols-2" data-testid="community-loading">
+            {Array.from({ length: 6 }).map((_, idx) => (
+              <div
+                key={idx}
+                className="h-24 animate-pulse rounded-xl border border-[#101318]/10 bg-[#F6F7F9] dark:border-white/[0.08] dark:bg-[#101318]"
+              />
+            ))}
+          </div>
+        ) : error ? (
+          <div
+            role="alert"
+            data-testid="community-error"
+            className="rounded-2xl border border-[#E60066]/40 bg-[#F6F7F9] dark:bg-[#101318] p-8 text-center space-y-4 surface-elevated"
+          >
+            <AlertCircle className="mx-auto h-8 w-8 text-[#E60066]" />
+            <p className="font-display text-base font-bold text-[#101318] dark:text-[#F5F5F5]">
+              {error}
+            </p>
+            <button
+              type="button"
+              onClick={() => (onRetry ? onRetry() : window.location.reload())}
+              className="inline-flex items-center gap-2 rounded-lg bg-[#E60066] px-5 py-2.5 text-sm font-bold text-white hover:bg-[#FF1A75]"
+            >
+              <RefreshCw className="h-4 w-4" />
+              <span>إعادة المحاولة</span>
+            </button>
+          </div>
+        ) : verifiedTopPicks.length === 0 ? (
           <div className="rounded-2xl border border-[#101318]/10 bg-[#F6F7F9] dark:border-white/[0.08] dark:bg-[#101318] p-10 text-center space-y-4 surface-elevated">
             <Users className="mx-auto h-8 w-8 text-[#9A721E] dark:text-[#D4AF65]" />
             <p className="font-display text-lg font-bold text-[#101318] dark:text-[#F5F5F5]">
@@ -112,12 +159,15 @@ export function CommunitySection({
           </div>
         ) : (
           <div className="grid grid-cols-1 gap-3.5 md:grid-cols-2" data-testid="community-top10">
-            {stats.topPicks.map((entry) => {
-              const matchedItem = itemById.get(entry.animeId);
+            {verifiedTopPicks.map((entry) => {
+              const matchedItem = itemById.get(entry.animeId)!;
+              const liveTitle = getDisplayTitle(matchedItem).primary;
+              const liveCover = matchedItem.coverImage ?? entry.anime?.coverImage ?? null;
               const isPicked = wishlistIds.includes(entry.animeId);
               return (
                 <div
                   key={entry.animeId}
+                  data-anime-id={entry.animeId}
                   className={`flex items-center gap-3.5 rounded-xl border p-4 transition-all duration-150 ${
                     entry.rank === 1
                       ? 'border-[#9A721E]/55 bg-[#EFF1F5] dark:border-[#D4AF65]/50 dark:bg-[#222630] surface-elevated'
@@ -140,15 +190,15 @@ export function CommunitySection({
 
                   <button
                     type="button"
-                    disabled={!matchedItem || !onInspectAnime}
-                    onClick={() => matchedItem && onInspectAnime?.(matchedItem)}
+                    disabled={!onInspectAnime}
+                    onClick={() => onInspectAnime?.(matchedItem)}
                     className="flex min-w-0 flex-1 items-center gap-3.5 text-right disabled:cursor-default group"
                   >
                     <div className="h-16 w-12 shrink-0 overflow-hidden rounded-lg bg-[#E5E7EB] dark:bg-[#181B22]">
-                      {entry.anime?.coverImage && (
+                      {liveCover && (
                         <img
-                          src={entry.anime.coverImage}
-                          alt={entry.anime.title}
+                          src={liveCover}
+                          alt={liveTitle}
                           referrerPolicy="no-referrer"
                           className="h-full w-full object-cover object-top transition-transform duration-300 group-hover:scale-105"
                         />
@@ -157,7 +207,7 @@ export function CommunitySection({
 
                     <div className="min-w-0 flex-1 space-y-2">
                       <p className="font-display text-sm font-bold text-[#101318] dark:text-[#F5F5F5] truncate group-hover:text-[#E60066] dark:group-hover:text-[#FF4D94] transition-colors">
-                        {entry.anime?.title || `عمل رقم ${entry.animeId}`}
+                        {liveTitle}
                       </p>
                       <div className="h-1.5 w-full overflow-hidden rounded-full bg-[#101318]/10 dark:bg-white/10">
                         <div

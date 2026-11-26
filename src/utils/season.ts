@@ -7,6 +7,7 @@ export interface SeasonOption {
   labelAr: string;
   labelEn: string;
   fullLabel: string;
+  sortOrder?: number | null;
 }
 
 const SEASON_AR: Record<SeasonName, string> = {
@@ -24,6 +25,18 @@ const SEASON_EN: Record<SeasonName, string> = {
 };
 
 export const SEASON_ORDER: SeasonName[] = ['WINTER', 'SPRING', 'SUMMER', 'FALL'];
+
+export function sortSeasonOptions<T extends { year: number; season: SeasonName; sortOrder?: number | null }>(
+  seasons: T[]
+): T[] {
+  return [...seasons].sort((a, b) => {
+    const aOrder = typeof a.sortOrder === 'number' && Number.isFinite(a.sortOrder) ? a.sortOrder : 9999;
+    const bOrder = typeof b.sortOrder === 'number' && Number.isFinite(b.sortOrder) ? b.sortOrder : 9999;
+    if (aOrder !== bOrder) return aOrder - bOrder;
+    if (a.year !== b.year) return a.year - b.year;
+    return SEASON_ORDER.indexOf(a.season) - SEASON_ORDER.indexOf(b.season);
+  });
+}
 
 export function parseSeasonKey(key: string): { season: SeasonName; year: number } {
   const match = /^(WINTER|SPRING|SUMMER|FALL)_(\d{4})$/.exec(key.trim().toUpperCase());

@@ -25,6 +25,7 @@ interface AdminDataBackupProps {
   role: AdminRole;
   seasons: SeasonOption[];
   activeSeasonKey: string;
+  isCloudConnected?: boolean;
   onDataRestored: () => void;
   onToast: (type: 'success' | 'error', text: string) => void;
 }
@@ -43,6 +44,7 @@ export function AdminDataBackup({
   role,
   seasons,
   activeSeasonKey,
+  isCloudConnected = true,
   onDataRestored,
   onToast,
 }: AdminDataBackupProps) {
@@ -403,6 +405,15 @@ export function AdminDataBackup({
           </select>
         </div>
 
+        {!isCloudConnected && (
+          <div className="flex items-center gap-2 rounded-lg border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-xs text-amber-900 dark:text-amber-200">
+            <AlertTriangle className="h-4 w-4 shrink-0 text-amber-600 dark:text-amber-400" />
+            <span>
+              <strong>تنبيه الوضع المحلي:</strong> الاستيراد حاليًا سيحفظ البيانات في SQLite المحلي فقط ولن ينعكس على سحابة Firestore للزوار حتى تربط حساب Google الإداري.
+            </span>
+          </div>
+        )}
+
         <div className="flex flex-wrap items-center gap-3">
           <label className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-[#101318]/15 bg-[#F6F7F9] dark:border-white/15 dark:bg-[#101318] px-3.5 py-2 text-xs font-semibold text-[#101318] dark:text-[#F5F5F5]">
             <Upload className="h-3.5 w-3.5" />
@@ -616,6 +627,11 @@ export function AdminDataBackup({
         <h3 className="font-display text-sm font-bold text-[#101318] dark:text-[#F5F5F5]">
           النسخ الاحتياطي الكامل والاستعادة الآمنة
         </h3>
+        {!isCloudConnected && (
+          <p className="rounded-lg border border-amber-500/35 bg-amber-500/10 px-3 py-2 text-[11px] text-amber-900 dark:text-amber-200">
+            استعادة النسخ بدون تسجيل الدخول عبر Google ستحدّث SQLite المحلي فقط دون تحديث بيانات الموقع العامة في Firestore.
+          </p>
+        )}
         <div className="flex flex-wrap items-center gap-3">
           {canManage && (
             <button

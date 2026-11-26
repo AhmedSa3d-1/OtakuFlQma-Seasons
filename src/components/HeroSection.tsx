@@ -16,6 +16,8 @@ interface HeroSectionProps {
   featuredAnime: AnimeItem[];
   wishlistIds: number[];
   siteContent?: SiteContentData;
+  seasonLoading?: boolean;
+  seasonError?: string | null;
   onStartSelecting: () => void;
   onViewRankings: () => void;
   onToggleWishlist: (animeId: number) => void;
@@ -34,6 +36,8 @@ export function HeroSection({
   featuredAnime,
   wishlistIds,
   siteContent,
+  seasonLoading = false,
+  seasonError = null,
   onStartSelecting,
   onViewRankings,
   onToggleWishlist,
@@ -345,7 +349,7 @@ export function HeroSection({
               أنميات {seasonLabelAr}
             </p>
             <p className="mt-1.5 font-mono-nums text-2xl font-bold text-[#101318] dark:text-[#F5F5F5] tabular-nums">
-              {totalSeasonAnime}
+              {seasonLoading ? '...' : seasonError ? '—' : totalSeasonAnime}
             </p>
           </div>
 
@@ -360,9 +364,19 @@ export function HeroSection({
 
           <div className="px-6 py-5">
             <p className="text-xs font-medium text-[#4B5563] dark:text-[#A5A7AE]">
-              {topCommunityPick ? 'الأكثر انتظارًا في المجتمع' : 'المشاركون في الاستفتاء'}
+              {!seasonLoading && !seasonError && topCommunityPick
+                ? 'الأكثر انتظارًا في المجتمع'
+                : 'المشاركون في الاستفتاء'}
             </p>
-            {topCommunityPick ? (
+            {seasonLoading ? (
+              <p className="mt-1.5 text-sm font-semibold text-[#4B5563] dark:text-[#A5A7AE]">
+                جارٍ التحميل...
+              </p>
+            ) : seasonError ? (
+              <p className="mt-1.5 text-sm font-semibold text-[#E60066]">
+                تعذر التحميل
+              </p>
+            ) : topCommunityPick ? (
               <p className="mt-1.5 text-base font-bold text-[#9A721E] dark:text-[#D4AF65] truncate">
                 {topCommunityPick.anime?.title || `#${topCommunityPick.animeId}`}{' '}
                 <span className="font-mono-nums text-xs text-[#4B5563] dark:text-[#A5A7AE]">

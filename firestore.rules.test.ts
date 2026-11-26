@@ -76,4 +76,8 @@ test('Dirty Dozen security gates are present in rules', () => {
   assert.match(rulesText, /existing\(\)\.hidden\s*==\s*false\s*&&\s*existing\(\)\.isDeleted\s*==\s*false/);
   assert.match(rulesText, /allow list:\s*if\s*existing\(\)\.hidden\s*==\s*false\s*\|\|\s*isAdmin\(\);/);
   assert.match(rulesText, /\(!data\.isDeleted\s*\|\|\s*data\.hidden\s*==\s*true\)/);
+
+  // 12: SeasonMeta sortOrder support in blueprint and rules
+  assert.ok(blueprint.entities?.SeasonMeta?.properties?.sortOrder, 'Missing sortOrder in blueprint');
+  assert.match(rulesText, /data\.sortOrder is int && data\.sortOrder >= 0 && data\.sortOrder <= 10000/);
 });

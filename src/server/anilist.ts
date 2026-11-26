@@ -1,5 +1,3 @@
-import fs from 'node:fs';
-import path from 'node:path';
 import type {
   AnimeCategory,
   AnimeItem,
@@ -303,42 +301,8 @@ async function fetchAllSeasonMedia(seasonKey: string): Promise<AnimeItem[]> {
   }
 }
 
-const SEED_DIR = path.resolve(process.cwd(), 'src', 'server', 'seed');
-
-function readSeedSeasonDataFile(
-  seasonKey: string
-): { items: AnimeItem[]; fetchedAt: string } | null {
-  try {
-    const safeKey = seasonKey.replace(/[^A-Z0-9_]/gi, '');
-    const filePath = path.resolve(SEED_DIR, `${safeKey}.json`);
-    if (!filePath.startsWith(SEED_DIR + path.sep) || !fs.existsSync(filePath)) return null;
-    const raw = JSON.parse(fs.readFileSync(filePath, 'utf8')) as {
-      items?: unknown;
-      fetchedAt?: unknown;
-    };
-    if (!Array.isArray(raw?.items)) return null;
-    return {
-      items: raw.items as AnimeItem[],
-      fetchedAt:
-        typeof raw.fetchedAt === 'string' && raw.fetchedAt.trim()
-          ? raw.fetchedAt
-          : new Date().toISOString(),
-    };
-  } catch {
-    return null;
-  }
-}
-
 export function applyOverrides(items: AnimeItem[], seasonKey: string, includeHidden: boolean): AnimeItem[] {
   const { season, year } = parseSeasonKey(seasonKey);
-  const seedSnapshot = readSeedSeasonDataFile(seasonKey);
-  const seedMap = new Map<number, AnimeItem>();
-  if (seedSnapshot) {
-    for (const seedItem of seedSnapshot.items) {
-      seedMap.set(seedItem.id, seedItem);
-    }
-  }
-
   const overrides = getOverridesForSeason(seasonKey);
   const records = getAnimeRecordsForSeason(seasonKey);
   const seenIds = new Set<number>();
@@ -346,9 +310,8 @@ export function applyOverrides(items: AnimeItem[], seasonKey: string, includeHid
 
   for (const item of items) {
     seenIds.add(item.id);
-    const seed = seedMap.get(item.id);
-    const baseArabicTitle = item.arabicTitle ?? seed?.arabicTitle ?? null;
-    const baseArabicSynopsis = item.arabicSynopsis ?? seed?.arabicSynopsis ?? null;
+    const baseArabicTitle = item.arabicTitle ?? null;
+    const baseArabicSynopsis = item.arabicSynopsis ?? null;
     const ov = overrides.get(item.id);
     const rec = records.get(item.id);
 
@@ -503,17 +466,12 @@ export function getLocalSeasonSnapshot(
   const { season, year } = parseSeasonKey(seasonKey);
   const normalizedKey = `${season}_${year}`;
   const cached = getSeasonCache(normalizedKey);
-  const seedSnapshot = readSeedSeasonDataFile(normalizedKey);
 
-  const baseItems = cached
-    ? (JSON.parse(cached.dataJson) as AnimeItem[])
-    : seedSnapshot && seedSnapshot.items.length > 0
-      ? seedSnapshot.items
-      : [];
+  const baseItems = cached ? (JSON.parse(cached.dataJson) as AnimeItem[]) : [];
 
   return {
     items: applyOverrides(baseItems, normalizedKey, includeHidden),
-    fetchedAt: cached?.fetchedAt ?? seedSnapshot?.fetchedAt ?? null,
+    fetchedAt: cached?.fetchedAt ?? null,
   };
 }
 
@@ -531,7 +489,6 @@ export async function getSeasonAnime(
 }> {
   const { season, year } = parseSeasonKey(seasonKey);
   const normalizedKey = `${season}_${year}`;
-  const seedSnapshot = readSeedSeasonDataFile(normalizedKey);
   const cached = getSeasonCache(normalizedKey);
   const now = Date.now();
   const isCacheFresh =
@@ -551,17 +508,28 @@ export async function getSeasonAnime(
       };
     }
 
-    if (seedSnapshot && seedSnapshot.items.length > 0) {
+    const sqliteOnly = applyOverrides([], normalizedKey, Boolean(options.includeHidden));
+    if (sqliteOnly.length > 0) {
       return {
         seasonKey: normalizedKey,
         season,
         year,
-        items: applyOverrides(seedSnapshot.items, normalizedKey, Boolean(options.includeHidden)),
-        fetchedAt: seedSnapshot.fetchedAt,
+        items: sqliteOnly,
+        fetchedAt: cached?.fetchedAt ?? new Date().toISOString(),
         isLive: false,
-        totalBeforeOverrides: seedSnapshot.items.length,
+        totalBeforeOverrides: sqliteOnly.length,
       };
     }
+
+    return {
+      seasonKey: normalizedKey,
+      season,
+      year,
+      items: [],
+      fetchedAt: '',
+      isLive: false,
+      totalBeforeOverrides: 0,
+    };
   }
 
   try {
@@ -588,17 +556,6 @@ export async function getSeasonAnime(
         fetchedAt: cached.fetchedAt,
         isLive: false,
         totalBeforeOverrides: parsed.length,
-      };
-    }
-    if (seedSnapshot && seedSnapshot.items.length > 0) {
-      return {
-        seasonKey: normalizedKey,
-        season,
-        year,
-        items: applyOverrides(seedSnapshot.items, normalizedKey, Boolean(options.includeHidden)),
-        fetchedAt: seedSnapshot.fetchedAt,
-        isLive: false,
-        totalBeforeOverrides: seedSnapshot.items.length,
       };
     }
     // If custom records exist for a newly created season that isn't on AniList yet, return those cleanly!
@@ -647,12 +604,9 @@ export async function mergeSeasonWithMyAnimeList(
   });
 
   const cached = getSeasonCache(normalizedKey);
-  const seedSnapshot = readSeedSeasonDataFile(normalizedKey);
   const rawBaseItems: AnimeItem[] = cached
     ? (JSON.parse(cached.dataJson) as AnimeItem[])
-    : seedSnapshot?.items?.length
-      ? seedSnapshot.items
-      : baseSnap.items;
+    : baseSnap.items;
 
   const { items: enrichedBase, matchedCount } = await enrichSeasonItemsWithMal(
     rawBaseItems,

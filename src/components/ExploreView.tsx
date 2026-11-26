@@ -90,14 +90,17 @@ export function ExploreView({
   const availableFormats = useMemo(() => extractUniqueFormats(items), [items]);
 
   const communityRankMap = useMemo(() => {
+    const visibleIds = new Set(items.filter((i) => !i.hidden).map((i) => i.id));
     const map = new Map<number, CommunityStats['allRankings'][number]>();
     if (communityStats?.allRankings) {
       for (const entry of communityStats.allRankings) {
-        map.set(entry.animeId, entry);
+        if (visibleIds.has(entry.animeId)) {
+          map.set(entry.animeId, entry);
+        }
       }
     }
     return map;
-  }, [communityStats]);
+  }, [communityStats, items]);
 
   const filteredItems = useMemo(
     () =>
@@ -409,7 +412,11 @@ export function ExploreView({
           ))}
         </div>
       ) : error ? (
-        <div className="rounded-xl border border-[#E60066]/40 bg-white dark:bg-[#181B22] p-8 text-center space-y-4">
+        <div
+          role="alert"
+          data-testid="explore-error"
+          className="rounded-xl border border-[#E60066]/40 bg-white dark:bg-[#181B22] p-8 text-center space-y-4"
+        >
           <p className="text-base font-semibold text-[#101318] dark:text-[#F5F5F5]">{error}</p>
           <button
             type="button"
@@ -418,6 +425,18 @@ export function ExploreView({
           >
             إعادة المحاولة
           </button>
+        </div>
+      ) : items.length === 0 ? (
+        <div
+          data-testid="explore-empty-season"
+          className="rounded-xl border border-[#101318]/10 bg-white dark:border-white/[0.08] dark:bg-[#181B22] p-10 text-center space-y-3"
+        >
+          <p className="text-base font-semibold text-[#101318] dark:text-[#F5F5F5]">
+            لا توجد أنميات منشورة في هذا الموسم حاليًا.
+          </p>
+          <p className="text-xs text-[#4B5563] dark:text-[#A5A7AE]">
+            سيتم عرض الأعمال فور إضافتها أو نشرها من لوحة الإدارة.
+          </p>
         </div>
       ) : filteredItems.length === 0 ? (
         <div className="rounded-xl border border-[#101318]/10 bg-white dark:border-white/[0.08] dark:bg-[#181B22] p-10 text-center space-y-3">
