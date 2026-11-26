@@ -1,14 +1,16 @@
-import { ArrowLeft, Check, Copy, ExternalLink, Megaphone, Share2, Sparkles, X } from 'lucide-react';
+import { ArrowLeft, Check, Copy, Crown, ExternalLink, Megaphone, Share2, ShieldCheck, Sparkles, X } from 'lucide-react';
 import { AnimatePresence, motion, MotionConfig } from 'motion/react';
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { AboutSection } from './components/AboutSection';
 import { CommunitySection } from './components/CommunitySection';
+import { FeaturedAnimeSection } from './components/FeaturedAnimeSection';
+import { FloatingBottomNav } from './components/FloatingBottomNav';
 import { HeroSection } from './components/HeroSection';
 import { Navbar, type AppView } from './components/Navbar';
-import { lazy, Suspense } from 'react';
 import { parseAppUrlState, syncUrlQueryParams, buildViewSeoMetadata, applySeoMetadataToDocument } from './utils/seo';
 
 const ExploreView = lazy(() => import('./components/ExploreView').then((m) => ({ default: m.ExploreView })));
+const ScheduleView = lazy(() => import('./components/ScheduleView').then((m) => ({ default: m.ScheduleView })));
 const WishlistAndStoryView = lazy(() => import('./components/WishlistAndStoryView').then((m) => ({ default: m.WishlistAndStoryView })));
 const RankingsView = lazy(() => import('./components/RankingsView').then((m) => ({ default: m.RankingsView })));
 const AdminDashboardView = lazy(() => import('./components/AdminDashboardView').then((m) => ({ default: m.AdminDashboardView })));
@@ -126,9 +128,11 @@ export default function App() {
   const [activePublicDoc, setActivePublicDoc] = useState<PublicDocType | null>(null);
   const [homeInspectedAnime, setHomeInspectedAnime] = useState<AnimeItem | null>(null);
   const [focusSearchTrigger, setFocusSearchTrigger] = useState(0);
+  const [searchNavActive, setSearchNavActive] = useState(false);
   const [shareMenuOpen, setShareMenuOpen] = useState(false);
   const [copiedShareMode, setCopiedShareMode] = useState<'summary' | 'link' | null>(null);
   const shareMenuRef = useRef<HTMLDivElement>(null);
+  const pendingHistoryModeRef = useRef<'replace' | 'push'>('replace');
 
   const participantId = useMemo(() => getOrCreateParticipantId(), []);
   const [votedSeasons, setVotedSeasons] = useState<Record<string, boolean>>(() => {
@@ -182,9 +186,7 @@ export default function App() {
     root.classList.toggle('dark', theme === 'dark');
     root.style.colorScheme = theme;
     const metaTheme = document.querySelector('meta[name="theme-color"]');
-    if (metaTheme) {
-      metaTheme.setAttribute('content', theme === 'dark' ? '#101318' : '#F6F7F9');
-    }
+    metaTheme?.setAttribute('content', theme === 'dark' ? '#101318' : '#F5F6F8');
     saveThemePreference(theme);
   }, [theme]);
 
@@ -301,11 +303,14 @@ export default function App() {
 
   // Sync URL query params and document SEO metadata
   useEffect(() => {
+    const historyMode = pendingHistoryModeRef.current;
+    pendingHistoryModeRef.current = 'replace';
     syncUrlQueryParams({
       view,
       seasonKey: selectedSeasonKey,
       activeSeasonKey: settings.activeSeason,
       animeId: homeInspectedAnime?.id,
+      historyMode,
     });
     const seo = buildViewSeoMetadata({
       view,
@@ -319,6 +324,34 @@ export default function App() {
     });
     applySeoMetadataToDocument(seo);
   }, [view, selectedSeasonKey, settings.activeSeason, homeInspectedAnime, currentSeasonOption, siteConfig, seasonItems, reconciledCommunityStats]);
+
+  // Handle browser Back/Forward navigation across views, seasons, and deep-linked anime
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const handlePopState = () => {
+      const parsed = parseAppUrlState(window.location.search);
+      pendingHistoryModeRef.current = 'replace';
+      setSearchNavActive(false);
+      setView(parsed.view || 'home');
+      const targetSeason = parsed.seasonKey || settings.activeSeason;
+      if (targetSeason && targetSeason !== selectedSeasonKey) {
+        setSelectedSeasonKey(targetSeason);
+        setWishlistIds(loadSeasonWishlist(targetSeason));
+      }
+      if (parsed.animeId) {
+        const match = seasonItems.find((i) => i.id === parsed.animeId);
+        if (match) {
+          setHomeInspectedAnime(match);
+        } else {
+          setPendingAnimeId(parsed.animeId);
+        }
+      } else {
+        setHomeInspectedAnime(null);
+      }
+    };
+    window.addEventListener('popstate', handlePopState);
+    return () => window.removeEventListener('popstate', handlePopState);
+  }, [settings.activeSeason, selectedSeasonKey, seasonItems]);
 
   // Load and periodically refresh community stats for active display season (visibility-gated 60s)
   useEffect(() => {
@@ -366,6 +399,7 @@ export default function App() {
   }, []);
 
   const handleSelectSeason = useCallback((seasonKey: string) => {
+    pendingHistoryModeRef.current = 'push';
     setSelectedSeasonKey(seasonKey);
     setWishlistIds(loadSeasonWishlist(seasonKey));
     setCommunityNotice(null);
@@ -466,20 +500,44 @@ export default function App() {
     return wishlistIds.map((id) => map.get(id)).filter((x): x is AnimeItem => Boolean(x));
   }, [seasonItems, wishlistIds]);
 
-  const featuredAnime = useMemo(() => {
-    const visible = seasonItems.filter((i) => !i.hidden);
-    const pinned = visible.filter((i) => i.pinned);
-    if (pinned.length >= 3) return pinned.slice(0, 3);
-    const rest = visible.filter((i) => !i.pinned);
-    return [...pinned, ...rest].slice(0, 3);
-  }, [seasonItems]);
+  const visibleSeasonItems = useMemo(
+    () => seasonItems.filter((i) => !i.hidden),
+    [seasonItems]
+  );
 
-  const handleNavigate = (nextView: AppView) => {
+  const airingAnimeCount = useMemo(
+    () =>
+      visibleSeasonItems.filter(
+        (i) => (i.productionStatus || i.status) === 'RELEASING'
+      ).length,
+    [visibleSeasonItems]
+  );
+
+  const upcomingAnimeCount = useMemo(
+    () =>
+      visibleSeasonItems.filter(
+        (i) => (i.productionStatus || i.status) === 'NOT_YET_RELEASED'
+      ).length,
+    [visibleSeasonItems]
+  );
+
+  const featuredAnime = useMemo(() => {
+    const pinned = visibleSeasonItems.filter((i) => i.pinned);
+    if (pinned.length >= 4) return pinned.slice(0, 4);
+    const rest = visibleSeasonItems.filter((i) => !i.pinned);
+    return [...pinned, ...rest].slice(0, 4);
+  }, [visibleSeasonItems]);
+
+  const handleNavigate = useCallback((nextView: AppView) => {
+    pendingHistoryModeRef.current = 'push';
+    setSearchNavActive(false);
     setView(nextView);
     window.scrollTo({ top: 0, behavior: 'smooth' });
-  };
+  }, []);
 
   const handleOpenSearch = useCallback(() => {
+    pendingHistoryModeRef.current = 'push';
+    setSearchNavActive(true);
     setView('explore');
     setFocusSearchTrigger((t) => t + 1);
     window.scrollTo({ top: 0, behavior: 'smooth' });
@@ -535,8 +593,10 @@ export default function App() {
     setSeasonReloadTick((t) => t + 1);
   }, []);
 
+  const hasVotedCurrentSeason = Boolean(votedSeasons[selectedSeasonKey]);
+
   const showStickyWishlistBar =
-    wishlistIds.length > 0 && (view === 'explore' || view === 'home');
+    wishlistIds.length > 0 && (view === 'explore' || view === 'home' || view === 'schedule');
 
   useEffect(() => {
     if (!showStickyWishlistBar) {
@@ -622,7 +682,7 @@ export default function App() {
 
   return (
     <MotionConfig reducedMotion="user">
-      <div className="min-h-screen flex flex-col bg-[#F6F7F9] text-[#101318] dark:bg-[#101318] dark:text-[#F5F5F5] transition-colors duration-200">
+      <div className="min-h-screen flex flex-col bg-[#F5F6F8] text-[#101318] dark:bg-[#101318] dark:text-[#FFFFFF] transition-colors duration-200">
         {showAnnouncement && siteContent && (
           <div
             className={`border-b px-4 py-2 text-xs font-semibold ${
@@ -725,7 +785,9 @@ export default function App() {
                       seasonKey={selectedSeasonKey}
                       seasonFullLabel={currentSeasonOption.fullLabel}
                       seasonLabelAr={currentSeasonOption.labelAr}
-                      totalSeasonAnime={seasonItems.filter((i) => !i.hidden).length}
+                      totalSeasonAnime={visibleSeasonItems.length}
+                      airingAnimeCount={airingAnimeCount}
+                      upcomingAnimeCount={upcomingAnimeCount}
                       wishlistCount={wishlistIds.length}
                       communityStats={reconciledCommunityStats}
                       featuredAnime={featuredAnime}
@@ -734,9 +796,22 @@ export default function App() {
                       seasonLoading={seasonLoading}
                       seasonError={seasonError || communityError || bootstrapError}
                       onStartSelecting={() => handleNavigate('explore')}
+                      onViewSchedule={() => handleNavigate('schedule')}
                       onViewRankings={() => handleNavigate('rankings')}
                       onToggleWishlist={handleToggleWishlist}
                       onInspectAnime={setHomeInspectedAnime}
+                    />
+
+                    <FeaturedAnimeSection
+                      seasonLabelAr={currentSeasonOption.labelAr}
+                      items={seasonItems}
+                      wishlistIds={wishlistIds}
+                      communityStats={reconciledCommunityStats}
+                      loading={seasonLoading}
+                      onToggleWishlist={handleToggleWishlist}
+                      onInspectAnime={setHomeInspectedAnime}
+                      onExploreAll={() => handleNavigate('explore')}
+                      onViewSchedule={() => handleNavigate('schedule')}
                     />
 
                     <CommunitySection
@@ -782,6 +857,23 @@ export default function App() {
                   />
                 )}
 
+                {view === 'schedule' && (
+                  <ScheduleView
+                    seasons={seasons}
+                    selectedSeasonKey={selectedSeasonKey}
+                    activeSeasonKey={settings.activeSeason}
+                    nextSeasonKey={settings.nextSeason}
+                    onSelectSeason={handleSelectSeason}
+                    items={seasonItems}
+                    loading={seasonLoading}
+                    error={seasonError}
+                    wishlistIds={wishlistIds}
+                    onToggleWishlist={handleToggleWishlist}
+                    onInspectAnime={setHomeInspectedAnime}
+                    onRefreshSeason={handleRetryFirestore}
+                  />
+                )}
+
                 {view === 'wishlist' && (
                   <WishlistAndStoryView
                     seasonOption={currentSeasonOption}
@@ -810,6 +902,11 @@ export default function App() {
                     sharedCommunityLoading={communityLoading}
                     sharedError={seasonError || communityError}
                     onRefreshActiveSeason={handleRetryFirestore}
+                    wishlistIds={wishlistIds}
+                    onToggleWishlist={handleToggleWishlist}
+                    onRegisterVote={() => handleRegisterCommunityVote(selectedSeasonKey, wishlistIds)}
+                    hasVoted={Boolean(votedSeasons[selectedSeasonKey])}
+                    onExploreAnime={() => handleNavigate('explore')}
                   />
                 )}
 
@@ -837,23 +934,6 @@ export default function App() {
           </Suspense>
         </main>
 
-        <AnimatePresence>
-          {homeInspectedAnime && view === 'home' && (
-            <Suspense fallback={null}>
-              <AnimeDetailModal
-                anime={homeInspectedAnime}
-                selected={wishlistIds.includes(homeInspectedAnime.id)}
-                communityPick={homeInspectedPick}
-                relatedAnime={homeRelatedAnime}
-                onToggle={handleToggleWishlist}
-                onSelectAnime={(next) => setHomeInspectedAnime(next)}
-                onAnimeEnriched={handleItemEnriched}
-                onClose={() => setHomeInspectedAnime(null)}
-              />
-            </Suspense>
-          )}
-        </AnimatePresence>
-
         {/* Compact Sticky Selection Bar (<= 15% mobile height) */}
         <AnimatePresence>
           {showStickyWishlistBar && (
@@ -864,24 +944,21 @@ export default function App() {
               animate={{ y: 0, opacity: 1 }}
               exit={{ y: 20, opacity: 0 }}
               transition={{ duration: 0.25, ease: 'easeOut' }}
-              className="sticky bottom-0 z-30 border-t border-[#E60066]/45 glass-surface wishlist-bar-pulse"
+              className="sticky bottom-[calc(5.1rem+env(safe-area-inset-bottom))] lg:bottom-0 z-30 mx-3 mb-2 rounded-2xl border border-[#E60066]/45 lg:mx-0 lg:mb-0 lg:rounded-none lg:border-x-0 lg:border-b-0 glass-surface wishlist-bar-pulse"
             >
               <div
                 aria-hidden="true"
                 className="pointer-events-none absolute inset-x-0 top-0 h-[1px] bg-gradient-to-r from-transparent via-[#FF1A75]/75 to-transparent"
               />
-              <div className="mx-auto flex h-14 max-w-7xl items-center justify-between gap-3 sm:gap-4 px-4 sm:px-6 lg:px-8">
+              <div className="mx-auto flex min-h-14 max-w-7xl flex-wrap items-center justify-between gap-2 py-2 sm:h-14 sm:flex-nowrap sm:gap-4 sm:py-0 px-4 sm:px-6 lg:px-8">
                 <div className="flex min-w-0 items-center gap-2.5">
-                  <span
+                  <Crown
                     aria-hidden="true"
-                    className="relative flex h-2.5 w-2.5 shrink-0 items-center justify-center"
-                  >
-                    <span className="absolute inline-flex h-full w-full rounded-full bg-[#FF1A75]/65 motion-safe:animate-ping [animation-duration:2.6s]" />
-                    <span className="relative inline-flex h-2 w-2 rounded-full bg-[#E60066] dark:bg-[#FF1A75]" />
-                  </span>
-                  <p className="text-xs sm:text-sm font-semibold text-[#101318] dark:text-[#F5F5F5] truncate">
+                    className="h-4 w-4 shrink-0 text-[#9A721E] dark:text-[#D4AF37]"
+                  />
+                  <p className="text-xs sm:text-sm font-semibold text-[#101318] dark:text-[#FFFFFF] truncate">
                     تم اختيار{' '}
-                    <span className="font-mono-nums font-bold text-[#C80058] dark:text-[#FF1A75] tabular-nums">
+                    <span className="font-mono-nums font-bold text-[#E60066] dark:text-[#FF1A75] tabular-nums">
                       {wishlistIds.length}
                     </span>{' '}
                     أنمي لموسم {currentSeasonOption.labelAr}
@@ -1014,8 +1091,27 @@ export default function App() {
 
                   <button
                     type="button"
+                    data-testid="sticky-wishlist-vote-btn"
+                    onClick={() => handleRegisterCommunityVote(selectedSeasonKey, wishlistIds)}
+                    disabled={hasVotedCurrentSeason || wishlistIds.length === 0}
+                    className={`inline-flex items-center justify-center gap-1.5 rounded-lg px-3 sm:px-4 py-2 text-xs sm:text-sm font-bold transition-all duration-200 whitespace-nowrap shrink-0 ${
+                      hasVotedCurrentSeason
+                        ? 'border border-emerald-500/40 bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 cursor-default'
+                        : 'bg-[#D4AF37] text-[#101318] ring-1 ring-[#9A721E]/35 shadow-sm hover:bg-[#F2D27A] hover:-translate-y-0.5 active:translate-y-0 active:scale-[0.98]'
+                    }`}
+                  >
+                    {hasVotedCurrentSeason ? (
+                      <Check className="h-3.5 w-3.5 shrink-0" />
+                    ) : (
+                      <ShieldCheck className="h-3.5 w-3.5 shrink-0" />
+                    )}
+                    <span>{hasVotedCurrentSeason ? 'تم التصويت ✓' : 'سجل تصويتي الآن'}</span>
+                  </button>
+
+                  <button
+                    type="button"
                     onClick={() => handleNavigate('wishlist')}
-                    className="group relative inline-flex items-center gap-2 overflow-hidden rounded-lg bg-gradient-to-l from-[#E60066] via-[#EE0C6E] to-[#FF1A75] px-4 py-2 text-xs sm:text-sm font-bold text-white ring-1 ring-[#D4AF65]/40 transition-all duration-200 hover:brightness-110 hover:-translate-y-0.5 active:translate-y-0 active:scale-[0.98] whitespace-nowrap shrink-0 wishlist-btn-pulse"
+                    className="group relative inline-flex items-center gap-2 overflow-hidden rounded-lg bg-gradient-to-l from-[#E60066] via-[#EE0C6E] to-[#FF1A75] px-3.5 sm:px-4 py-2 text-xs sm:text-sm font-bold text-white ring-1 ring-[#D4AF65]/40 transition-all duration-200 hover:brightness-110 hover:-translate-y-0.5 active:translate-y-0 active:scale-[0.98] whitespace-nowrap shrink-0 wishlist-btn-pulse"
                   >
                     <Sparkles className="h-3.5 w-3.5 text-[#FDE68A] transition-transform duration-200 group-hover:scale-110" />
                     <span>عرض قائمتي</span>
@@ -1030,10 +1126,10 @@ export default function App() {
           )}
         </AnimatePresence>
 
-        {/* Quiet Editorial Footer */}
-        <footer className="bg-[#F6F7F9] dark:bg-[#101318] transition-colors duration-200">
+        {/* Editorial Footer */}
+        <footer className="bg-[#F5F6F8] dark:bg-[#101318] transition-colors duration-200">
           <div aria-hidden="true" className="gold-hairline" />
-          <div className="mx-auto flex max-w-7xl flex-col gap-4 px-4 py-9 sm:flex-row sm:items-center sm:justify-between sm:px-6 lg:px-8 text-xs text-[#4B5563] dark:text-[#BEBBB5]">
+          <div className="mx-auto flex max-w-7xl flex-col gap-5 px-4 pt-9 pb-[calc(6.5rem+env(safe-area-inset-bottom))] sm:flex-row sm:items-center sm:justify-between sm:px-6 lg:px-8 lg:pb-9 text-xs text-[#434956] dark:text-[#D4D2CD]">
             <div className="flex items-center gap-3.5">
               <img
                 src={
@@ -1044,18 +1140,19 @@ export default function App() {
                 className="h-11 w-auto object-contain shrink-0"
               />
               <div className="space-y-1">
-                <p className="font-display text-sm font-bold text-[#101318] dark:text-[#F5F5F5]">
-                  {siteContent?.footerBrandTitle || 'OtakuFlQma – أوتاكو في القمة'}
+                <p className="font-display text-sm font-bold text-[#101318] dark:text-[#FFFFFF] inline-flex items-center gap-1.5">
+                  <Crown className="h-3.5 w-3.5 text-[#9A721E] dark:text-[#D4AF37]" aria-hidden="true" />
+                  <span>{siteContent?.footerBrandTitle || 'OtakuFlQma – أوتاكو في القمة'}</span>
                 </p>
-                <p>
+                <p className="text-[#646B7A] dark:text-[#9297A2]">
                   {siteContent?.footerTagline ||
-                    'اختار أنمياتك.. وشارك حماسك للموسم الجديد!'} ·{' '}
+                    'OTAKUFLQMA — من القمة نتابع عالم الأنمي'} ·{' '}
                   {siteContent?.footerCopyright || '© OtakuFlQma'}
                 </p>
               </div>
             </div>
 
-            <div className="flex flex-wrap items-center gap-4 sm:gap-5">
+            <div className="flex flex-wrap items-center gap-x-5 gap-y-2">
               {siteContent?.socialLinks && siteContent.socialLinks.length > 0 ? (
                 <div className="flex flex-wrap items-center gap-3">
                   {siteContent.socialLinks.map((link, idx) => {
@@ -1066,7 +1163,7 @@ export default function App() {
                         href={safeHref}
                         target="_blank"
                         rel="noopener noreferrer"
-                        className="hover:text-[#101318] dark:hover:text-[#F5F5F5] transition-colors"
+                        className="hover:text-[#101318] dark:hover:text-[#FFFFFF] transition-colors"
                       >
                         {link.label}
                       </a>
@@ -1079,36 +1176,50 @@ export default function App() {
 
               <button
                 type="button"
+                onClick={() => handleNavigate('schedule')}
+                className="hover:text-[#E60066] dark:hover:text-[#FF1A75] transition-colors"
+              >
+                جدول البث
+              </button>
+              <button
+                type="button"
+                onClick={() => handleNavigate('rankings')}
+                className="hover:text-[#E60066] dark:hover:text-[#FF1A75] transition-colors"
+              >
+                ترتيب الأنميات
+              </button>
+              <button
+                type="button"
+                onClick={() => handleNavigate('about')}
+                className="hover:text-[#E60066] dark:hover:text-[#FF1A75] transition-colors"
+              >
+                عن المنصة
+              </button>
+              <button
+                type="button"
                 onClick={() => setActivePublicDoc('faq')}
-                className="hover:text-[#101318] dark:hover:text-[#F5F5F5] transition-colors"
+                className="hover:text-[#101318] dark:hover:text-[#FFFFFF] transition-colors"
               >
                 الأسئلة الشائعة
               </button>
               <button
                 type="button"
                 onClick={() => setActivePublicDoc('privacy')}
-                className="hover:text-[#101318] dark:hover:text-[#F5F5F5] transition-colors"
+                className="hover:text-[#101318] dark:hover:text-[#FFFFFF] transition-colors"
               >
                 الخصوصية
               </button>
               <button
                 type="button"
                 onClick={() => setActivePublicDoc('terms')}
-                className="hover:text-[#101318] dark:hover:text-[#F5F5F5] transition-colors"
+                className="hover:text-[#101318] dark:hover:text-[#FFFFFF] transition-colors"
               >
                 الشروط
               </button>
               <button
                 type="button"
-                onClick={() => handleNavigate('rankings')}
-                className="hover:text-[#101318] dark:hover:text-[#F5F5F5] transition-colors"
-              >
-                ترتيب الأنميات
-              </button>
-              <button
-                type="button"
                 onClick={() => handleNavigate('admin')}
-                className="text-[#9A721E] dark:text-[#D4AF65] hover:underline transition-colors font-semibold"
+                className="text-[#9A721E] dark:text-[#D4AF37] hover:underline transition-colors font-semibold"
               >
                 لوحة الإدارة
               </button>
@@ -1117,30 +1228,40 @@ export default function App() {
         </footer>
 
         {activePublicDoc && (
-          <PublicInfoModal
-            docType={activePublicDoc}
-            siteContent={siteContent}
-            onClose={() => setActivePublicDoc(null)}
-          />
+          <Suspense fallback={null}>
+            <PublicInfoModal
+              docType={activePublicDoc}
+              siteContent={siteContent}
+              onClose={() => setActivePublicDoc(null)}
+            />
+          </Suspense>
         )}
 
         <AnimatePresence>
           {homeInspectedAnime && (
-            <AnimeDetailModal
-              anime={homeInspectedAnime}
-              selected={wishlistIds.includes(homeInspectedAnime.id)}
-              communityPick={homeInspectedPick}
-              relatedAnime={homeRelatedAnime}
-              onToggle={handleToggleWishlist}
-              onSelectAnime={(nextAnime) => setHomeInspectedAnime(nextAnime)}
-              onAnimeEnriched={(enriched) => {
-                setHomeInspectedAnime((curr) => (curr && curr.id === enriched.id ? enriched : curr));
-                handleItemEnriched(enriched);
-              }}
-              onClose={() => setHomeInspectedAnime(null)}
-            />
+            <Suspense fallback={null}>
+              <AnimeDetailModal
+                anime={homeInspectedAnime}
+                selected={wishlistIds.includes(homeInspectedAnime.id)}
+                communityPick={homeInspectedPick}
+                relatedAnime={homeRelatedAnime}
+                onToggle={handleToggleWishlist}
+                onSelectAnime={(nextAnime) => setHomeInspectedAnime(nextAnime)}
+                onAnimeEnriched={(enriched) => {
+                  setHomeInspectedAnime((curr) => (curr && curr.id === enriched.id ? enriched : curr));
+                  handleItemEnriched(enriched);
+                }}
+                onClose={() => setHomeInspectedAnime(null)}
+              />
+            </Suspense>
           )}
         </AnimatePresence>
+        <FloatingBottomNav
+          currentView={view}
+          isSearchActive={searchNavActive}
+          onNavigate={handleNavigate}
+          onOpenSearch={handleOpenSearch}
+        />
       </div>
     </MotionConfig>
   );

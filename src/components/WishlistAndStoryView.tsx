@@ -3,6 +3,7 @@ import {
   ArrowUp,
   Check,
   Copy,
+  Crown,
   Download,
   Image as ImageIcon,
   Share2,
@@ -49,12 +50,12 @@ const THEME_PRESETS: Array<{
   {
     id: 'gold',
     label: 'إطار ذهبي',
-    swatchClass: 'bg-gradient-to-br from-[#D4AF65] via-[#6E5624] to-[#14161D]',
+    swatchClass: 'bg-gradient-to-br from-[#D4AF37] via-[#6E5624] to-[#14161D]',
   },
   {
     id: 'obsidian',
     label: 'أوبسيديان',
-    swatchClass: 'bg-gradient-to-br from-[#343B4B] via-[#1B1F27] to-[#101318]',
+    swatchClass: 'bg-gradient-to-br from-[#343B4B] via-[#1E222B] to-[#101318]',
   },
 ];
 
@@ -187,14 +188,14 @@ export function WishlistAndStoryView({
       {/* Header */}
       <div className="flex flex-col gap-4 border-b border-[#101318]/10 dark:border-white/[0.08] pb-6 md:flex-row md:items-end md:justify-between">
         <div className="space-y-1.5">
-          <div className="flex items-center gap-3 text-xs font-semibold text-[#9A721E] dark:text-[#D4AF65]">
-            <span aria-hidden="true" className="h-[1px] w-6 bg-[#9A721E]/75 dark:bg-[#D4AF65]/80" />
+          <div className="flex items-center gap-2.5 text-xs font-bold text-[#9A721E] dark:text-[#D4AF37]">
+            <Crown className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
             <span>استوديو القائمة والتصميم</span>
           </div>
-          <h2 className="font-display text-2xl font-bold text-[#101318] dark:text-[#F5F5F5] sm:text-3xl">
+          <h2 className="font-display text-2xl font-extrabold text-[#101318] dark:text-[#FFFFFF] sm:text-3xl">
             قائمتي للموسم ({seasonOption.labelAr})
           </h2>
-          <p className="text-sm text-[#4B5563] dark:text-[#BEBBB5]">
+          <p className="text-sm text-[#434956] dark:text-[#D4D2CD]">
             تُحفظ اختياراتك تلقائيًا لكل موسم وتُسجل بشكل مجهول تمامًا في إحصائيات مجتمع أوتاكو في القمة.
           </p>
         </div>
@@ -207,7 +208,7 @@ export function WishlistAndStoryView({
             id="wishlist-season-select"
             value={seasonOption.key}
             onChange={(e) => onSelectSeason(e.target.value)}
-            className="rounded-lg border border-[#101318]/15 bg-white px-3.5 py-2.5 text-sm font-medium text-[#101318] dark:border-white/15 dark:bg-[#181B22] dark:text-[#F5F5F5] min-h-[44px]"
+            className="rounded-lg border border-[#101318]/15 bg-white px-3.5 py-2.5 text-sm font-medium text-[#101318] dark:border-white/15 dark:bg-[#1E222B] dark:text-[#FFFFFF] min-h-[44px]"
           >
             {seasons.map((s) => (
               <option key={s.key} value={s.key}>
@@ -220,7 +221,7 @@ export function WishlistAndStoryView({
             <button
               type="button"
               onClick={onClearAll}
-              className="inline-flex items-center gap-2 rounded-lg border border-[#E60066]/40 bg-white px-4 py-2.5 text-sm font-medium text-[#C80058] transition-colors hover:bg-[#E60066]/10 dark:bg-[#181B22] dark:text-[#FF1A75] min-h-[44px]"
+              className="inline-flex items-center gap-2 rounded-lg border border-[#E60066]/40 bg-white px-4 py-2.5 text-sm font-medium text-[#E60066] transition-colors hover:bg-[#E60066]/10 dark:bg-[#1E222B] dark:text-[#FF1A75] min-h-[44px]"
             >
               <Trash2 className="h-4 w-4" />
               <span>مسح القائمة بالكامل</span>
@@ -230,11 +231,11 @@ export function WishlistAndStoryView({
       </div>
 
       {wishlistItems.length === 0 ? (
-        <div className="rounded-2xl border border-[#101318]/10 bg-white dark:border-white/[0.09] dark:bg-[#181B22] surface-elevated px-6 py-16 text-center space-y-5">
-          <p className="font-display text-xl font-bold text-[#101318] dark:text-[#F5F5F5]">
+        <div className="rounded-2xl border border-[#101318]/10 bg-white dark:border-white/[0.08] dark:bg-[#1E222B] surface-elevated px-6 py-16 text-center space-y-5">
+          <p className="font-display text-xl font-bold text-[#101318] dark:text-[#FFFFFF]">
             لسه مفيش أنميات في قائمتك.. ابدأ اكتشاف أنميات الموسم!
           </p>
-          <p className="mx-auto max-w-md text-sm text-[#4B5563] dark:text-[#BEBBB5]">
+          <p className="mx-auto max-w-md text-sm text-[#434956] dark:text-[#D4D2CD]">
             اختر الأنميات التي تخطط لمتابعتها في {seasonOption.labelAr} لتظهر هنا وتتمكن من إنشاء صورة الستوري الخاصة بك.
           </p>
           <button
@@ -250,16 +251,16 @@ export function WishlistAndStoryView({
           {/* Reorderable List */}
           <div className="space-y-4 lg:col-span-6">
             <div className="flex items-center justify-between">
-              <h3 className="font-display text-lg font-bold text-[#101318] dark:text-[#F5F5F5]">
+              <h3 className="font-display text-lg font-bold text-[#101318] dark:text-[#FFFFFF]">
                 الأعمال المختارة{' '}
-                <span className="font-mono-nums text-[#9A721E] dark:text-[#D4AF65]">
+                <span className="font-mono-nums text-[#9A721E] dark:text-[#D4AF37]">
                   ({wishlistItems.length})
                 </span>
               </h3>
               <button
                 type="button"
                 onClick={onExploreClick}
-                className="inline-flex min-h-[44px] sm:min-h-0 items-center text-xs font-semibold text-[#9A721E] dark:text-[#D4AF65] hover:underline"
+                className="inline-flex min-h-[44px] sm:min-h-0 items-center text-xs font-semibold text-[#9A721E] dark:text-[#F2D27A] hover:underline"
               >
                 + إضافة أنميات أخرى
               </button>
@@ -271,13 +272,13 @@ export function WishlistAndStoryView({
                 return (
                   <div
                     key={item.id}
-                    className="flex items-center gap-3.5 rounded-xl border border-[#101318]/10 bg-white p-3 transition-colors hover:border-[#101318]/25 dark:border-white/[0.09] dark:bg-[#1E222B] dark:hover:border-white/20"
+                    className="flex items-center gap-3.5 rounded-xl border border-[#101318]/10 bg-white p-3 transition-colors hover:border-[#101318]/25 dark:border-white/[0.08] dark:bg-[#252A35] dark:hover:border-white/20"
                   >
-                    <span className="font-mono-nums w-6 text-center text-sm font-bold text-[#9A721E] dark:text-[#D4AF65]">
+                    <span className="font-mono-nums w-6 text-center text-sm font-bold text-[#9A721E] dark:text-[#D4AF37]">
                       {idx + 1}
                     </span>
 
-                    <div className="h-16 w-12 shrink-0 overflow-hidden rounded-lg bg-[#EFF1F5] dark:bg-[#101318]">
+                    <div className="h-16 w-12 shrink-0 overflow-hidden rounded-lg bg-[#EBEEF3] dark:bg-[#101318]">
                       {item.coverImage && (
                         <img
                           src={item.coverImage}
@@ -291,15 +292,15 @@ export function WishlistAndStoryView({
                     </div>
 
                     <div className="min-w-0 flex-1">
-                      <p className="font-display text-sm font-bold text-[#101318] dark:text-[#F5F5F5] truncate">
+                      <p className="font-display text-sm font-bold text-[#101318] dark:text-[#FFFFFF] truncate">
                         {primary}
                       </p>
                       {secondary && (
-                        <p className="text-xs text-[#4B5563] dark:text-[#BEBBB5] truncate" dir="ltr">
+                        <p className="text-xs text-[#646B7A] dark:text-[#D4D2CD] truncate" dir="ltr">
                           {secondary}
                         </p>
                       )}
-                      <p className="mt-0.5 text-[11px] text-[#6B7280] dark:text-[#BEBBB5]/80 truncate">
+                      <p className="mt-0.5 text-[11px] text-[#646B7A] dark:text-[#9297A2] truncate">
                         {item.studios[0] || 'استوديو غير معلن'}
                       </p>
                     </div>
@@ -310,7 +311,7 @@ export function WishlistAndStoryView({
                         onClick={() => onMoveItem(idx, 'up')}
                         disabled={idx === 0}
                         aria-label={`تحريك ${primary} لأعلى`}
-                        className="inline-flex items-center justify-center rounded-lg border border-[#101318]/10 bg-[#F6F7F9] p-2 text-[#4B5563] transition-colors hover:text-[#101318] dark:border-white/10 dark:bg-[#181B22] dark:text-[#BEBBB5] dark:hover:text-[#F5F5F5] disabled:opacity-30 min-h-[44px] min-w-[44px] sm:min-h-[38px] sm:min-w-[38px]"
+                        className="inline-flex items-center justify-center rounded-lg border border-[#101318]/10 bg-[#F5F6F8] p-2 text-[#434956] transition-colors hover:text-[#101318] dark:border-white/10 dark:bg-[#1E222B] dark:text-[#D4D2CD] dark:hover:text-[#FFFFFF] disabled:opacity-30 min-h-[44px] min-w-[44px] sm:min-h-[38px] sm:min-w-[38px]"
                       >
                         <ArrowUp className="h-4 w-4" />
                       </button>
@@ -319,7 +320,7 @@ export function WishlistAndStoryView({
                         onClick={() => onMoveItem(idx, 'down')}
                         disabled={idx === wishlistItems.length - 1}
                         aria-label={`تحريك ${primary} لأسفل`}
-                        className="inline-flex items-center justify-center rounded-lg border border-[#101318]/10 bg-[#F6F7F9] p-2 text-[#4B5563] transition-colors hover:text-[#101318] dark:border-white/10 dark:bg-[#181B22] dark:text-[#BEBBB5] dark:hover:text-[#F5F5F5] disabled:opacity-30 min-h-[44px] min-w-[44px] sm:min-h-[38px] sm:min-w-[38px]"
+                        className="inline-flex items-center justify-center rounded-lg border border-[#101318]/10 bg-[#F5F6F8] p-2 text-[#434956] transition-colors hover:text-[#101318] dark:border-white/10 dark:bg-[#1E222B] dark:text-[#D4D2CD] dark:hover:text-[#FFFFFF] disabled:opacity-30 min-h-[44px] min-w-[44px] sm:min-h-[38px] sm:min-w-[38px]"
                       >
                         <ArrowDown className="h-4 w-4" />
                       </button>
@@ -327,7 +328,7 @@ export function WishlistAndStoryView({
                         type="button"
                         onClick={() => onRemoveItem(item.id)}
                         aria-label={`حذف ${primary} من القائمة`}
-                        className="inline-flex items-center justify-center rounded-lg border border-[#101318]/10 bg-[#F6F7F9] p-2 text-[#4B5563] transition-colors hover:border-[#E60066]/50 hover:text-[#C80058] dark:border-white/10 dark:bg-[#181B22] dark:text-[#BEBBB5] dark:hover:text-[#FF1A75] min-h-[44px] min-w-[44px] sm:min-h-[38px] sm:min-w-[38px]"
+                        className="inline-flex items-center justify-center rounded-lg border border-[#101318]/10 bg-[#F5F6F8] p-2 text-[#434956] transition-colors hover:border-[#E60066]/50 hover:text-[#E60066] dark:border-white/10 dark:bg-[#1E222B] dark:text-[#D4D2CD] dark:hover:text-[#FF1A75] min-h-[44px] min-w-[44px] sm:min-h-[38px] sm:min-w-[38px]"
                       >
                         <Trash2 className="h-4 w-4" />
                       </button>
@@ -339,14 +340,14 @@ export function WishlistAndStoryView({
           </div>
 
           {/* Story Image Studio */}
-          <div className="rounded-2xl border border-[#101318]/10 bg-white dark:border-white/[0.09] dark:bg-[#181B22] surface-elevated p-5 sm:p-6 space-y-6 lg:col-span-6">
+          <div className="rounded-2xl border border-[#101318]/10 bg-white dark:border-white/[0.08] dark:bg-[#1E222B] surface-elevated p-5 sm:p-6 space-y-6 lg:col-span-6">
             <div className="space-y-1">
-              <h3 className="font-display text-xl font-bold text-[#101318] dark:text-[#F5F5F5]">
+              <h3 className="font-display text-xl font-bold text-[#101318] dark:text-[#FFFFFF]">
                 شارك اختياراتك للموسم الجديد
               </h3>
-              <p className="text-xs text-[#4B5563] dark:text-[#BEBBB5]">
+              <p className="text-xs text-[#646B7A] dark:text-[#9297A2]">
                 تصميم مخصص بمقاس{' '}
-                <span dir="ltr" className="font-mono-nums text-[#101318] dark:text-[#F5F5F5]">
+                <span dir="ltr" className="font-mono-nums text-[#101318] dark:text-[#FFFFFF]">
                   1080 × 1920 (9:16)
                 </span>{' '}
                 مناسب لقصص إنستغرام وفيسبوك.
@@ -355,7 +356,7 @@ export function WishlistAndStoryView({
 
             {/* Tactile Theme Swatches */}
             <div className="space-y-2">
-              <span className="block text-xs font-medium text-[#4B5563] dark:text-[#BEBBB5]">
+              <span className="block text-xs font-medium text-[#646B7A] dark:text-[#D4D2CD]">
                 خلفية التصميم
               </span>
               <div className="grid grid-cols-3 gap-2.5" role="radiogroup" aria-label="خلفية التصميم">
@@ -370,8 +371,8 @@ export function WishlistAndStoryView({
                       onClick={() => setBackgroundTheme(preset.id)}
                       className={`flex min-h-[44px] items-center gap-2.5 rounded-xl border p-2.5 text-right transition-all duration-150 ${
                         active
-                          ? 'border-[#9A721E] bg-[#F6F7F9] text-[#101318] ring-1 ring-[#9A721E]/40 dark:border-[#D4AF65] dark:bg-[#101318] dark:text-[#F5F5F5] dark:ring-[#D4AF65]/50'
-                          : 'border-[#101318]/10 bg-[#F6F7F9]/60 text-[#4B5563] hover:border-[#101318]/25 dark:border-white/10 dark:bg-[#101318]/60 dark:text-[#BEBBB5] dark:hover:border-white/25'
+                          ? 'border-[#9A721E] bg-[#F5F6F8] text-[#101318] ring-1 ring-[#9A721E]/40 dark:border-[#D4AF37] dark:bg-[#252A35] dark:text-[#FFFFFF] dark:ring-[#D4AF37]/50'
+                          : 'border-[#101318]/10 bg-[#F5F6F8]/60 text-[#434956] hover:border-[#101318]/25 dark:border-white/10 dark:bg-[#101318]/60 dark:text-[#D4D2CD] dark:hover:border-white/25'
                       }`}
                     >
                       <span
@@ -387,11 +388,11 @@ export function WishlistAndStoryView({
 
             {/* Segmented Layout Mode */}
             <div className="space-y-2">
-              <span className="block text-xs font-medium text-[#4B5563] dark:text-[#BEBBB5]">
+              <span className="block text-xs font-medium text-[#646B7A] dark:text-[#D4D2CD]">
                 توزيع البوسترات
               </span>
               <div
-                className="grid grid-cols-3 gap-1.5 rounded-xl border border-[#101318]/10 bg-[#F6F7F9] dark:border-white/10 dark:bg-[#101318] p-1"
+                className="grid grid-cols-3 gap-1.5 rounded-xl border border-[#101318]/10 bg-[#F5F6F8] dark:border-white/10 dark:bg-[#101318] p-1"
                 role="radiogroup"
                 aria-label="توزيع البوسترات"
               >
@@ -407,7 +408,7 @@ export function WishlistAndStoryView({
                       className={`rounded-lg px-3 py-2 text-xs font-semibold transition-colors min-h-[44px] sm:min-h-[38px] ${
                         active
                           ? 'bg-[#E60066] text-white'
-                          : 'text-[#4B5563] hover:text-[#101318] dark:text-[#BEBBB5] dark:hover:text-[#F5F5F5]'
+                          : 'text-[#434956] hover:text-[#101318] dark:text-[#D4D2CD] dark:hover:text-[#FFFFFF]'
                       }`}
                     >
                       {preset.label}
@@ -417,8 +418,8 @@ export function WishlistAndStoryView({
               </div>
             </div>
 
-            <div className="flex flex-wrap items-center gap-5 text-sm text-[#101318] dark:text-[#F5F5F5]">
-              <label className="inline-flex items-center gap-2 cursor-pointer">
+            <div className="flex flex-wrap items-center gap-5 text-sm text-[#101318] dark:text-[#FFFFFF]">
+              <label className="inline-flex min-h-[44px] sm:min-h-0 items-center gap-2 cursor-pointer">
                 <input
                   type="checkbox"
                   checked={showTitles}
@@ -428,7 +429,7 @@ export function WishlistAndStoryView({
                 <span>إظهار أسماء الأنميات</span>
               </label>
 
-              <label className="inline-flex items-center gap-2 cursor-pointer">
+              <label className="inline-flex min-h-[44px] sm:min-h-0 items-center gap-2 cursor-pointer">
                 <input
                   type="checkbox"
                   checked={showCount}
@@ -443,7 +444,7 @@ export function WishlistAndStoryView({
               <div className="space-y-1.5">
                 <label
                   htmlFor="story-max-items"
-                  className="block text-xs font-medium text-[#9A721E] dark:text-[#D4AF65]"
+                  className="block text-xs font-medium text-[#9A721E] dark:text-[#D4AF37]"
                 >
                   لديك {wishlistItems.length} عملًا — اختر عدد البوسترات الظاهرة في الصورة للحفاظ على الوضوح:
                 </label>
@@ -454,7 +455,7 @@ export function WishlistAndStoryView({
                     const v = e.target.value;
                     setMaxItemsCap(v === 'all' ? 'all' : (Number(v) as 9 | 12));
                   }}
-                  className="w-full rounded-lg border border-[#101318]/15 bg-[#F6F7F9] px-3 py-2 text-sm text-[#101318] dark:border-white/15 dark:bg-[#101318] dark:text-[#F5F5F5] min-h-[42px]"
+                  className="w-full rounded-lg border border-[#101318]/15 bg-[#F5F6F8] px-3 py-2 text-sm text-[#101318] dark:border-white/15 dark:bg-[#101318] dark:text-[#FFFFFF] min-h-[44px]"
                 >
                   <option value="all">جميع الاختيارات ({wishlistItems.length})</option>
                   <option value="12">أول 12 عملًا (توازن مثالي)</option>
@@ -463,13 +464,13 @@ export function WishlistAndStoryView({
               </div>
             )}
 
-            <div className="rounded-xl border border-[#9A721E]/30 bg-[#9A721E]/5 p-4 space-y-3">
+            <div className="rounded-xl border border-[#9A721E]/35 bg-[#FAF6EB] dark:border-[#D4AF37]/30 dark:bg-[#252A35] p-4 space-y-3">
               <div className="space-y-0.5">
-                <h4 className="font-display text-sm font-bold text-[#101318] dark:text-[#F5F5F5]">
+                <h4 className="font-display text-sm font-bold text-[#101318] dark:text-[#FFFFFF]">
                   تسجيل وتثبيت تصويتك للمجتمع
                 </h4>
-                <p className="text-[11px] text-[#4B5563] dark:text-[#BEBBB5]">
-                  سجل اختياراتك رسمياً في إحصائيات موسم {seasonOption.labelAr} (تصويت آمن وموثق مرة واحدة لكل موسم).
+                <p className="text-[11px] text-[#646B7A] dark:text-[#D4D2CD]">
+                  سجل اختياراتك رسميًا في إحصائيات موسم {seasonOption.labelAr} (تصويت آمن وموثق مرة واحدة لكل موسم).
                 </p>
               </div>
 
@@ -477,10 +478,10 @@ export function WishlistAndStoryView({
                 type="button"
                 onClick={onRegisterVote}
                 disabled={hasVoted || wishlistItems.length === 0}
-                className={`flex w-full items-center justify-center gap-2 rounded-lg px-4 py-2.5 text-xs sm:text-sm font-bold transition-all duration-150 min-h-[42px] ${
+                className={`flex w-full items-center justify-center gap-2 rounded-lg px-4 py-2.5 text-xs sm:text-sm font-bold transition-all duration-150 min-h-[44px] ${
                   hasVoted
-                    ? 'bg-emerald-600/20 text-emerald-700 dark:text-emerald-400 border border-emerald-500/40 cursor-default'
-                    : 'bg-[#9A721E] text-white hover:bg-[#B38524] shadow-md active:scale-[0.98]'
+                    ? 'bg-emerald-600/20 text-emerald-700 dark:text-emerald-300 border border-emerald-500/40 cursor-default'
+                    : 'bg-[#D4AF37] text-[#101318] hover:bg-[#F2D27A] shadow-md active:scale-[0.98]'
                 }`}
               >
                 {hasVoted ? (
@@ -491,7 +492,7 @@ export function WishlistAndStoryView({
                 ) : (
                   <>
                     <ShieldCheck className="h-4 w-4" />
-                    <span>تثبيت وتسجيل التصويت رسمياً</span>
+                    <span>تثبيت وتسجيل التصويت رسميًا</span>
                   </>
                 )}
               </button>
@@ -508,7 +509,7 @@ export function WishlistAndStoryView({
             </button>
 
             {genError && (
-              <p className="rounded-lg border border-[#E60066]/40 bg-[#E60066]/10 px-4 py-2.5 text-xs text-[#C80058] dark:text-[#FF1A75]">
+              <p className="rounded-lg border border-[#E60066]/40 bg-[#E60066]/10 px-4 py-2.5 text-xs text-[#E60066] dark:text-[#FF1A75]">
                 {genError}
               </p>
             )}
@@ -518,12 +519,12 @@ export function WishlistAndStoryView({
                 className="space-y-5 border-t border-[#101318]/10 dark:border-white/[0.08] pt-5"
                 data-testid="story-ready-panel"
               >
-                <p className="text-center font-display text-sm font-bold text-[#9A721E] dark:text-[#D4AF65]">
+                <p className="text-center font-display text-sm font-bold text-[#9A721E] dark:text-[#F2D27A]">
                   قائمتك جاهزة! شارك اختياراتك وخلي أصحابك يعرفوا أنت مستني إيه الموسم ده.
                 </p>
 
                 <div className="rounded-2xl border border-[#101318]/10 dark:border-white/[0.08] studio-stage p-5">
-                  <div className="mx-auto max-w-[300px] overflow-hidden rounded-xl border border-[#9A721E]/35 dark:border-[#D4AF65]/30 bg-[#101318] shadow-[0_24px_60px_-15px_rgba(16,19,24,0.35)] dark:shadow-[0_24px_60px_-15px_rgba(0,0,0,0.9)]">
+                  <div className="mx-auto max-w-[300px] overflow-hidden rounded-xl border border-[#9A721E]/35 dark:border-[#D4AF37]/30 bg-[#101318] shadow-[0_24px_60px_-15px_rgba(16,19,24,0.35)] dark:shadow-[0_24px_60px_-15px_rgba(0,0,0,0.9)]">
                     <img
                       src={generatedUrl}
                       alt="معاينة صورة قائمتك 1080x1920"
@@ -546,7 +547,7 @@ export function WishlistAndStoryView({
                     <button
                       type="button"
                       onClick={handleNativeShare}
-                      className="inline-flex items-center justify-center gap-2 rounded-lg border border-[#9A721E]/60 bg-[#F6F7F9] px-4 py-2.5 text-sm font-bold text-[#9A721E] hover:bg-[#9A721E]/10 dark:border-[#D4AF65]/60 dark:bg-[#101318] dark:text-[#D4AF65] dark:hover:bg-[#D4AF65]/10 min-h-[44px]"
+                      className="inline-flex items-center justify-center gap-2 rounded-lg border border-[#9A721E]/60 bg-[#F5F6F8] px-4 py-2.5 text-sm font-bold text-[#9A721E] hover:bg-[#9A721E]/10 dark:border-[#D4AF37]/60 dark:bg-[#252A35] dark:text-[#F2D27A] dark:hover:bg-[#D4AF37]/10 min-h-[44px]"
                     >
                       <Share2 className="h-4 w-4" />
                       <span>مشاركة مباشرة</span>
@@ -556,10 +557,10 @@ export function WishlistAndStoryView({
                   <button
                     type="button"
                     onClick={() => handleCopy('link')}
-                    className="inline-flex items-center justify-center gap-2 rounded-lg border border-[#101318]/15 bg-[#F6F7F9] px-4 py-2.5 text-sm font-medium text-[#101318] hover:border-[#101318]/35 dark:border-white/15 dark:bg-[#101318] dark:text-[#F5F5F5] dark:hover:border-white/30 min-h-[44px]"
+                    className="inline-flex items-center justify-center gap-2 rounded-lg border border-[#101318]/15 bg-[#F5F6F8] px-4 py-2.5 text-sm font-medium text-[#101318] hover:border-[#101318]/35 dark:border-white/15 dark:bg-[#252A35] dark:text-[#FFFFFF] dark:hover:border-white/30 min-h-[44px]"
                   >
                     {copiedState === 'link' ? (
-                      <Check className="h-4 w-4 text-[#9A721E] dark:text-[#D4AF65]" />
+                      <Check className="h-4 w-4 text-[#9A721E] dark:text-[#D4AF37]" />
                     ) : (
                       <Copy className="h-4 w-4" />
                     )}
@@ -569,10 +570,10 @@ export function WishlistAndStoryView({
                   <button
                     type="button"
                     onClick={() => handleCopy('text')}
-                    className="inline-flex items-center justify-center gap-2 rounded-lg border border-[#101318]/15 bg-[#F6F7F9] px-4 py-2.5 text-sm font-medium text-[#101318] hover:border-[#101318]/35 dark:border-white/15 dark:bg-[#101318] dark:text-[#F5F5F5] dark:hover:border-white/30 min-h-[44px]"
+                    className="inline-flex items-center justify-center gap-2 rounded-lg border border-[#101318]/15 bg-[#F5F6F8] px-4 py-2.5 text-sm font-medium text-[#101318] hover:border-[#101318]/35 dark:border-white/15 dark:bg-[#252A35] dark:text-[#FFFFFF] dark:hover:border-white/30 min-h-[44px]"
                   >
                     {copiedState === 'text' ? (
-                      <Check className="h-4 w-4 text-[#9A721E] dark:text-[#D4AF65]" />
+                      <Check className="h-4 w-4 text-[#9A721E] dark:text-[#D4AF37]" />
                     ) : (
                       <Copy className="h-4 w-4" />
                     )}
@@ -581,7 +582,7 @@ export function WishlistAndStoryView({
                 </div>
 
                 {shareNote && (
-                  <p className="text-xs text-[#4B5563] dark:text-[#BEBBB5] text-center">
+                  <p className="text-xs text-[#646B7A] dark:text-[#9297A2] text-center">
                     {shareNote}
                   </p>
                 )}

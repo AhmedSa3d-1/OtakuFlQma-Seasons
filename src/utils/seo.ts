@@ -2,11 +2,12 @@ import type { AnimeItem, CommunityStats, SiteConfigSettings } from '../types/ani
 import { getDisplayTitle } from './animeFilter';
 import { parseSeasonKey, translateGenre, type SeasonOption } from './season';
 
-export type PublicAppView = 'home' | 'explore' | 'wishlist' | 'rankings' | 'about' | 'admin';
+export type PublicAppView = 'home' | 'explore' | 'schedule' | 'wishlist' | 'rankings' | 'about' | 'admin';
 
 const VALID_VIEWS = new Set<PublicAppView>([
   'home',
   'explore',
+  'schedule',
   'wishlist',
   'rankings',
   'about',
@@ -54,6 +55,7 @@ export function syncUrlQueryParams(params: {
   seasonKey: string;
   activeSeasonKey?: string;
   animeId?: number | null;
+  historyMode?: 'replace' | 'push';
 }): void {
   if (typeof window === 'undefined' || !window.history?.replaceState) return;
   try {
@@ -73,6 +75,7 @@ export function syncUrlQueryParams(params: {
       hasPicks ||
       (params.activeSeasonKey && params.seasonKey !== params.activeSeasonKey) ||
       params.view === 'explore' ||
+      params.view === 'schedule' ||
       params.view === 'rankings' ||
       params.view === 'wishlist'
     ) {
@@ -90,7 +93,11 @@ export function syncUrlQueryParams(params: {
     const nextRelative = `${url.pathname}${url.search}${url.hash}`;
     const currentRelative = `${window.location.pathname}${window.location.search}${window.location.hash}`;
     if (nextRelative !== currentRelative) {
-      window.history.replaceState(null, '', nextRelative);
+      if (params.historyMode === 'push' && typeof window.history.pushState === 'function') {
+        window.history.pushState(null, '', nextRelative);
+      } else {
+        window.history.replaceState(null, '', nextRelative);
+      }
     }
   } catch {
     // Ignore history API restrictions
@@ -149,7 +156,7 @@ export function buildViewSeoMetadata(params: {
     canonicalObj.searchParams.set('anime', String(inspectedAnime.id));
   } else if (view !== 'home') {
     canonicalObj.searchParams.set('view', view);
-    if (view === 'explore' || view === 'rankings') {
+    if (view === 'explore' || view === 'schedule' || view === 'rankings') {
       canonicalObj.searchParams.set('season', seasonOption.key);
     }
   }
@@ -243,6 +250,26 @@ export function buildViewSeoMetadata(params: {
       },
     };
     return { title, description, canonicalUrl, ogImage: defaultImage, jsonLd };
+  }
+
+  if (view === 'schedule') {
+    const visibleItems = seasonItems.filter((i) => !i.hidden);
+    const title = `جدول بث أنميات ${seasonOption.labelAr} الأسبوعي – OtakuFlQma`;
+    const description = `تابع مواعيد البث الأسبوعية لجميع أنميات ${seasonOption.labelAr} (${visibleItems.length} عمل) مرتبة حسب أيام الأسبوع وتوقيت العرض.`;
+    return {
+      title,
+      description,
+      canonicalUrl,
+      ogImage: defaultImage,
+      jsonLd: {
+        '@context': 'https://schema.org',
+        '@type': 'WebPage',
+        name: title,
+        description,
+        url: canonicalUrl,
+        inLanguage: 'ar',
+      },
+    };
   }
 
   if (view === 'wishlist') {

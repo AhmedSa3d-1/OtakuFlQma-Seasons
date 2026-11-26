@@ -39,28 +39,28 @@ export function CountdownTimer({ seasonKey, seasonLabelAr }: CountdownTimerProps
   return (
     <div
       data-testid="hero-countdown-timer"
-      className="max-w-xl rounded-2xl border border-[#101318]/12 bg-white/85 p-4 backdrop-blur-sm dark:border-white/[0.1] dark:bg-[#181B22]/90 surface-elevated transition-colors duration-200"
+      className="max-w-xl rounded-2xl border border-[#101318]/12 bg-white/90 p-4 backdrop-blur-sm dark:border-white/[0.08] dark:bg-[#1E222B]/95 surface-elevated transition-colors duration-200"
     >
       <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#101318]/10 pb-3 dark:border-white/[0.08]">
         <div className="flex items-center gap-2">
-          <Clock className="h-4 w-4 text-[#E60066]" />
-          <span className="text-xs font-bold text-[#101318] dark:text-[#F5F5F5] sm:text-sm">
+          <Clock className="h-4 w-4 text-[#E60066]" aria-hidden="true" />
+          <span className="text-xs font-bold text-[#101318] dark:text-[#FFFFFF] sm:text-sm">
             العد التنازلي لبداية {seasonLabelAr}
           </span>
         </div>
 
-        <div className="flex items-center gap-1.5 text-xs font-semibold text-[#9A721E] dark:text-[#D4AF65]">
-          <Calendar className="h-3.5 w-3.5" />
+        <div className="flex items-center gap-1.5 text-xs font-semibold text-[#9A721E] dark:text-[#D4AF37]">
+          <Calendar className="h-3.5 w-3.5" aria-hidden="true" />
           <span>{releaseDateLabel}</span>
         </div>
       </div>
 
       {parts.isLive ? (
         <div className="flex items-center justify-between gap-3 pt-3">
-          <p className="text-sm font-bold text-[#101318] dark:text-[#F5F5F5]">
+          <p className="text-sm font-bold text-[#101318] dark:text-[#FFFFFF]">
             بدأ عرض موسم {seasonLabelAr} بالفعل!
           </p>
-          <span className="text-xs font-semibold text-[#E60066]">موسم جارٍ</span>
+          <span className="text-xs font-bold text-[#E60066] dark:text-[#FF1A75]">موسم جارٍ</span>
         </div>
       ) : (
         <div
@@ -74,21 +74,21 @@ export function CountdownTimer({ seasonKey, seasonLabelAr }: CountdownTimerProps
               key={unit.key}
               className={`flex flex-col items-center justify-center rounded-xl border px-2 py-2.5 text-center transition-colors ${
                 unit.accent
-                  ? 'border-[#E60066]/35 bg-[#E60066]/[0.07] dark:border-[#E60066]/40 dark:bg-[#E60066]/[0.12]'
-                  : 'border-[#101318]/10 bg-[#F6F7F9]/85 dark:border-white/[0.08] dark:bg-[#222630]/80'
+                  ? 'border-[#E60066]/40 bg-[#E60066]/[0.08] dark:border-[#E60066]/45 dark:bg-[#E60066]/[0.14]'
+                  : 'border-[#101318]/10 bg-[#F5F6F8] dark:border-white/[0.08] dark:bg-[#252A35]'
               }`}
             >
               <span
                 dir="ltr"
                 className={`font-mono-nums text-xl font-extrabold leading-none tabular-nums sm:text-2xl ${
                   unit.accent
-                    ? 'text-[#E60066] dark:text-[#FF4D94]'
-                    : 'text-[#101318] dark:text-[#F5F5F5]'
+                    ? 'text-[#E60066] dark:text-[#FF1A75]'
+                    : 'text-[#101318] dark:text-[#FFFFFF]'
                 }`}
               >
                 {unit.value}
               </span>
-              <span className="mt-1.5 text-[11px] font-semibold text-[#4B5563] dark:text-[#A5A7AE]">
+              <span className="mt-1.5 text-[11px] font-semibold text-[#646B7A] dark:text-[#9297A2]">
                 {unit.label}
               </span>
             </div>

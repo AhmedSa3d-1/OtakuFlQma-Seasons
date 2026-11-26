@@ -38,18 +38,18 @@ export function PublicInfoModal({ docType, siteContent, onClose }: PublicInfoMod
       aria-modal="true"
       aria-labelledby="public-doc-title"
       onClick={onClose}
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4 backdrop-blur-sm"
+      className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4 backdrop-blur-sm"
     >
       <div
         ref={modalRef}
         tabIndex={-1}
         onClick={(e) => e.stopPropagation()}
-        className="w-full max-w-2xl max-h-[85vh] overflow-y-auto rounded-2xl border border-[#101318]/15 bg-white dark:border-white/15 dark:bg-[#181B22] surface-elevated p-6 space-y-5 focus:outline-none"
+        className="w-full max-w-2xl max-h-[85vh] overflow-y-auto rounded-2xl border border-[#101318]/15 bg-white dark:border-white/15 dark:bg-[#1E222B] surface-elevated p-6 space-y-5 focus:outline-none"
       >
         <div className="flex items-center justify-between gap-4 border-b border-[#101318]/10 dark:border-white/10 pb-4">
           <h3
             id="public-doc-title"
-            className="font-display text-xl font-bold text-[#101318] dark:text-[#F5F5F5]"
+            className="font-display text-xl font-bold text-[#101318] dark:text-[#FFFFFF]"
           >
             {title}
           </h3>
@@ -57,7 +57,7 @@ export function PublicInfoModal({ docType, siteContent, onClose }: PublicInfoMod
             type="button"
             onClick={onClose}
             aria-label="إغلاق"
-            className="flex h-11 w-11 sm:h-9 sm:w-9 items-center justify-center rounded-lg border border-[#101318]/15 text-[#4B5563] hover:text-[#101318] dark:border-white/15 dark:text-[#BEBBB5] dark:hover:text-[#F5F5F5]"
+            className="flex h-11 w-11 sm:h-9 sm:w-9 items-center justify-center rounded-lg border border-[#101318]/15 text-[#434956] hover:text-[#101318] dark:border-white/15 dark:text-[#D4D2CD] dark:hover:border-[#D4AF37] dark:hover:text-[#F2D27A]"
           >
             <X className="h-4 w-4" />
           </button>
@@ -66,7 +66,7 @@ export function PublicInfoModal({ docType, siteContent, onClose }: PublicInfoMod
         {docType === 'faq' ? (
           <div className="space-y-3">
             {faqItems.length === 0 ? (
-              <p className="text-sm text-[#4B5563] dark:text-[#BEBBB5]">
+              <p className="text-sm text-[#646B7A] dark:text-[#9297A2]">
                 لا توجد أسئلة مضافة بعد.
               </p>
             ) : (
@@ -75,23 +75,23 @@ export function PublicInfoModal({ docType, siteContent, onClose }: PublicInfoMod
                 return (
                   <div
                     key={idx}
-                    className="rounded-xl border border-[#101318]/10 dark:border-white/10 bg-[#F6F7F9] dark:bg-[#101318]"
+                    className="rounded-xl border border-[#101318]/10 dark:border-white/10 bg-[#F5F6F8] dark:bg-[#252A35]"
                   >
                     <button
                       type="button"
                       onClick={() => setOpenFaq(isOpen ? null : idx)}
                       aria-expanded={isOpen}
-                      className="flex min-h-[44px] w-full items-center justify-between gap-3 px-4 py-3.5 text-right text-sm font-bold text-[#101318] dark:text-[#F5F5F5]"
+                      className="flex min-h-[44px] w-full items-center justify-between gap-3 px-4 py-3.5 text-right text-sm font-bold text-[#101318] dark:text-[#FFFFFF]"
                     >
                       <span>{item.q}</span>
                       <ChevronDown
                         className={`h-4 w-4 shrink-0 transition-transform ${
-                          isOpen ? 'rotate-180 text-[#E60066]' : ''
+                          isOpen ? 'rotate-180 text-[#E60066] dark:text-[#FF1A75]' : ''
                         }`}
                       />
                     </button>
                     {isOpen && (
-                      <p className="border-t border-[#101318]/10 dark:border-white/10 px-4 py-3 text-sm leading-relaxed text-[#4B5563] dark:text-[#BEBBB5]">
+                      <p className="border-t border-[#101318]/10 dark:border-white/10 px-4 py-3 text-sm leading-relaxed text-[#434956] dark:text-[#D4D2CD]">
                         {item.a}
                       </p>
                     )}
@@ -101,7 +101,7 @@ export function PublicInfoModal({ docType, siteContent, onClose }: PublicInfoMod
             )}
           </div>
         ) : (
-          <p className="whitespace-pre-line text-sm leading-relaxed text-[#374151] dark:text-[#D6D3CD]">
+          <p className="whitespace-pre-line text-sm leading-relaxed text-[#434956] dark:text-[#D4D2CD]">
             {body}
           </p>
         )}

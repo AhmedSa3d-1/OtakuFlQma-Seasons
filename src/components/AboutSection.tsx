@@ -1,4 +1,4 @@
-import { ArrowLeft } from 'lucide-react';
+import { ArrowLeft, Crown } from 'lucide-react';
 import type { SiteContentData } from '../types/anime';
 
 interface AboutSectionProps {
@@ -11,7 +11,7 @@ const DEFAULT_PILLARS = [
     index: '01',
     title: 'استعراض منظم وموثوق',
     description:
-      'بيانات رسمية محدثة مباشرة من AniList مع تمييز واضح بين مواعيد العرض المؤكدة والتقديرية دون أي تواريخ مختلقة.',
+      'بيانات رسمية محدثة مباشرة من AniList وMyAnimeList مع تمييز واضح بين مواعيد العرض المؤكدة والتقديرية دون أي تواريخ مختلقة.',
   },
   {
     index: '02',
@@ -28,30 +28,30 @@ const DEFAULT_PILLARS = [
 ];
 
 export function AboutSection({ siteContent, onStartSelecting }: AboutSectionProps) {
-  const badge = siteContent?.aboutBadge || 'عن التجربة';
+  const badge = siteContent?.aboutBadge || 'OTAKUFLQMA — من القمة نتابع عالم الأنمي';
   const title = siteContent?.aboutTitle || 'اختار أنمياتك.. وشارك حماسك للموسم الجديد!';
   const description =
     siteContent?.aboutDescription ||
-    'منصة OtakuFlQma (أوتاكو في القمة) صُممت لتكون مساحة اجتماعية تفاعلية تجمع عشاق الأنمي قبل انطلاق كل موسم جديد، بعيدًا عن قوائم المشاهدة المعقدة أو إجبارك على إنشاء حساب.';
+    'منصة OtakuFlQma (أوتاكو في القمة) صُممت لتكون مساحة عربية تفاعلية تجمع عشاق الأنمي قبل انطلاق كل موسم جديد، بعيدًا عن قوائم المشاهدة المعقدة أو إجبارك على إنشاء حساب.';
   const pillars =
     siteContent?.aboutPillars && siteContent.aboutPillars.length > 0
       ? siteContent.aboutPillars
       : DEFAULT_PILLARS;
 
   return (
-    <section className="border-b border-[#101318]/10 bg-[#F6F7F9] dark:border-white/[0.08] dark:bg-[#101318] transition-colors duration-200">
+    <section className="border-b border-[#101318]/10 bg-[#F5F6F8] dark:border-white/[0.08] dark:bg-[#101318] transition-colors duration-200">
       <div className="mx-auto max-w-7xl px-4 py-16 sm:px-6 lg:px-8 lg:py-20">
         <div className="grid grid-cols-1 gap-12 lg:grid-cols-12 lg:items-start">
           {/* Editorial Narrative Column */}
           <div className="space-y-5 lg:col-span-5">
-            <div className="flex items-center gap-3 text-xs font-semibold text-[#9A721E] dark:text-[#D4AF65]">
-              <span aria-hidden="true" className="h-[1px] w-6 bg-[#9A721E]/75 dark:bg-[#D4AF65]/80" />
+            <div className="flex items-center gap-2.5 text-xs font-bold text-[#9A721E] dark:text-[#D4AF37]">
+              <Crown className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
               <span>{badge}</span>
             </div>
-            <h2 className="font-display text-2xl font-bold leading-snug text-[#101318] dark:text-[#F5F5F5] sm:text-3xl text-balance">
+            <h2 className="font-display text-2xl font-extrabold leading-snug text-[#101318] dark:text-[#FFFFFF] sm:text-3xl text-balance">
               {title}
             </h2>
-            <p className="text-sm leading-relaxed text-[#4B5563] dark:text-[#A5A7AE] sm:text-base">
+            <p className="text-sm leading-relaxed text-[#434956] dark:text-[#D4D2CD] sm:text-base">
               {description}
             </p>
             <div className="pt-1">
@@ -73,14 +73,14 @@ export function AboutSection({ siteContent, onStartSelecting }: AboutSectionProp
                 key={item.index}
                 className="group flex flex-col gap-3 py-6 sm:flex-row sm:items-baseline sm:gap-8"
               >
-                <span className="font-mono-nums text-lg font-bold text-[#9A721E] dark:text-[#D4AF65] shrink-0">
+                <span className="font-mono-nums text-lg font-bold text-[#9A721E] dark:text-[#D4AF37] shrink-0">
                   {item.index}
                 </span>
                 <div className="space-y-1.5">
-                  <h3 className="font-display text-base font-bold text-[#101318] dark:text-[#F5F5F5] transition-colors duration-150 group-hover:text-[#E60066] dark:group-hover:text-[#FF1A75]">
+                  <h3 className="font-display text-base font-bold text-[#101318] dark:text-[#FFFFFF] transition-colors duration-150 group-hover:text-[#E60066] dark:group-hover:text-[#FF1A75]">
                     {item.title}
                   </h3>
-                  <p className="text-sm leading-relaxed text-[#4B5563] dark:text-[#A5A7AE]">
+                  <p className="text-sm leading-relaxed text-[#434956] dark:text-[#9297A2]">
                     {item.description}
                   </p>
                 </div>

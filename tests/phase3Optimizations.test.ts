@@ -83,3 +83,19 @@ test('SEO metadata builder handles quotes and special characters safely', () => 
   assert.strictEqual(seo.jsonLd['@type'], 'TVSeries');
 });
 
+test('parseAppUrlState and buildViewSeoMetadata support schedule view', () => {
+  const state = parseAppUrlState('?view=schedule&season=WINTER_2027');
+  assert.strictEqual(state.view, 'schedule');
+  assert.strictEqual(state.seasonKey, 'WINTER_2027');
+
+  const seasonOpt = formatSeasonOption('WINTER', 2027);
+  const seo = buildViewSeoMetadata({
+    view: 'schedule',
+    seasonOption: seasonOpt,
+    origin: 'https://otakuflqma.app',
+    pathname: '/',
+  });
+  assert.ok(seo.title.includes('جدول بث'));
+  assert.ok(seo.canonicalUrl.includes('view=schedule'));
+});
+

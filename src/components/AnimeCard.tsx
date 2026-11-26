@@ -1,13 +1,13 @@
-import { Check, Plus, Star } from 'lucide-react';
+import { Check, Crown, Plus } from 'lucide-react';
 import { memo, useCallback, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { AnimeItem } from '../types/anime';
 import { getDisplayTitle } from '../utils/animeFilter';
 import { getPosterMood } from '../utils/posterTheme';
 import {
   CATEGORY_LABELS_AR,
-  formatSeasonOption,
   getReleaseStatusMeta,
   translateGenre,
+  WEEKDAY_LABELS_AR,
 } from '../utils/season';
 
 interface AnimeCardProps {
@@ -49,6 +49,14 @@ function getHeadlineSizeClass(text: string, isLatinOnly: boolean): string {
   if (len <= 34) return 'text-[13.5px] sm:text-[15px] leading-[1.28]';
   return 'text-[12px] sm:text-[13.5px] leading-[1.3] line-clamp-2';
 }
+
+const PRODUCTION_SHORT_AR: Record<string, string> = {
+  RELEASING: 'يُعرض حاليًا',
+  NOT_YET_RELEASED: 'لم يُعرض بعد',
+  FINISHED: 'مكتمل',
+  HIATUS: 'متوقف',
+  CANCELLED: 'ملغي',
+};
 
 function AnimeCardComponent({
   anime,
@@ -111,10 +119,6 @@ function AnimeCardComponent({
       : '';
 
   const categoryLabel = CATEGORY_LABELS_AR[anime.category];
-  const seasonLabelAr = useMemo(
-    () => formatSeasonOption(anime.season, anime.seasonYear).labelAr,
-    [anime.season, anime.seasonYear]
-  );
   const releaseMeta = useMemo(
     () =>
       getReleaseStatusMeta(
@@ -130,7 +134,9 @@ function AnimeCardComponent({
     return anime.genres.slice(0, 2).map(translateGenre).join(' · ');
   }, [anime.genres]);
 
-  const studioLabel = anime.studios[0] || 'استوديو غير معلن';
+  const weekdayText = anime.weekday && anime.weekday !== 'tba' ? WEEKDAY_LABELS_AR[anime.weekday] : null;
+  const rawStatus = anime.productionStatus || anime.status;
+  const statusShort = rawStatus ? PRODUCTION_SHORT_AR[rawStatus] || null : null;
   const headlineSizeClass = getHeadlineSizeClass(primary, !hasArabicTitle);
 
   return (
@@ -138,25 +144,25 @@ function AnimeCardComponent({
       data-testid={`anime-card-${anime.id}`}
       data-selected={selected ? 'true' : 'false'}
       data-poster-mood={moodProfile.mood}
-      className={`poster-card-root group relative aspect-[5/8] sm:aspect-[2/3] w-full overflow-hidden rounded-xl border bg-[#101318] transition-all duration-200 ease-out hover:-translate-y-1 surface-elevated ${
+      className={`poster-card-root group relative aspect-[5/8] sm:aspect-[2/3] w-full overflow-hidden rounded-xl border bg-[#252A35] transition-all duration-200 ease-out hover:-translate-y-1 surface-elevated ${
         selected
-          ? 'border-[#E60066] ring-1 ring-[#E60066]/80 shadow-[0_16px_34px_-14px_rgba(230,0,102,0.7)]'
-          : 'border-[#101318]/20 hover:border-white/35 dark:border-white/[0.08] dark:hover:border-white/30'
+          ? 'border-[#E60066] ring-1 ring-[#E60066]/80 shadow-[0_16px_34px_-14px_rgba(230,0,102,0.68)]'
+          : 'border-[#101318]/18 hover:border-[#FF1A75]/45 dark:border-white/[0.08] dark:hover:border-white/25'
       } ${anime.hidden ? 'opacity-60' : ''}`}
     >
-      {/* Full-Bleed Poster Artwork Trigger */}
+      {/* Full-Bleed Official Poster Artwork Trigger */}
       <button
         type="button"
         onClick={() => onInspect?.(anime)}
         aria-label={`عرض تفاصيل ${primary}`}
-        className="absolute inset-0 block h-full w-full text-right focus-visible:outline-2 focus-visible:outline-[#D4AF65]"
+        className="absolute inset-0 block h-full w-full text-right focus-visible:outline-2 focus-visible:outline-[#D4AF37]"
       >
         {activeSrc && !imgError ? (
           <>
             {!imgLoaded && (
               <div
                 aria-hidden="true"
-                className="absolute inset-0 animate-pulse bg-[#222630]"
+                className="absolute inset-0 animate-pulse bg-[#1E222B]"
               />
             )}
             <img
@@ -168,23 +174,23 @@ function AnimeCardComponent({
               referrerPolicy="no-referrer"
               onLoad={() => setLoadedSrc(activeSrc)}
               onError={() => handleImageError(activeSrc)}
-              className={`h-full w-full object-cover ${moodProfile.objectPositionClass} transition-all duration-500 ease-out group-hover:scale-[1.06] ${
+              className={`h-full w-full object-cover ${moodProfile.objectPositionClass} transition-transform duration-500 ease-out group-hover:scale-[1.05] ${
                 imgLoaded ? 'opacity-100' : 'opacity-0'
               }`}
             />
           </>
         ) : (
-          <div className="flex h-full w-full flex-col items-center justify-center bg-gradient-to-br from-[#222630] via-[#181B22] to-[#2B1522] p-4 text-center">
+          <div className="flex h-full w-full flex-col items-center justify-center bg-gradient-to-br from-[#252A35] via-[#1E222B] to-[#101318] p-4 text-center">
             <span
               dir="auto"
-              className="font-display text-sm sm:text-base font-bold text-[#F5F5F5] line-clamp-3"
+              className="font-display text-sm sm:text-base font-bold text-[#FFFFFF] line-clamp-3"
             >
               {primary}
             </span>
           </div>
         )}
 
-        {/* Mood-Adapted Atmospheric Glow + Multi-Stop Cinematic Scrim */}
+        {/* Measured Contrast Scrim */}
         <div
           aria-hidden="true"
           className="pointer-events-none absolute inset-0 poster-aura-glow opacity-75 transition-opacity duration-300 group-hover:opacity-100"
@@ -195,19 +201,17 @@ function AnimeCardComponent({
         />
       </button>
 
-      {/* Top Glassmorphic Category Badge (+ Optional Pinned Marker) */}
+      {/* Top Overlay: Featured Crown (only if pinned) + Clean Typographic Category */}
       <div className="pointer-events-none absolute top-2.5 right-2.5 left-11 flex items-center gap-1.5">
-        <span className="poster-glass-badge inline-flex items-center gap-1.5 rounded-md px-2 py-1 text-[10px] sm:text-[11px] font-bold text-[#F5F5F5] shadow-[0_4px_14px_rgba(0,0,0,0.4)] whitespace-nowrap">
+        <span className="inline-flex items-center gap-1.5 rounded-md bg-[#101318]/80 px-2 py-1 text-[10px] sm:text-[11px] font-bold text-[#FFFFFF] backdrop-blur-md whitespace-nowrap">
           {anime.pinned && (
-            <Star
-              className="h-3 w-3 shrink-0 fill-[#D4AF65] text-[#D4AF65]"
+            <Crown
+              className="h-3 w-3 shrink-0 text-[#D4AF37]"
               aria-label="عمل مميز"
             />
           )}
           <span>{categoryLabel}</span>
-          {anime.hidden && (
-            <span className="text-[#FF4D94]">· مخفي</span>
-          )}
+          {anime.hidden && <span className="text-[#FF1A75]">· مخفي</span>}
         </span>
       </div>
 
@@ -224,25 +228,25 @@ function AnimeCardComponent({
       {/* Editorial Poster Composition Overlay */}
       <div className="pointer-events-none absolute inset-x-0 bottom-0 flex flex-col justify-end p-2.5 sm:p-3.5 gap-2">
         <div className="space-y-1.5">
-          {/* Primary Title */}
+          {/* Primary Arabic / Display Title */}
           <h3
             dir={hasArabicTitle ? 'rtl' : 'ltr'}
             className={`${
               hasArabicTitle
                 ? 'font-display font-extrabold text-right'
                 : 'font-condensed font-extrabold uppercase tracking-[0.02em] text-left'
-            } text-[#F5F5F5] drop-shadow-[0_2px_6px_rgba(0,0,0,0.92)] transition-transform duration-200 group-hover:translate-y-[-1px] ${headlineSizeClass}`}
+            } text-[#FFFFFF] drop-shadow-[0_2px_6px_rgba(0,0,0,0.92)] transition-transform duration-200 group-hover:-translate-y-0.5 ${headlineSizeClass}`}
           >
             {primary}
           </h3>
 
-          {/* Signature Thin Gold Editorial Divider + Condensed Secondary Title */}
+          {/* Golden Divider + English Condensed Title */}
           {condensedSubtitle && (
             <>
               <div aria-hidden="true" className="poster-gold-divider w-full" />
               <p
                 dir="ltr"
-                className={`font-condensed text-[11px] sm:text-xs font-bold uppercase tracking-[0.04em] leading-[1.15] text-white/90 line-clamp-1 drop-shadow-[0_1px_3px_rgba(0,0,0,0.9)] ${
+                className={`font-condensed text-[11px] sm:text-xs font-bold uppercase tracking-[0.04em] leading-[1.15] text-[#D4D2CD] line-clamp-1 drop-shadow-[0_1px_3px_rgba(0,0,0,0.9)] ${
                   hasArabicTitle ? 'text-right' : 'text-left'
                 }`}
               >
@@ -252,77 +256,58 @@ function AnimeCardComponent({
           )}
 
           {/* Clean Unboxed Metadata */}
-          <div className="space-y-1 pt-0.5 text-[10px] sm:text-[11px] leading-tight text-[#D6D3CD]">
+          <div className="space-y-1 pt-0.5 text-[10px] sm:text-[11px] leading-tight text-[#D4D2CD]">
             <div className="flex items-center gap-1.5 min-w-0">
-              <span className="truncate font-semibold text-[#F5F5F5]">
+              {weekdayText ? (
+                <>
+                  <span className="shrink-0 font-bold text-[#F2D27A]">{weekdayText}</span>
+                  <span aria-hidden="true" className="text-white/35 shrink-0">·</span>
+                </>
+              ) : null}
+              <span className="truncate font-semibold text-[#FFFFFF]">
                 {releaseMeta.dateText}
               </span>
-              <span
-                className={`shrink-0 text-[9.5px] sm:text-[10px] font-semibold ${
-                  releaseMeta.statusKind === 'official'
-                    ? 'text-[#D4AF65]'
-                    : releaseMeta.statusKind === 'estimated'
-                      ? 'text-amber-300/95'
-                      : 'text-[#A5A7AE]'
-                }`}
-              >
-                · {releaseMeta.statusLabel}
-              </span>
             </div>
 
-            <div className="flex items-center gap-1.5 min-w-0 text-[#A5A7AE]">
-              <span className="truncate text-white/90">{studioLabel}</span>
-              <span aria-hidden="true" className="text-white/35 shrink-0">
-                ·
-              </span>
-              <span className="shrink-0 text-[#D4AF65]/95 font-medium">
-                {seasonLabelAr}
-              </span>
+            <div className="flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-[10px] text-[#9297A2]">
+              {genresLine && (
+                <span className="truncate max-w-[135px] text-[#D4D2CD]">{genresLine}</span>
+              )}
+              {genresLine && (statusShort || anime.episodes) && (
+                <span aria-hidden="true" className="text-white/30">·</span>
+              )}
+              {statusShort && (
+                <span
+                  className={
+                    rawStatus === 'RELEASING'
+                      ? 'font-semibold text-[#F2D27A]'
+                      : 'text-[#D4D2CD]'
+                  }
+                >
+                  {statusShort}
+                </span>
+              )}
+              {anime.episodes && (
+                <>
+                  {statusShort && <span aria-hidden="true" className="text-white/30">·</span>}
+                  <span className="font-mono-nums tabular-nums text-[#FFFFFF]">
+                    {anime.episodes} حلقة
+                  </span>
+                </>
+              )}
+              {typeof communityCount === 'number' && communityCount > 0 && (
+                <>
+                  <span aria-hidden="true" className="text-white/30">·</span>
+                  <span className="font-mono-nums font-semibold text-[#FF1A75] tabular-nums">
+                    {communityCount} صوت
+                  </span>
+                </>
+              )}
             </div>
-
-            {(genresLine || anime.episodes || (communityCount && communityCount > 0) || (anime.score && anime.score > 0)) && (
-              <div className="flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-[10px] text-[#A5A7AE]">
-                {genresLine && <span className="truncate max-w-[130px]">{genresLine}</span>}
-                {genresLine && anime.episodes && (
-                  <span aria-hidden="true" className="text-white/30">
-                    ·
-                  </span>
-                )}
-                {anime.episodes && (
-                  <span className="font-mono-nums tabular-nums text-white/85">
-                    {anime.episodes} ح
-                  </span>
-                )}
-                {typeof anime.score === 'number' && anime.score > 0 && (
-                  <>
-                    {(genresLine || anime.episodes) && (
-                      <span aria-hidden="true" className="text-white/30">
-                        ·
-                      </span>
-                    )}
-                    <span className="font-mono-nums font-semibold text-[#D4AF65] tabular-nums">
-                      ★ {anime.score}%
-                    </span>
-                  </>
-                )}
-                {typeof communityCount === 'number' && communityCount > 0 && (
-                  <>
-                    {(genresLine || anime.episodes || (anime.score && anime.score > 0)) && (
-                      <span aria-hidden="true" className="text-white/30">
-                        ·
-                      </span>
-                    )}
-                    <span className="font-mono-nums font-semibold text-[#FF4D94] tabular-nums">
-                      {communityCount} اختيار
-                    </span>
-                  </>
-                )}
-              </div>
-            )}
           </div>
         </div>
 
-        {/* Action Button: أضيف لقائمتي / تمت الإضافة */}
+        {/* Action Button: Primary Red Voting / Selection */}
         <button
           type="button"
           onClick={(e) => {
@@ -330,9 +315,9 @@ function AnimeCardComponent({
             onToggle(anime.id);
           }}
           aria-pressed={selected}
-          className={`pointer-events-auto flex w-full items-center justify-center gap-1.5 rounded-lg px-2.5 py-2 text-xs sm:text-[13px] font-bold min-h-[44px] transition-all duration-150 ease-out active:scale-[0.97] whitespace-nowrap focus-visible:outline-2 focus-visible:outline-[#D4AF65] ${
+          className={`pointer-events-auto flex w-full items-center justify-center gap-1.5 rounded-lg px-2.5 py-2 text-xs sm:text-[13px] font-bold min-h-[44px] transition-all duration-150 ease-out active:scale-[0.97] whitespace-nowrap focus-visible:outline-2 focus-visible:outline-[#D4AF37] ${
             selected
-              ? 'border border-[#E60066] bg-[#101318]/85 text-[#FF4D94] backdrop-blur-md hover:bg-[#E60066]/20'
+              ? 'border border-[#E60066] bg-[#101318]/90 text-[#FF1A75] backdrop-blur-md hover:bg-[#E60066]/20'
               : 'bg-[#E60066] text-white shadow-[inset_0_1px_0_0_rgba(255,255,255,0.22),0_10px_22px_-8px_rgba(230,0,102,0.75)] hover:bg-[#FF1A75]'
           }`}
         >
@@ -344,7 +329,7 @@ function AnimeCardComponent({
           ) : (
             <>
               <Plus className="h-3.5 w-3.5 sm:h-4 sm:w-4 shrink-0 stroke-[2.5]" />
-              <span>أضيف لقائمتي</span>
+              <span>أضف لقائمتي</span>
             </>
           )}
         </button>

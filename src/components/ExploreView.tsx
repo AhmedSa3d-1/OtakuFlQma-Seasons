@@ -1,4 +1,4 @@
-import { RefreshCw, RotateCcw, Search, SlidersHorizontal } from 'lucide-react';
+import { Crown, RefreshCw, RotateCcw, Search, SlidersHorizontal } from 'lucide-react';
 import { AnimatePresence } from 'motion/react';
 import { lazy, Suspense, useDeferredValue, useEffect, useMemo, useRef, useState } from 'react';
 import type { AnimeCategory, AnimeItem, CommunityStats, WeekdayKey } from '../types/anime';
@@ -195,28 +195,28 @@ export function ExploreView({
       {/* Header */}
       <div className="flex flex-col gap-4 border-b border-[#101318]/10 dark:border-white/[0.08] pb-5 md:flex-row md:items-end md:justify-between">
         <div className="space-y-1.5">
-          <div className="flex items-center gap-3 text-xs font-semibold text-[#9A721E] dark:text-[#D4AF65]">
-            <span aria-hidden="true" className="h-[1px] w-6 bg-[#9A721E]/75 dark:bg-[#D4AF65]/80" />
+          <div className="flex items-center gap-2.5 text-xs font-bold text-[#9A721E] dark:text-[#D4AF37]">
+            <Crown className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
             <span>دليل المواسم التفاعلي</span>
           </div>
-          <h2 className="font-display text-2xl font-bold text-[#101318] dark:text-[#F5F5F5] sm:text-3xl">
+          <h2 className="font-display text-2xl font-extrabold text-[#101318] dark:text-[#FFFFFF] sm:text-3xl">
             استكشف أنميات الموسم
           </h2>
-          <p className="text-sm text-[#4B5563] dark:text-[#A5A7AE]">
+          <p className="text-sm text-[#434956] dark:text-[#D4D2CD]">
             دليل الموسم الرسمي المعتمد · عدد الأعمال:{' '}
-            <span className="font-mono-nums font-semibold text-[#101318] dark:text-[#F5F5F5]">
+            <span className="font-mono-nums font-bold text-[#101318] dark:text-[#FFFFFF]">
               {items.filter((i) => !i.hidden).length}
             </span>
             {malLinkedCount > 0 ? (
               <>
                 {' '}· ربط مؤكد:{' '}
-                <span className="font-mono-nums font-semibold text-[#9A721E] dark:text-[#D4AF65]">
+                <span className="font-mono-nums font-bold text-[#9A721E] dark:text-[#D4AF37]">
                   {malLinkedCount}/{items.length}
                 </span>
               </>
             ) : null}{' '}
             · آخر تحديث:{' '}
-            <span className="font-mono-nums text-[#101318] dark:text-[#F5F5F5]">
+            <span className="font-mono-nums text-[#101318] dark:text-[#FFFFFF]">
               {formattedUpdated}
             </span>
           </p>
@@ -234,7 +234,7 @@ export function ExploreView({
       />
 
       {/* Filter Toolbar */}
-      <div className="rounded-2xl border border-[#101318]/10 bg-white dark:border-white/[0.08] dark:bg-[#181B22] surface-elevated p-4 sm:p-5 space-y-4 transition-colors duration-200">
+      <div className="rounded-2xl border border-[#101318]/10 bg-white dark:border-white/[0.08] dark:bg-[#1E222B] surface-elevated p-4 sm:p-5 space-y-4 transition-colors duration-200">
         {/* Search + Category Tabs Row */}
         <div className="flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
           <div className="flex flex-wrap items-center gap-2" role="tablist" aria-label="تصنيف الأعمال">
@@ -250,7 +250,7 @@ export function ExploreView({
                   className={`rounded-lg px-3.5 py-2 text-xs sm:text-sm font-semibold transition-all duration-150 min-h-[44px] sm:min-h-[40px] whitespace-nowrap ${
                     active
                       ? 'bg-[#E60066] text-white shadow-[inset_0_1px_0_0_rgba(255,255,255,0.2)]'
-                      : 'bg-[#EFF1F5] text-[#4B5563] border border-[#101318]/10 hover:border-[#101318]/25 hover:text-[#101318] dark:bg-[#222630] dark:text-[#A5A7AE] dark:border-white/[0.06] dark:hover:border-white/20 dark:hover:text-[#F5F5F5]'
+                      : 'bg-[#F5F6F8] text-[#434956] border border-[#101318]/10 hover:border-[#101318]/25 hover:text-[#101318] dark:bg-[#252A35] dark:text-[#D4D2CD] dark:border-white/[0.06] dark:hover:border-white/20 dark:hover:text-[#FFFFFF]'
                   }`}
                 >
                   {tab.label}
@@ -261,7 +261,7 @@ export function ExploreView({
 
           <div className="flex items-center gap-2 w-full lg:w-80 xl:w-96">
             <div className="relative flex-1">
-              <Search className="pointer-events-none absolute right-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-[#4B5563] dark:text-[#A5A7AE]" />
+              <Search className="pointer-events-none absolute right-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-[#646B7A] dark:text-[#9297A2]" />
               <label htmlFor="anime-search" className="sr-only">
                 ابحث بالاسم العربي أو الإنجليزي
               </label>
@@ -272,7 +272,7 @@ export function ExploreView({
                 value={search}
                 onChange={(e) => setSearch(e.target.value)}
                 placeholder="ابحث بالاسم أو الاستوديو..."
-                className="w-full rounded-lg border border-[#101318]/15 bg-[#F6F7F9] py-2.5 pr-10 pl-4 text-sm text-[#101318] placeholder-[#6B7280] dark:border-white/[0.1] dark:bg-[#101318] dark:text-[#F5F5F5] dark:placeholder-[#A5A7AE]/70 min-h-[44px] transition-colors focus:border-[#E60066] dark:focus:border-[#FF1A75] focus:outline-none"
+                className="w-full rounded-lg border border-[#101318]/15 bg-[#F5F6F8] py-2.5 pr-10 pl-4 text-sm text-[#101318] placeholder-[#646B7A] dark:border-white/[0.1] dark:bg-[#101318] dark:text-[#FFFFFF] dark:placeholder-[#9297A2] min-h-[44px] transition-colors focus:border-[#E60066] dark:focus:border-[#FF1A75] focus:outline-none"
               />
             </div>
 
@@ -280,7 +280,7 @@ export function ExploreView({
               type="button"
               onClick={() => setShowAdvancedMobile((prev) => !prev)}
               aria-expanded={showAdvancedMobile}
-              className="inline-flex md:hidden items-center justify-center gap-1.5 rounded-lg border border-[#101318]/15 bg-[#F6F7F9] px-3 py-2.5 text-xs font-semibold text-[#101318] dark:border-white/[0.1] dark:bg-[#222630] dark:text-[#F5F5F5] min-h-[44px] shrink-0"
+              className="inline-flex md:hidden items-center justify-center gap-1.5 rounded-lg border border-[#101318]/15 bg-[#F5F6F8] px-3 py-2.5 text-xs font-semibold text-[#101318] dark:border-white/[0.1] dark:bg-[#252A35] dark:text-[#FFFFFF] min-h-[44px] shrink-0"
             >
               <SlidersHorizontal className="h-4 w-4" />
               <span>فلاتر</span>
@@ -302,7 +302,7 @@ export function ExploreView({
               id="genre-filter"
               value={genre}
               onChange={(e) => setGenre(e.target.value)}
-              className="w-full rounded-lg border border-[#101318]/15 bg-[#F6F7F9] px-3 py-2.5 text-xs sm:text-sm text-[#101318] dark:border-white/[0.1] dark:bg-[#101318] dark:text-[#F5F5F5] min-h-[44px] sm:min-h-[42px] focus:border-[#D4AF65] focus:outline-none"
+              className="w-full rounded-lg border border-[#101318]/15 bg-[#F5F6F8] px-3 py-2.5 text-xs sm:text-sm text-[#101318] dark:border-white/[0.1] dark:bg-[#101318] dark:text-[#FFFFFF] min-h-[44px] sm:min-h-[42px] focus:border-[#D4AF37] focus:outline-none"
             >
               <option value="all">كل التصنيفات</option>
               {availableGenres.map((g) => (
@@ -321,7 +321,7 @@ export function ExploreView({
               id="studio-filter"
               value={studio}
               onChange={(e) => setStudio(e.target.value)}
-              className="w-full rounded-lg border border-[#101318]/15 bg-[#F6F7F9] px-3 py-2.5 text-xs sm:text-sm text-[#101318] dark:border-white/[0.1] dark:bg-[#101318] dark:text-[#F5F5F5] min-h-[44px] sm:min-h-[42px] focus:border-[#D4AF65] focus:outline-none"
+              className="w-full rounded-lg border border-[#101318]/15 bg-[#F5F6F8] px-3 py-2.5 text-xs sm:text-sm text-[#101318] dark:border-white/[0.1] dark:bg-[#101318] dark:text-[#FFFFFF] min-h-[44px] sm:min-h-[42px] focus:border-[#D4AF37] focus:outline-none"
             >
               <option value="all">كل الاستوديوهات</option>
               {availableStudios.map((s) => (
@@ -340,7 +340,7 @@ export function ExploreView({
               id="format-filter"
               value={format}
               onChange={(e) => setFormat(e.target.value)}
-              className="w-full rounded-lg border border-[#101318]/15 bg-[#F6F7F9] px-3 py-2.5 text-xs sm:text-sm text-[#101318] dark:border-white/[0.1] dark:bg-[#101318] dark:text-[#F5F5F5] min-h-[44px] sm:min-h-[42px] focus:border-[#D4AF65] focus:outline-none"
+              className="w-full rounded-lg border border-[#101318]/15 bg-[#F5F6F8] px-3 py-2.5 text-xs sm:text-sm text-[#101318] dark:border-white/[0.1] dark:bg-[#101318] dark:text-[#FFFFFF] min-h-[44px] sm:min-h-[42px] focus:border-[#D4AF37] focus:outline-none"
             >
               <option value="all">كل أنواع العرض</option>
               {availableFormats.map((f) => (
@@ -359,7 +359,7 @@ export function ExploreView({
               id="release-status-filter"
               value={releaseStatus}
               onChange={(e) => setReleaseStatus(e.target.value as ReleaseStatusFilter)}
-              className="w-full rounded-lg border border-[#101318]/15 bg-[#F6F7F9] px-3 py-2.5 text-xs sm:text-sm text-[#101318] dark:border-white/[0.1] dark:bg-[#101318] dark:text-[#F5F5F5] min-h-[44px] sm:min-h-[42px] focus:border-[#D4AF65] focus:outline-none"
+              className="w-full rounded-lg border border-[#101318]/15 bg-[#F5F6F8] px-3 py-2.5 text-xs sm:text-sm text-[#101318] dark:border-white/[0.1] dark:bg-[#101318] dark:text-[#FFFFFF] min-h-[44px] sm:min-h-[42px] focus:border-[#D4AF37] focus:outline-none"
             >
               <option value="all">كل حالات الموعد</option>
               <option value="official">موعد رسمي مؤكد</option>
@@ -376,7 +376,7 @@ export function ExploreView({
               id="weekday-filter"
               value={weekday}
               onChange={(e) => setWeekday(e.target.value as 'all' | WeekdayKey)}
-              className="w-full rounded-lg border border-[#101318]/15 bg-[#F6F7F9] px-3 py-2.5 text-xs sm:text-sm text-[#101318] dark:border-white/[0.1] dark:bg-[#101318] dark:text-[#F5F5F5] min-h-[44px] sm:min-h-[42px] focus:border-[#D4AF65] focus:outline-none"
+              className="w-full rounded-lg border border-[#101318]/15 bg-[#F5F6F8] px-3 py-2.5 text-xs sm:text-sm text-[#101318] dark:border-white/[0.1] dark:bg-[#101318] dark:text-[#FFFFFF] min-h-[44px] sm:min-h-[42px] focus:border-[#D4AF37] focus:outline-none"
             >
               <option value="all">كل أيام العرض</option>
               {(Object.keys(WEEKDAY_LABELS_AR) as WeekdayKey[]).map((dayKey) => (
@@ -395,7 +395,7 @@ export function ExploreView({
               id="sort-filter"
               value={sortBy}
               onChange={(e) => setSortBy(e.target.value as AnimeSortBy)}
-              className="w-full rounded-lg border border-[#101318]/15 bg-[#F6F7F9] px-3 py-2.5 text-xs sm:text-sm text-[#101318] dark:border-white/[0.1] dark:bg-[#101318] dark:text-[#F5F5F5] min-h-[44px] sm:min-h-[42px] focus:border-[#D4AF65] focus:outline-none"
+              className="w-full rounded-lg border border-[#101318]/15 bg-[#F5F6F8] px-3 py-2.5 text-xs sm:text-sm text-[#101318] dark:border-white/[0.1] dark:bg-[#101318] dark:text-[#FFFFFF] min-h-[44px] sm:min-h-[42px] focus:border-[#D4AF37] focus:outline-none"
             >
               <option value="popularity">الأشهر أولًا</option>
               <option value="score">الأعلى تقييمًا (موحد)</option>
@@ -406,18 +406,18 @@ export function ExploreView({
         </div>
 
         {/* Summary & Reset Row */}
-        <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-[#4B5563] dark:text-[#A5A7AE]">
+        <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-[#646B7A] dark:text-[#9297A2]">
           <span className="tabular-nums">
-            يعرض <strong className="text-[#101318] dark:text-[#F5F5F5]">{filteredItems.length}</strong>{' '}
+            يعرض <strong className="text-[#101318] dark:text-[#FFFFFF]">{filteredItems.length}</strong>{' '}
             من أصل{' '}
-            <strong className="text-[#101318] dark:text-[#F5F5F5]">{items.length}</strong> عمل ·
+            <strong className="text-[#101318] dark:text-[#FFFFFF]">{items.length}</strong> عمل ·
             اضغط على أي بوستر لعرض التفاصيل الكاملة
           </span>
           {hasActiveFilters && (
             <button
               type="button"
               onClick={resetFilters}
-              className="inline-flex min-h-[44px] sm:min-h-0 items-center gap-1.5 font-semibold text-[#E60066] dark:text-[#FF4D94] hover:underline"
+              className="inline-flex min-h-[44px] sm:min-h-0 items-center gap-1.5 font-semibold text-[#E60066] dark:text-[#FF1A75] hover:underline"
             >
               <RotateCcw className="h-3.5 w-3.5" />
               <span>إعادة ضبط جميع الفلاتر</span>
@@ -432,7 +432,7 @@ export function ExploreView({
           {Array.from({ length: 10 }).map((_, i) => (
             <div
               key={i}
-              className="aspect-[5/8] sm:aspect-[2/3] w-full animate-pulse rounded-xl border border-[#101318]/10 bg-[#EFF1F5] dark:border-white/[0.08] dark:bg-[#181B22]"
+              className="aspect-[5/8] sm:aspect-[2/3] w-full animate-pulse rounded-xl border border-[#101318]/10 bg-[#EBEEF3] dark:border-white/[0.08] dark:bg-[#1E222B]"
             />
           ))}
         </div>
@@ -440,9 +440,9 @@ export function ExploreView({
         <div
           role="alert"
           data-testid="explore-error"
-          className="rounded-xl border border-[#E60066]/40 bg-white dark:bg-[#181B22] p-8 text-center space-y-4"
+          className="rounded-xl border border-[#E60066]/40 bg-white dark:bg-[#1E222B] p-8 text-center space-y-4"
         >
-          <p className="text-base font-semibold text-[#101318] dark:text-[#F5F5F5]">{error}</p>
+          <p className="text-base font-semibold text-[#101318] dark:text-[#FFFFFF]">{error}</p>
           <button
             type="button"
             onClick={() => (onRefreshSeason ? onRefreshSeason() : window.location.reload())}
@@ -455,24 +455,24 @@ export function ExploreView({
       ) : items.length === 0 ? (
         <div
           data-testid="explore-empty-season"
-          className="rounded-xl border border-[#101318]/10 bg-white dark:border-white/[0.08] dark:bg-[#181B22] p-10 text-center space-y-3"
+          className="rounded-xl border border-[#101318]/10 bg-white dark:border-white/[0.08] dark:bg-[#1E222B] p-10 text-center space-y-3"
         >
-          <p className="text-base font-semibold text-[#101318] dark:text-[#F5F5F5]">
+          <p className="text-base font-semibold text-[#101318] dark:text-[#FFFFFF]">
             لا توجد أنميات منشورة في هذا الموسم حاليًا.
           </p>
-          <p className="text-xs text-[#4B5563] dark:text-[#A5A7AE]">
+          <p className="text-xs text-[#646B7A] dark:text-[#9297A2]">
             سيتم عرض الأعمال فور إضافتها أو نشرها من لوحة الإدارة.
           </p>
         </div>
       ) : filteredItems.length === 0 ? (
-        <div className="rounded-xl border border-[#101318]/10 bg-white dark:border-white/[0.08] dark:bg-[#181B22] p-10 text-center space-y-3">
-          <p className="text-base font-semibold text-[#101318] dark:text-[#F5F5F5]">
+        <div className="rounded-xl border border-[#101318]/10 bg-white dark:border-white/[0.08] dark:bg-[#1E222B] p-10 text-center space-y-3">
+          <p className="text-base font-semibold text-[#101318] dark:text-[#FFFFFF]">
             لم يتم العثور على أنميات تطابق اختيارات البحث الحالية.
           </p>
           <button
             type="button"
             onClick={resetFilters}
-            className="min-h-[44px] rounded-lg border border-[#9A721E]/60 px-4 py-2 text-sm font-semibold text-[#9A721E] hover:bg-[#9A721E]/10 dark:border-[#D4AF65]/60 dark:text-[#D4AF65] dark:hover:bg-[#D4AF65]/10"
+            className="min-h-[44px] rounded-lg border border-[#9A721E]/60 px-4 py-2 text-sm font-semibold text-[#9A721E] hover:bg-[#9A721E]/10 dark:border-[#D4AF37]/60 dark:text-[#F2D27A] dark:hover:bg-[#D4AF37]/10"
           >
             عرض جميع أنميات الموسم
           </button>
