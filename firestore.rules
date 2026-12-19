@@ -31,8 +31,8 @@ service cloud.firestore {
     }
 
     function isSeasonPublicData(data) {
-      return data.isArchived == false
-        && data.status != 'archived'
+      return (!('isArchived' in data) || data.isArchived == false)
+        && (!('status' in data) || data.status != 'archived')
         && (!('isHidden' in data) || data.isHidden == false);
     }
 
@@ -384,8 +384,8 @@ service cloud.firestore {
       match /anime/{animeId} {
         allow get: if isValidSeasonKey(seasonKey)
           && isValidId(animeId)
-          && ((isParentSeasonPublic(seasonKey) && existing().hidden == false && existing().isDeleted == false) || isAdmin());
-        allow list: if (isParentSeasonPublic(seasonKey) && existing().hidden == false) || isAdmin();
+          && ((isParentSeasonPublic(seasonKey) && (!('hidden' in existing()) || existing().hidden == false) && (!('isDeleted' in existing()) || existing().isDeleted == false)) || isAdmin());
+        allow list: if (isParentSeasonPublic(seasonKey) && (!('hidden' in existing()) || existing().hidden == false)) || isAdmin();
         allow create: if isValidSeasonKey(seasonKey)
           && isValidId(animeId)
           && isAdmin()

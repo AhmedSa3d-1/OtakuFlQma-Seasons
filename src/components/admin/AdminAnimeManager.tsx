@@ -41,6 +41,7 @@ import {
   resetAnimeOverrideApi,
   translateAnimeSynopsisWithGemini,
   updateAdminAnime,
+  updateSeasonSchedules,
   type AnimeUpsertPayload,
 } from '../../utils/api';
 import { isSafeRasterDataImage } from '../../utils/urlSanitize';
@@ -341,6 +342,30 @@ export function AdminAnimeManager({
   }, [seasonKey, token]);
 
   const [isMergingMal, setIsMergingMal] = useState(false);
+  const [isUpdatingSchedules, setIsUpdatingSchedules] = useState(false);
+
+  const handleUpdateSchedules = async () => {
+    if (!token) {
+      onNotify('يرجى تسجيل الدخول كمسؤول أولاً لتحديث مواعيد العرض.', 'error');
+      return;
+    }
+    try {
+      setIsUpdatingSchedules(true);
+      const res = await updateSeasonSchedules(seasonKey, { includeHidden: true, token });
+      const summaryMsg = res.persistedToCloud
+        ? res.updatedCount > 0
+          ? `تم تحديث وحفظ مواعيد عرض ${res.updatedCount} أنمي في قاعدة البيانات (${res.unchangedCount} دون تغيير).`
+          : `جميع مواعيد عرض الموسم محدثة بالفعل (${res.unchangedCount} عمل).`
+        : `تم جلب مواعيد العرض لـ ${res.totalFetched} أنمي.`;
+      onNotify(summaryMsg, 'success');
+      await loadSeason();
+      onDataChanged();
+    } catch (err) {
+      onNotify((err as Error).message || 'تعذر تحديث مواعيد العرض من AniList.', 'error');
+    } finally {
+      setIsUpdatingSchedules(false);
+    }
+  };
 
   const handleFetchCombined = async () => {
     if (!token) {
@@ -1065,7 +1090,19 @@ export function AdminAnimeManager({
           {allowEdit && (
             <button
               type="button"
-              disabled={isMergingMal}
+              disabled={isUpdatingSchedules || isMergingMal}
+              onClick={() => void handleUpdateSchedules()}
+              className="inline-flex items-center gap-1.5 rounded-lg border border-[#9A721E]/45 bg-[#9A721E]/10 px-3 py-2 text-xs font-bold text-[#8A6B22] hover:bg-[#9A721E]/20 disabled:opacity-50 dark:border-[#D4AF37]/45 dark:bg-[#D4AF37]/10 dark:text-[#F2D27A] min-h-[38px]"
+            >
+              <RefreshCw className={`h-3.5 w-3.5 ${isUpdatingSchedules ? 'animate-spin' : ''}`} />
+              <span>{isUpdatingSchedules ? 'جاري تحديث المواعيد...' : 'تحديث مواعيد العرض'}</span>
+            </button>
+          )}
+
+          {allowEdit && (
+            <button
+              type="button"
+              disabled={isMergingMal || isUpdatingSchedules}
               onClick={() => void handleFetchCombined()}
               className="inline-flex items-center gap-1.5 rounded-lg border border-[#E60066]/40 bg-[#E60066]/10 px-3 py-2 text-xs font-bold text-[#E60066] hover:bg-[#E60066]/20 disabled:opacity-50 dark:text-[#FF4D94] min-h-[38px]"
             >

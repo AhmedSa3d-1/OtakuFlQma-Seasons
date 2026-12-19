@@ -1309,6 +1309,196 @@ export async function mergeFetchedAnimeSafelyToFirestore(
   }
 }
 
+export async function syncAnimeSchedulesToFirestore(
+  seasonKey: string,
+  fetchedItems: AnimeItem[]
+): Promise<{ updatedCount: number; unchangedCount: number; skippedCount: number }> {
+  const normalizedKey = normalizeSeasonKeyStrict(seasonKey);
+  const path = `seasons_meta/${normalizedKey}/anime`;
+  let updatedCount = 0;
+  let unchangedCount = 0;
+  let skippedCount = 0;
+
+  try {
+    const existingMap = await fetchFirestoreSeasonRecords(normalizedKey, true, { forceServer: true });
+    const toUpdate: Array<{ animeId: number; patch: Record<string, unknown> }> = [];
+    const nowIso = new Date().toISOString();
+
+    const validPrecision: DatePrecision[] = ['exact', 'month', 'year', 'tba'];
+    const validWeekdays: WeekdayKey[] = [
+      'saturday',
+      'sunday',
+      'monday',
+      'tuesday',
+      'wednesday',
+      'thursday',
+      'friday',
+      'tba',
+    ];
+
+    const toNullableInt = (val: unknown): number | null => {
+      if (val === null || val === undefined || val === '') return null;
+      const n = Math.round(Number(val));
+      return Number.isFinite(n) ? n : null;
+    };
+
+    for (const item of fetchedItems) {
+      if (!item || !Number.isInteger(item.id) || item.id <= 0) continue;
+      const existing = existingMap.get(item.id);
+      if (!existing || existing.isDeleted || existing.isCustom) {
+        skippedCount++;
+        continue;
+      }
+
+      const cleared = new Set(existing.clearedFields || []);
+      const nextYear = toNullableInt(item.startDate?.year);
+      const nextMonth = toNullableInt(item.startDate?.month);
+      const nextDay = toNullableInt(item.startDate?.day);
+      const nextPrecision: DatePrecision = validPrecision.includes(item.datePrecision)
+        ? item.datePrecision
+        : 'tba';
+      const nextWeekday: WeekdayKey = validWeekdays.includes(item.weekday)
+        ? item.weekday
+        : 'tba';
+      const nextProdStatus = clampStr(item.productionStatus ?? item.status, 40);
+
+      const patch: Record<string, unknown> = {};
+      let changed = false;
+
+      // Update date fields whenever AniList provides a date that differs from stored value
+      const hasIncomingDate = nextYear !== null || nextMonth !== null || nextDay !== null;
+      if (hasIncomingDate) {
+        if (nextYear !== existing.startYear) {
+          patch.startYear = nextYear;
+          changed = true;
+        }
+        if (nextMonth !== existing.startMonth) {
+          patch.startMonth = nextMonth;
+          changed = true;
+        }
+        if (nextDay !== existing.startDay) {
+          patch.startDay = nextDay;
+          changed = true;
+        }
+        if (nextPrecision !== existing.datePrecision) {
+          patch.datePrecision = nextPrecision;
+          changed = true;
+        }
+      }
+
+      // Always refresh weekday when AniList resolves a concrete broadcast day
+      if (nextWeekday !== 'tba' && nextWeekday !== existing.weekday) {
+        patch.weekday = nextWeekday;
+        changed = true;
+      }
+
+      if (nextProdStatus && nextProdStatus !== existing.productionStatus) {
+        patch.productionStatus = nextProdStatus;
+        changed = true;
+      }
+
+      if (!cleared.has('episodes')) {
+        const nextEpisodes = toNullableInt(item.episodes);
+        if (nextEpisodes !== null && nextEpisodes !== existing.episodes) {
+          patch.episodes = nextEpisodes;
+          patch.episodesEstimated = false;
+          changed = true;
+        }
+      }
+
+      if (!changed) {
+        unchangedCount++;
+        continue;
+      }
+
+      patch.lastVerifiedAt = clampStr(item.lastVerifiedAt, 40) ?? nowIso;
+      patch.updatedAt = serverTimestamp();
+      toUpdate.push({ animeId: item.id, patch });
+      updatedCount++;
+    }
+
+    for (let i = 0; i < toUpdate.length; i += 350) {
+      const chunk = toUpdate.slice(i, i + 350);
+      const batch = writeBatch(db);
+      for (const entry of chunk) {
+        batch.update(
+          doc(db, 'seasons_meta', normalizedKey, 'anime', String(entry.animeId)),
+          entry.patch
+        );
+      }
+      await batch.commit();
+    }
+
+    if (updatedCount > 0) {
+      invalidateFirestoreCache(`season:${normalizedKey}:`);
+      await logActivityToFirestore({
+        actionType: 'bulk_update',
+        entityType: 'season',
+        entityId: normalizedKey,
+        summary: `تحديث مواعيد العرض لموسم ${normalizedKey} (محدّث: ${updatedCount}، دون تغيير: ${unchangedCount})`,
+      });
+    }
+
+    return { updatedCount, unchangedCount, skippedCount };
+  } catch (err) {
+    handleFirestoreError(err, OperationType.UPDATE, path);
+  }
+}
+
+export async function fixAnimeWeekdaysInFirestore(
+  seasonKey: string,
+  fixes: Array<{ animeId: number; weekday: WeekdayKey }>
+): Promise<{ fixedCount: number }> {
+  const normalizedKey = normalizeSeasonKeyStrict(seasonKey);
+  const path = `seasons_meta/${normalizedKey}/anime`;
+  const validWeekdays: WeekdayKey[] = [
+    'saturday',
+    'sunday',
+    'monday',
+    'tuesday',
+    'wednesday',
+    'thursday',
+    'friday',
+    'tba',
+  ];
+
+  const cleanFixes = fixes.filter(
+    (f) => Number.isInteger(f.animeId) && f.animeId > 0 && validWeekdays.includes(f.weekday)
+  );
+  if (cleanFixes.length === 0) return { fixedCount: 0 };
+
+  try {
+    const nowIso = new Date().toISOString();
+    for (let i = 0; i < cleanFixes.length; i += 350) {
+      const chunk = cleanFixes.slice(i, i + 350);
+      const batch = writeBatch(db);
+      for (const fix of chunk) {
+        batch.update(
+          doc(db, 'seasons_meta', normalizedKey, 'anime', String(fix.animeId)),
+          {
+            weekday: fix.weekday,
+            lastVerifiedAt: nowIso,
+            updatedAt: serverTimestamp(),
+          }
+        );
+      }
+      await batch.commit();
+    }
+
+    invalidateFirestoreCache(`season:${normalizedKey}:`);
+    await logActivityToFirestore({
+      actionType: 'bulk_update',
+      entityType: 'season',
+      entityId: normalizedKey,
+      summary: `تصحيح يوم العرض لمطابقة التاريخ الفعلي في موسم ${normalizedKey} (${cleanFixes.length} عمل)`,
+    });
+
+    return { fixedCount: cleanFixes.length };
+  } catch (err) {
+    handleFirestoreError(err, OperationType.UPDATE, path);
+  }
+}
+
 export async function bulkUpdateAnimeInFirestore(
   seasonKey: string,
   itemsToWrite: Array<{ animeId: number; patch: Partial<FirestoreAnimeDoc> }>,

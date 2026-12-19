@@ -10,6 +10,7 @@ import {
   fetchFirestoreBootstrapOverlay,
   fetchFirestoreCommunityStats,
   fetchFirestoreSeasonRecords,
+  fixAnimeWeekdaysInFirestore,
   isFirebaseAdminSignedIn,
   listAllFirestoreSeasons,
   mergeFetchedAnimeSafelyToFirestore,
@@ -20,6 +21,7 @@ import {
   saveSiteConfigToFirestore,
   saveSiteContentToFirestore,
   saveSiteSettingsToFirestore,
+  syncAnimeSchedulesToFirestore,
   type FirestoreAnimeDoc,
 } from '../firebase/firestoreStore';
 import { auth } from '../firebase';
@@ -50,6 +52,7 @@ import type {
 } from '../types/anime';
 import { getDisplayTitle } from './animeFilter';
 import { deriveWeekday, parseSeasonKey, sortSeasonOptions } from './season';
+import { detectWeekdayMismatches, formatWeekdayMismatchMessage } from './scheduleAudit';
 
 export const FIREBASE_CLOUD_TOKEN = 'firebase-cloud-session';
 
@@ -262,6 +265,61 @@ export async function refreshSeasonData(
   }
 
   return fetchSeasonData(normalizedKey, { includeHidden, token: options?.token });
+}
+
+export interface ScheduleUpdateSummary {
+  success: boolean;
+  seasonKey: string;
+  fetchedAt: string;
+  items: AnimeItem[];
+  totalFetched: number;
+  updatedCount: number;
+  unchangedCount: number;
+  persistedToCloud: boolean;
+}
+
+export async function updateSeasonSchedules(
+  seasonKey: string,
+  options?: { includeHidden?: boolean; token?: string | null }
+): Promise<ScheduleUpdateSummary> {
+  const { season, year } = parseSeasonKey(seasonKey);
+  const normalizedKey = `${season}_${year}`;
+  const hasRealServerToken = Boolean(options?.token && !isCloudOnlyToken(options.token));
+  const includeHidden = Boolean(
+    options?.includeHidden && (hasRealServerToken || isFirebaseAdminSignedIn())
+  );
+  const qs = hasRealServerToken && includeHidden ? '?includeHidden=1' : '';
+  const headers: Record<string, string> = {};
+  if (hasRealServerToken && options?.token) {
+    headers.Authorization = `Bearer ${options.token}`;
+  }
+
+  const fetched = await requestJson<SeasonDataResponse>(
+    `/api/season/${encodeURIComponent(normalizedKey)}/refresh${qs}`,
+    { method: 'POST', headers }
+  );
+
+  let updatedCount = 0;
+  let unchangedCount = 0;
+  let persistedToCloud = false;
+
+  if (isFirebaseAdminSignedIn() && Array.isArray(fetched.items) && fetched.items.length > 0) {
+    const syncRes = await syncAnimeSchedulesToFirestore(normalizedKey, fetched.items);
+    updatedCount = syncRes.updatedCount;
+    unchangedCount = syncRes.unchangedCount;
+    persistedToCloud = true;
+  }
+
+  return {
+    success: true,
+    seasonKey: normalizedKey,
+    fetchedAt: fetched.fetchedAt || new Date().toISOString(),
+    items: Array.isArray(fetched.items) ? fetched.items : [],
+    totalFetched: Array.isArray(fetched.items) ? fetched.items.length : 0,
+    updatedCount,
+    unchangedCount,
+    persistedToCloud,
+  };
 }
 
 export async function fetchCombinedSeasonData(
@@ -517,41 +575,108 @@ export async function fetchQualityIssues(
   token: string
 ): Promise<{ issues: DataQualityIssue[]; total: number }> {
   if (isCloudOnlyToken(token)) {
-    const bootstrap = await fetchBootstrap();
-    const seasonData = await fetchSeasonData(bootstrap.settings.activeSeason, {
-      includeHidden: true,
-      token,
-    });
+    const [bootstrap, allSeasons] = await Promise.all([
+      fetchBootstrap(),
+      listAllFirestoreSeasons().catch(() => []),
+    ]);
+    const targetSeasonKeys = Array.from(
+      new Set([
+        bootstrap.settings.activeSeason,
+        ...allSeasons.map((s) => s.seasonKey),
+      ].filter(Boolean))
+    );
+
     const issues: DataQualityIssue[] = [];
-    for (const item of seasonData.items) {
-      if (!item.arabicTitle) {
+    for (const seasonKey of targetSeasonKeys) {
+      let seasonData: SeasonDataResponse;
+      try {
+        seasonData = await fetchSeasonData(seasonKey, {
+          includeHidden: true,
+          token,
+        });
+      } catch {
+        continue;
+      }
+
+      const mismatches = detectWeekdayMismatches(seasonData.seasonKey, seasonData.items);
+      for (const rec of mismatches) {
         issues.push({
-          animeId: item.id,
-          seasonKey: seasonData.seasonKey,
-          title: getDisplayTitle(item).primary,
-          reviewStatus: item.reviewStatus || 'published',
-          issueType: 'missing_arabic_title',
+          animeId: rec.animeId,
+          seasonKey: rec.seasonKey,
+          title: rec.title,
+          reviewStatus: rec.reviewStatus,
+          issueType: 'weekday_mismatch',
           severity: 'warning',
-          message: 'الاسم العربي غير مضاف بعد.',
+          message: formatWeekdayMismatchMessage(rec),
+          currentWeekday: rec.currentWeekday,
+          expectedWeekday: rec.expectedWeekday,
+          formattedDate: rec.formattedDate,
         });
       }
-      if (!item.arabicSynopsis) {
-        issues.push({
-          animeId: item.id,
-          seasonKey: seasonData.seasonKey,
-          title: getDisplayTitle(item).primary,
-          reviewStatus: item.reviewStatus || 'published',
-          issueType: 'missing_synopsis',
-          severity: 'info',
-          message: 'النبذة العربية غير مكتملة.',
-        });
+
+      if (seasonKey === bootstrap.settings.activeSeason) {
+        for (const item of seasonData.items) {
+          if (!item.arabicTitle) {
+            issues.push({
+              animeId: item.id,
+              seasonKey: seasonData.seasonKey,
+              title: getDisplayTitle(item).primary,
+              reviewStatus: item.reviewStatus || 'published',
+              issueType: 'missing_arabic_title',
+              severity: 'warning',
+              message: 'الاسم العربي غير مضاف بعد.',
+            });
+          }
+          if (!item.arabicSynopsis) {
+            issues.push({
+              animeId: item.id,
+              seasonKey: seasonData.seasonKey,
+              title: getDisplayTitle(item).primary,
+              reviewStatus: item.reviewStatus || 'published',
+              issueType: 'missing_synopsis',
+              severity: 'info',
+              message: 'النبذة العربية غير مكتملة.',
+            });
+          }
+        }
       }
     }
-    return { issues: issues.slice(0, 100), total: issues.length };
+    return { issues: issues.slice(0, 150), total: issues.length };
   }
   return requestJson('/api/admin/quality-issues', {
     headers: authHeaders(token),
   });
+}
+
+export async function fixWeekdayMismatches(
+  token: string,
+  fixes: Array<{ seasonKey: string; animeId: number; expectedWeekday: WeekdayKey }>
+): Promise<{ fixedCount: number }> {
+  if (fixes.length === 0) return { fixedCount: 0 };
+
+  const bySeason = new Map<string, Array<{ animeId: number; weekday: WeekdayKey }>>();
+  for (const fix of fixes) {
+    const bucket = bySeason.get(fix.seasonKey) ?? [];
+    bucket.push({ animeId: fix.animeId, weekday: fix.expectedWeekday });
+    bySeason.set(fix.seasonKey, bucket);
+  }
+
+  let fixedCount = 0;
+  if (isFirebaseAdminSignedIn()) {
+    for (const [seasonKey, seasonFixes] of bySeason.entries()) {
+      const res = await fixAnimeWeekdaysInFirestore(seasonKey, seasonFixes);
+      fixedCount += res.fixedCount;
+    }
+    return { fixedCount };
+  }
+
+  for (const fix of fixes) {
+    await updateAdminAnime(token, fix.seasonKey, fix.animeId, {
+      weekday: fix.expectedWeekday,
+    });
+    fixedCount++;
+  }
+  return { fixedCount };
 }
 
 export async function fetchAdminNotifications(

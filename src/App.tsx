@@ -1,6 +1,6 @@
 import { ArrowLeft, Check, Copy, Crown, ExternalLink, Megaphone, Share2, ShieldCheck, Sparkles, X } from 'lucide-react';
 import { AnimatePresence, motion, MotionConfig } from 'motion/react';
-import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, type ComponentType } from 'react';
 import { AboutSection } from './components/AboutSection';
 import { CommunitySection } from './components/CommunitySection';
 import { FeaturedAnimeSection } from './components/FeaturedAnimeSection';
@@ -9,13 +9,55 @@ import { HeroSection } from './components/HeroSection';
 import { Navbar, type AppView } from './components/Navbar';
 import { parseAppUrlState, syncUrlQueryParams, buildViewSeoMetadata, applySeoMetadataToDocument } from './utils/seo';
 
-const ExploreView = lazy(() => import('./components/ExploreView').then((m) => ({ default: m.ExploreView })));
-const ScheduleView = lazy(() => import('./components/ScheduleView').then((m) => ({ default: m.ScheduleView })));
-const WishlistAndStoryView = lazy(() => import('./components/WishlistAndStoryView').then((m) => ({ default: m.WishlistAndStoryView })));
-const RankingsView = lazy(() => import('./components/RankingsView').then((m) => ({ default: m.RankingsView })));
-const AdminDashboardView = lazy(() => import('./components/AdminDashboardView').then((m) => ({ default: m.AdminDashboardView })));
-const AnimeDetailModal = lazy(() => import('./components/AnimeDetailModal').then((m) => ({ default: m.AnimeDetailModal })));
-const PublicInfoModal = lazy(() => import('./components/PublicInfoModal').then((m) => ({ default: m.PublicInfoModal })));
+function lazyWithRetry<T extends ComponentType<any>>(
+  factory: () => Promise<{ default: T }>,
+  chunkKey: string
+) {
+  return lazy(async () => {
+    try {
+      const mod = await factory();
+      if (typeof window !== 'undefined') {
+        try {
+          window.sessionStorage.removeItem(`lazy_retry_${chunkKey}`);
+        } catch {
+          // Ignore storage errors
+        }
+      }
+      return mod;
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      const isChunkError =
+        msg.includes('Failed to fetch dynamically imported module') ||
+        msg.includes('Importing a module script failed') ||
+        msg.includes('Loading chunk') ||
+        msg.includes('ChunkLoadError');
+
+      if (isChunkError && typeof window !== 'undefined') {
+        const storageKey = `lazy_retry_${chunkKey}`;
+        let alreadyRetried = false;
+        try {
+          alreadyRetried = window.sessionStorage.getItem(storageKey) === '1';
+          if (!alreadyRetried) {
+            window.sessionStorage.setItem(storageKey, '1');
+            window.location.reload();
+            return await new Promise<{ default: T }>(() => {});
+          }
+        } catch {
+          // Fall through to rethrow
+        }
+      }
+      throw err;
+    }
+  });
+}
+
+const ExploreView = lazyWithRetry(() => import('./components/ExploreView').then((m) => ({ default: m.ExploreView })), 'explore');
+const ScheduleView = lazyWithRetry(() => import('./components/ScheduleView').then((m) => ({ default: m.ScheduleView })), 'schedule');
+const WishlistAndStoryView = lazyWithRetry(() => import('./components/WishlistAndStoryView').then((m) => ({ default: m.WishlistAndStoryView })), 'wishlist');
+const RankingsView = lazyWithRetry(() => import('./components/RankingsView').then((m) => ({ default: m.RankingsView })), 'rankings');
+const AdminDashboardView = lazyWithRetry(() => import('./components/AdminDashboardView').then((m) => ({ default: m.AdminDashboardView })), 'admin');
+const AnimeDetailModal = lazyWithRetry(() => import('./components/AnimeDetailModal').then((m) => ({ default: m.AnimeDetailModal })), 'anime-detail');
+const PublicInfoModal = lazyWithRetry(() => import('./components/PublicInfoModal').then((m) => ({ default: m.PublicInfoModal })), 'public-info');
 import type { PublicDocType } from './components/PublicInfoModal';
 import type {
   AdminSettings,
@@ -958,6 +1000,8 @@ export default function App() {
                     onToggleWishlist={handleToggleWishlist}
                     onInspectAnime={setHomeInspectedAnime}
                     onRefreshSeason={handleRetryFirestore}
+                    customLogoUrl={settings.customLogoUrl}
+                    adminToken={adminToken}
                   />
                 )}
 

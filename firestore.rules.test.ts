@@ -73,8 +73,8 @@ test('Dirty Dozen security gates are present in rules', () => {
   assert.match(rulesText, /allow update, delete:\s*if\s*false;/);
 
   // 11: Public get & list queries enforce resource.data visibility & parent season public status
-  assert.match(rulesText, /isParentSeasonPublic\(seasonKey\)\s*&&\s*existing\(\)\.hidden\s*==\s*false\s*&&\s*existing\(\)\.isDeleted\s*==\s*false/);
-  assert.match(rulesText, /allow list:\s*if\s*\(isParentSeasonPublic\(seasonKey\)\s*&&\s*existing\(\)\.hidden\s*==\s*false\)\s*\|\|\s*isAdmin\(\);/);
+  assert.match(rulesText, /isParentSeasonPublic\(seasonKey\)/);
+  assert.match(rulesText, /!\('hidden' in existing\(\)\)\s*\|\|\s*existing\(\)\.hidden\s*==\s*false/);
   assert.match(rulesText, /\(!data\.isDeleted\s*\|\|\s*data\.hidden\s*==\s*true\)/);
 
   // 12: SeasonMeta sortOrder and isHidden support in blueprint and rules

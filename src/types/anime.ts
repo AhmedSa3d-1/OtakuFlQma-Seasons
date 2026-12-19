@@ -307,9 +307,13 @@ export interface DataQualityIssue {
     | 'invalid_url'
     | 'duplicate_title'
     | 'imminent_premiere'
-    | 'schedule_conflict';
+    | 'schedule_conflict'
+    | 'weekday_mismatch';
   severity: 'warning' | 'critical' | 'info';
   message: string;
+  currentWeekday?: WeekdayKey;
+  expectedWeekday?: WeekdayKey;
+  formattedDate?: string;
 }
 
 export interface AdminOverviewAnalytics {

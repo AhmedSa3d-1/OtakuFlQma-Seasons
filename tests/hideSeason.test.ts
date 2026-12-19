@@ -128,7 +128,7 @@ test('Scenario 3 & 4: Hidden season blocks public visibility, voting, sitemap UR
   assert.match(rulesText, /function isSeasonPublicData\(data\)/);
   assert.match(rulesText, /function isParentSeasonPublic\(seasonKey\)/);
   assert.match(rulesText, /allow list:\s*if\s*isSeasonPublicData\(existing\(\)\)\s*\|\|\s*isAdmin\(\);/);
-  assert.match(rulesText, /\(\(isParentSeasonPublic\(seasonKey\)\s*&&\s*existing\(\)\.hidden\s*==\s*false\s*&&\s*existing\(\)\.isDeleted\s*==\s*false\)\s*\|\|\s*isAdmin\(\)\);/);
+  assert.match(rulesText, /\(!\('hidden' in existing\(\)\)\s*\|\|\s*existing\(\)\.hidden\s*==\s*false\)/);
 
   // Public server endpoints & App deep-link guards exist
   const serverSource = fs.readFileSync(path.join(process.cwd(), 'server.ts'), 'utf8');

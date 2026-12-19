@@ -140,7 +140,7 @@ export function getDatePrecision(startDate: {
   return 'tba';
 }
 
-const MONTHS_AR = [
+export const MONTHS_AR = [
   'يناير',
   'فبراير',
   'مارس',

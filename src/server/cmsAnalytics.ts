@@ -6,6 +6,11 @@ import type {
   DataQualityIssue,
 } from '../types/anime';
 import { getDisplayTitle } from '../utils/animeFilter';
+import {
+  deriveExpectedWeekdayFromDate,
+  formatExactArabicDate,
+  formatWeekdayMismatchMessage,
+} from '../utils/scheduleAudit';
 import { CATEGORY_LABELS_AR, getDatePrecision, translateGenre } from '../utils/season';
 import { sanitizeExternalLinkUrl, sanitizeMediaUrl } from '../utils/urlSanitize';
 import { getLocalSeasonSnapshot } from './anilist';
@@ -301,15 +306,28 @@ export function scanDataQualityIssues(): DataQualityIssue[] {
           message: 'موعد العرض يقترب — تأكد من اكتمال النبذة والاسم العربي.',
         });
       }
-      if (item.weekday === 'tba') {
+      const expectedWeekday = deriveExpectedWeekdayFromDate(item.startDate);
+      if (expectedWeekday && item.weekday !== expectedWeekday) {
+        const formattedDate = formatExactArabicDate({
+          year: item.startDate.year,
+          month: item.startDate.month,
+          day: item.startDate.day,
+        });
         issues.push({
           animeId: item.id,
           seasonKey,
           title,
           reviewStatus: rev,
-          issueType: 'schedule_conflict',
+          issueType: 'weekday_mismatch',
           severity: 'warning',
-          message: 'تاريخ العرض الدقيق محدد ولكن يوم العرض غير مضبوط.',
+          message: formatWeekdayMismatchMessage({
+            formattedDate,
+            currentWeekday: item.weekday,
+            expectedWeekday,
+          }),
+          currentWeekday: item.weekday,
+          expectedWeekday,
+          formattedDate,
         });
       }
     }
