@@ -76,6 +76,7 @@ import {
   fetchBootstrap,
   fetchCommunityStats,
   fetchSeasonData,
+  StaticBackendUnavailableError,
   syncCommunityPicks,
 } from './utils/api';
 import { moveWishlistItem, toggleWishlistId } from './utils/animeFilter';
@@ -546,6 +547,9 @@ export default function App() {
           setCommunityNotice(null);
         })
         .catch((err: Error) => {
+          if (err instanceof StaticBackendUnavailableError) {
+            return;
+          }
           if (err.message) {
             setCommunityNotice(err.message);
           }

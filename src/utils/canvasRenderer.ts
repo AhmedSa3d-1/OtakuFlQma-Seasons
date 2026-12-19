@@ -67,24 +67,62 @@ function loadImage(src: string): Promise<HTMLImageElement | null> {
   });
 }
 
+let proxyImageEndpointAvailable: boolean | null = null;
+
+async function fetchImageViaCors(url: string): Promise<HTMLImageElement | null> {
+  try {
+    const res = await fetch(url, { mode: 'cors', cache: 'no-store' });
+    if (res.ok) {
+      const blob = await res.blob();
+      const objUrl = URL.createObjectURL(blob);
+      const img = await loadImage(objUrl);
+      URL.revokeObjectURL(objUrl);
+      if (img) return img;
+    }
+  } catch {
+    // Fallback below
+  }
+  return loadImage(url);
+}
+
+async function fetchImageViaLocalProxy(url: string): Promise<HTMLImageElement | null> {
+  if (proxyImageEndpointAvailable === false) return null;
+  const proxyUrl = `./api/proxy-image?url=${encodeURIComponent(url)}`;
+  try {
+    const res = await fetch(proxyUrl, { cache: 'no-store' });
+    const contentType = res.headers.get('content-type') || '';
+    if (!res.ok || !contentType.startsWith('image/')) {
+      if (res.status === 404 || res.status === 405 || contentType.includes('text/html')) {
+        proxyImageEndpointAvailable = false;
+      }
+      return null;
+    }
+    proxyImageEndpointAvailable = true;
+    const blob = await res.blob();
+    const objUrl = URL.createObjectURL(blob);
+    const img = await loadImage(objUrl);
+    URL.revokeObjectURL(objUrl);
+    return img;
+  } catch {
+    return null;
+  }
+}
+
 async function loadImageSmart(url: string | null): Promise<HTMLImageElement | null> {
   if (!url) return null;
   if (url.startsWith('https://')) {
-    const proxied = await loadImage(`./api/proxy-image?url=${encodeURIComponent(url)}`);
-    if (proxied) return proxied;
-    try {
-      const res = await fetch(url, { mode: 'cors', cache: 'no-store' });
-      if (res.ok) {
-        const blob = await res.blob();
-        const objUrl = URL.createObjectURL(blob);
-        const img = await loadImage(objUrl);
-        URL.revokeObjectURL(objUrl);
-        if (img) return img;
-      }
-    } catch {
-      // Fallback below
+    const isGithubPagesHost =
+      typeof window !== 'undefined' && /\.github\.io$/i.test(window.location.hostname);
+
+    if (isGithubPagesHost || proxyImageEndpointAvailable === false) {
+      const direct = await fetchImageViaCors(url);
+      if (direct) return direct;
+      return fetchImageViaLocalProxy(url);
     }
-    return loadImage(`./api/proxy-image?url=${encodeURIComponent(url)}`);
+
+    const proxied = await fetchImageViaLocalProxy(url);
+    if (proxied) return proxied;
+    return fetchImageViaCors(url);
   }
   return loadImage(url);
 }

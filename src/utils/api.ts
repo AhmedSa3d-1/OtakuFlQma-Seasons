@@ -52,7 +52,24 @@ import type {
 } from '../types/anime';
 import { getDisplayTitle } from './animeFilter';
 import { deriveWeekday, parseSeasonKey, sortSeasonOptions } from './season';
+import { fetchSeasonFromAniListDirect } from './anilistClient';
 import { detectWeekdayMismatches, formatWeekdayMismatchMessage } from './scheduleAudit';
+
+export class StaticBackendUnavailableError extends Error {
+  constructor(message = 'خدمة التصويت الفوري غير متاحة على الاستضافة الثابتة، وتم حفظ قائمتك محليًا.') {
+    super(message);
+    this.name = 'StaticBackendUnavailableError';
+  }
+}
+
+function isStaticApiUnavailableError(err: unknown): boolean {
+  const msg = err instanceof Error ? err.message : String(err);
+  return (
+    msg.includes('HTTP 404') ||
+    msg.includes('HTTP 405') ||
+    msg.includes('Failed to fetch')
+  );
+}
 
 export const FIREBASE_CLOUD_TOKEN = 'firebase-cloud-session';
 
@@ -239,6 +256,24 @@ export async function fetchSeasonData(
   return buildSeasonResponseFromFirestore(normalizedKey, fsRecords, canQueryCloudHidden);
 }
 
+async function refreshSeasonWithFallback(
+  normalizedKey: string,
+  qs: string,
+  headers: Record<string, string>
+): Promise<SeasonDataResponse> {
+  try {
+    return await requestJson<SeasonDataResponse>(
+      `/api/season/${encodeURIComponent(normalizedKey)}/refresh${qs}`,
+      { method: 'POST', headers }
+    );
+  } catch (err) {
+    if (isStaticApiUnavailableError(err)) {
+      return fetchSeasonFromAniListDirect(normalizedKey);
+    }
+    throw err;
+  }
+}
+
 export async function refreshSeasonData(
   seasonKey: string,
   options?: { includeHidden?: boolean; token?: string | null }
@@ -255,10 +290,7 @@ export async function refreshSeasonData(
     headers.Authorization = `Bearer ${options.token}`;
   }
 
-  const fetched = await requestJson<SeasonDataResponse>(
-    `/api/season/${encodeURIComponent(normalizedKey)}/refresh${qs}`,
-    { method: 'POST', headers }
-  );
+  const fetched = await refreshSeasonWithFallback(normalizedKey, qs, headers);
 
   if (isFirebaseAdminSignedIn() && Array.isArray(fetched.items) && fetched.items.length > 0) {
     await mergeFetchedAnimeSafelyToFirestore(normalizedKey, fetched.items);
@@ -294,10 +326,7 @@ export async function updateSeasonSchedules(
     headers.Authorization = `Bearer ${options.token}`;
   }
 
-  const fetched = await requestJson<SeasonDataResponse>(
-    `/api/season/${encodeURIComponent(normalizedKey)}/refresh${qs}`,
-    { method: 'POST', headers }
-  );
+  const fetched = await refreshSeasonWithFallback(normalizedKey, qs, headers);
 
   let updatedCount = 0;
   let unchangedCount = 0;
@@ -355,10 +384,9 @@ export async function fetchCombinedSeasonData(
       },
     });
   } else if (isFirebaseAdminSignedIn()) {
-    const refreshed = await requestJson<SeasonDataResponse>(
-      `/api/season/${encodeURIComponent(normalizedKey)}/refresh`,
-      { method: 'POST', headers: { 'Content-Type': 'application/json' } }
-    );
+    const refreshed = await refreshSeasonWithFallback(normalizedKey, '', {
+      'Content-Type': 'application/json',
+    });
     const enrichedCount = refreshed.items.filter((i) => Boolean(i.malId || i.crossSource?.malId)).length;
     result = {
       success: true,
@@ -441,23 +469,30 @@ export async function syncCommunityPicks(params: {
   seasonKey: string;
   animeIds: number[];
 }): Promise<CommunityStats> {
-  const stats = await requestJson<CommunityStats>('/api/community/sync', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(params),
-  });
-  invalidateFirestoreCache(`community:${stats.seasonKey}`);
-  if (isFirebaseAdminSignedIn()) {
-    void saveCommunityStatsToFirestore(stats);
+  try {
+    const stats = await requestJson<CommunityStats>('/api/community/sync', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(params),
+    });
+    invalidateFirestoreCache(`community:${stats.seasonKey}`);
+    if (isFirebaseAdminSignedIn()) {
+      void saveCommunityStatsToFirestore(stats);
+    }
+    return stats;
+  } catch (err) {
+    if (isStaticApiUnavailableError(err)) {
+      throw new StaticBackendUnavailableError();
+    }
+    throw err;
   }
-  return stats;
 }
 
 // =========================================================================
 // Admin Auth
 // =========================================================================
 
-export function fetchAdminAuthStatus(token: string | null): Promise<{
+export async function fetchAdminAuthStatus(token: string | null): Promise<{
   needsSetup: boolean;
   authenticated: boolean;
   user?: AdminSessionUser | null;
@@ -466,7 +501,14 @@ export function fetchAdminAuthStatus(token: string | null): Promise<{
   if (token && !isCloudOnlyToken(token)) {
     headers.Authorization = `Bearer ${token}`;
   }
-  return requestJson('/api/admin/auth-status', { headers });
+  try {
+    return await requestJson('/api/admin/auth-status', { headers });
+  } catch (err) {
+    if (isStaticApiUnavailableError(err)) {
+      return { needsSetup: false, authenticated: false, user: null };
+    }
+    throw err;
+  }
 }
 
 export function claimAdminPasscode(

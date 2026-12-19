@@ -113,13 +113,19 @@ export interface ComputedSeoMetadata {
 }
 
 const DEFAULT_OG_IMAGE_PATH =
-  '/assets/aistudio/file_000000009c288246bfcd7daae0e8cb8e_372f86d9.png';
+  'assets/aistudio/file_000000009c288246bfcd7daae0e8cb8e_372f86d9.png';
 
-function resolveAbsoluteUrl(origin: string, pathOrUrl: string): string {
+function resolveAbsoluteUrl(origin: string, pathOrUrl: string, basePathname = '/'): string {
   if (/^https?:\/\//i.test(pathOrUrl)) return pathOrUrl;
   const cleanOrigin = origin.replace(/\/+$/, '');
-  const cleanPath = pathOrUrl.startsWith('/') ? pathOrUrl : `/${pathOrUrl.replace(/^\.\//, '')}`;
-  return `${cleanOrigin}${cleanPath}`;
+  if (pathOrUrl.startsWith('/')) {
+    return `${cleanOrigin}${pathOrUrl}`;
+  }
+  const cleanBase = basePathname && basePathname !== '/'
+    ? `/${basePathname.replace(/^\/+|\/+$/g, '')}/`
+    : '/';
+  const cleanPath = pathOrUrl.replace(/^\.\//, '');
+  return `${cleanOrigin}${cleanBase}${cleanPath}`;
 }
 
 export function buildViewSeoMetadata(params: {
@@ -147,7 +153,7 @@ export function buildViewSeoMetadata(params: {
   const baseDesc =
     siteConfig?.seoDescription ||
     'اكتشف أنميات الموسم الجديد، اختر الأعمال التي تخطط لمشاهدتها، أنشئ صورة قائمتك للستوري، وشاهد اختيارات جمهور أوتاكو في القمة.';
-  const defaultImage = resolveAbsoluteUrl(origin, DEFAULT_OG_IMAGE_PATH);
+  const defaultImage = resolveAbsoluteUrl(origin, DEFAULT_OG_IMAGE_PATH, pathname);
 
   const canonicalObj = new URL(resolveAbsoluteUrl(origin, pathname || '/'));
   if (inspectedAnime) {

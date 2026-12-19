@@ -99,3 +99,18 @@ test('parseAppUrlState and buildViewSeoMetadata support schedule view', () => {
   assert.ok(seo.canonicalUrl.includes('view=schedule'));
 });
 
+test('buildViewSeoMetadata resolves default OG image under GitHub Pages repo subpath', () => {
+  const seasonOpt = formatSeasonOption('WINTER', 2027);
+  const seo = buildViewSeoMetadata({
+    view: 'home',
+    seasonOption: seasonOpt,
+    origin: 'https://otakuflqma.github.io',
+    pathname: '/OtakuFlQma-Seasons/',
+  });
+  assert.strictEqual(
+    seo.ogImage,
+    'https://otakuflqma.github.io/OtakuFlQma-Seasons/assets/aistudio/file_000000009c288246bfcd7daae0e8cb8e_372f86d9.png'
+  );
+  assert.strictEqual(seo.canonicalUrl, 'https://otakuflqma.github.io/OtakuFlQma-Seasons/');
+});
+
