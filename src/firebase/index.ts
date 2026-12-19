@@ -9,6 +9,10 @@ import {
   type Firestore,
 } from 'firebase/firestore';
 import firebaseConfig from '../../firebase-applet-config.json';
+import {
+  checkFirestoreRestReachable,
+  isFirestoreTransientNetworkError,
+} from './restFallback';
 
 const app = initializeApp(firebaseConfig);
 
@@ -20,10 +24,10 @@ function createFirestoreInstance(): Firestore {
     return initializeFirestore(
       app,
       {
-        // Avoid WebChannel streaming timeouts inside sandboxed iframes, proxies, or restricted ISPs.
-        experimentalForceLongPolling: true,
+        // Auto-detect long-polling with an 8s hanging-GET timeout (under the SDK's 10s online-state alarm).
+        experimentalAutoDetectLongPolling: true,
         experimentalLongPollingOptions: {
-          timeoutSeconds: 20,
+          timeoutSeconds: 8,
         },
       },
       firebaseConfig.firestoreDatabaseId
@@ -43,18 +47,6 @@ export const FIRESTORE_DATABASE_ID = firebaseConfig.firestoreDatabaseId;
 
 let connectionTested = false;
 let inFlightConnectionTest: Promise<boolean> | null = null;
-
-function isTransientNetworkError(message: string): boolean {
-  const lower = message.toLowerCase();
-  return (
-    lower.includes('offline') ||
-    lower.includes('network') ||
-    lower.includes('unavailable') ||
-    lower.includes("didn't respond") ||
-    lower.includes('timeout') ||
-    lower.includes('failed to fetch')
-  );
-}
 
 export async function ensureFirestoreNetwork(): Promise<void> {
   if (typeof window === 'undefined') return;
@@ -92,14 +84,17 @@ export async function testConnection(force = false): Promise<boolean> {
   };
 
   inFlightConnectionTest = (async () => {
-    if (force) {
-      await ensureFirestoreNetwork();
-    }
     try {
       return await runAttempt();
     } catch (firstError) {
       const firstMsg = firstError instanceof Error ? firstError.message : String(firstError);
-      if (isTransientNetworkError(firstMsg) && typeof window !== 'undefined') {
+      if (isFirestoreTransientNetworkError(firstMsg) && typeof window !== 'undefined') {
+        // Verify HTTPS reachability before re-opening the WebChannel stream or logging offline warnings.
+        const restReachable = await checkFirestoreRestReachable();
+        if (restReachable) {
+          connectionTested = true;
+          return true;
+        }
         await ensureFirestoreNetwork();
         await new Promise((resolve) => window.setTimeout(resolve, 1200));
         try {
@@ -107,14 +102,14 @@ export async function testConnection(force = false): Promise<boolean> {
         } catch (retryError) {
           const retryMsg = retryError instanceof Error ? retryError.message : String(retryError);
           connectionTested = false;
-          if (isTransientNetworkError(retryMsg) && navigator.onLine !== false) {
+          if (isFirestoreTransientNetworkError(retryMsg) && navigator.onLine !== false) {
             console.error('Please check your Firebase configuration or network connection.');
           }
           return false;
         }
       }
       connectionTested = false;
-      if (isTransientNetworkError(firstMsg)) {
+      if (isFirestoreTransientNetworkError(firstMsg)) {
         console.error('Please check your Firebase configuration or network connection.');
       }
       return false;

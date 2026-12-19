@@ -6,7 +6,6 @@ import {
   getDoc,
   getDocFromServer,
   getDocs,
-  getDocsFromServer,
   limit,
   orderBy,
   query,
@@ -51,6 +50,11 @@ import {
   sanitizeMediaUrl,
 } from '../utils/urlSanitize';
 import { OperationType, handleFirestoreError } from './errors';
+import {
+  isFirestoreTransientNetworkError,
+  restGetPublicDocument,
+  restRunPublicQuery,
+} from './restFallback';
 import {
   FIRESTORE_CACHE_TTL,
   getOrLoadCached,
@@ -514,10 +518,10 @@ export async function fetchFirestoreBootstrapOverlay(options?: {
 
       try {
         const [settingsSnap, contentSnap, configSnap, seasonsSnap] = await Promise.all([
-          getDocFromServer(doc(db, 'site_settings', 'global')),
-          getDocFromServer(doc(db, 'site_content', 'global')),
-          getDocFromServer(doc(db, 'site_config', 'global')),
-          getDocsFromServer(query(collection(db, 'seasons_meta'), where('isArchived', '==', false))),
+          getDoc(doc(db, 'site_settings', 'global')),
+          getDoc(doc(db, 'site_content', 'global')),
+          getDoc(doc(db, 'site_config', 'global')),
+          getDocs(query(collection(db, 'seasons_meta'), where('isArchived', '==', false))),
         ]);
 
         if (settingsSnap.exists()) {
@@ -575,6 +579,79 @@ export async function fetchFirestoreBootstrapOverlay(options?: {
         if (msg.includes('Missing or insufficient permissions')) {
           handleFirestoreError(err, OperationType.GET, 'site_settings/global');
         }
+        if (isFirestoreTransientNetworkError(err)) {
+          try {
+            const [settingsDoc, contentDoc, configDoc, seasonDocs] = await Promise.all([
+              restGetPublicDocument('site_settings/global'),
+              restGetPublicDocument('site_content/global'),
+              restGetPublicDocument('site_config/global'),
+              restRunPublicQuery('', {
+                from: [{ collectionId: 'seasons_meta' }],
+                where: {
+                  fieldFilter: {
+                    field: { fieldPath: 'isArchived' },
+                    op: 'EQUAL',
+                    value: { booleanValue: false },
+                  },
+                },
+              }),
+            ]);
+
+            if (settingsDoc.exists) {
+              const d = settingsDoc.data;
+              settings = {
+                activeSeason: String(d.activeSeason || 'WINTER_2027'),
+                nextSeason: String(d.nextSeason || 'SPRING_2027'),
+                customLogoUrl: (d.customLogoUrl as string | null) ?? null,
+                updatedAt: toIsoString(d.updatedAt),
+              };
+            }
+            if (contentDoc.exists) {
+              const d = contentDoc.data;
+              siteContent = {
+                ...(DEFAULT_SITE_CONTENT),
+                ...(d as Partial<SiteContentData>),
+                updatedAt: toIsoString(d.updatedAt),
+              };
+            }
+            if (configDoc.exists) {
+              const d = configDoc.data;
+              siteConfig = {
+                ...(DEFAULT_SITE_CONFIG),
+                ...(d as Partial<SiteConfigSettings>),
+                updatedAt: toIsoString(d.updatedAt),
+              };
+            }
+            for (const docSnap of seasonDocs) {
+              const d = docSnap.data;
+              const status = (d.status as SeasonLifecycleStatus) || 'upcoming';
+              const isArchived = Boolean(d.isArchived) || status === 'archived';
+              const isHidden = Boolean(d.isHidden);
+              if (isArchived || isHidden) continue;
+              seasonsMeta.push({
+                seasonKey: String(d.seasonKey || docSnap.id),
+                seasonName: (d.seasonName as SeasonName) || 'WINTER',
+                year: Number(d.year) || 2027,
+                labelAr: String(d.labelAr || ''),
+                labelEn: String(d.labelEn || ''),
+                status,
+                votingOpen: Boolean(d.votingOpen),
+                votingStartAt: (d.votingStartAt as string | null) ?? null,
+                votingEndAt: (d.votingEndAt as string | null) ?? null,
+                isArchived: false,
+                isHidden: false,
+                sortOrder: typeof d.sortOrder === 'number' && Number.isFinite(d.sortOrder) ? d.sortOrder : null,
+                updatedAt: toIsoString(d.updatedAt),
+              });
+            }
+            return { settings, siteContent, siteConfig, seasonsMeta };
+          } catch (restErr) {
+            const restMsg = restErr instanceof Error ? restErr.message : String(restErr);
+            if (restMsg.includes('Missing or insufficient permissions')) {
+              handleFirestoreError(restErr, OperationType.GET, 'site_settings/global');
+            }
+          }
+        }
         throw new Error(
           'تعذر الاتصال بقاعدة البيانات السحابية (Firestore) لتحميل المواسم والإعدادات. يرجى التحقق من الاتصال والمحاولة مرة أخرى.'
         );
@@ -604,7 +681,7 @@ export async function fetchFirestoreSeasonRecords(
       try {
         const colRef = collection(db, 'seasons_meta', normalizedKey, 'anime');
         const q = includeHidden ? query(colRef) : query(colRef, where('hidden', '==', false));
-        const snap = await getDocsFromServer(q);
+        const snap = await getDocs(q);
         snap.forEach((docSnap) => {
           const d = docSnap.data() as FirestoreAnimeDoc;
           const id = Number(d.animeId || docSnap.id);
@@ -625,6 +702,42 @@ export async function fetchFirestoreSeasonRecords(
         const msg = err instanceof Error ? err.message : String(err);
         if (msg.includes('Missing or insufficient permissions')) {
           handleFirestoreError(err, OperationType.LIST, path);
+        }
+        if (!includeHidden && isFirestoreTransientNetworkError(err)) {
+          try {
+            const restDocs = await restRunPublicQuery(`seasons_meta/${normalizedKey}`, {
+              from: [{ collectionId: 'anime' }],
+              where: {
+                fieldFilter: {
+                  field: { fieldPath: 'hidden' },
+                  op: 'EQUAL',
+                  value: { booleanValue: false },
+                },
+              },
+            });
+            for (const docSnap of restDocs) {
+              const d = docSnap.data as unknown as FirestoreAnimeDoc;
+              const id = Number(d.animeId || docSnap.id);
+              if (Number.isInteger(id) && id > 0) {
+                map.set(id, {
+                  ...d,
+                  seasonKey: normalizedKey,
+                  animeId: id,
+                  clearedFields: Array.isArray(d.clearedFields) ? d.clearedFields : [],
+                  genres: Array.isArray(d.genres) ? d.genres : [],
+                  studios: Array.isArray(d.studios) ? d.studios : [],
+                  externalLinks: Array.isArray(d.externalLinks) ? d.externalLinks : [],
+                  updatedAt: toIsoString(d.updatedAt),
+                });
+              }
+            }
+            return map;
+          } catch (restErr) {
+            const restMsg = restErr instanceof Error ? restErr.message : String(restErr);
+            if (restMsg.includes('Missing or insufficient permissions')) {
+              handleFirestoreError(restErr, OperationType.LIST, path);
+            }
+          }
         }
         console.error(`Firestore season fetch failed (${path}):`, err);
         throw new Error(
@@ -1723,7 +1836,7 @@ export async function listAllFirestoreSeasons(): Promise<SeasonMetaRecord[]> {
     const q = adminSignedIn
       ? collection(db, 'seasons_meta')
       : query(collection(db, 'seasons_meta'), where('isArchived', '==', false));
-    const snap = await getDocsFromServer(q);
+    const snap = await getDocs(q);
     const list: SeasonMetaRecord[] = [];
     snap.forEach((docSnap) => {
       const d = docSnap.data();
@@ -1817,7 +1930,7 @@ export async function fetchFirestoreCommunityStats(
     FIRESTORE_CACHE_TTL.communityMs,
     async () => {
       try {
-        const snap = await getDocFromServer(doc(db, 'community_stats', normalizedKey));
+        const snap = await getDoc(doc(db, 'community_stats', normalizedKey));
         if (!snap.exists()) return null;
         const d = snap.data();
         return {
@@ -1832,6 +1945,26 @@ export async function fetchFirestoreCommunityStats(
         const msg = err instanceof Error ? err.message : String(err);
         if (msg.includes('Missing or insufficient permissions')) {
           handleFirestoreError(err, OperationType.GET, path);
+        }
+        if (isFirestoreTransientNetworkError(err)) {
+          try {
+            const docSnap = await restGetPublicDocument(path);
+            if (!docSnap.exists) return null;
+            const d = docSnap.data;
+            return {
+              seasonKey: normalizedKey,
+              totalParticipants: Number(d.totalParticipants) || 0,
+              totalSelections: Number(d.totalSelections) || 0,
+              lastUpdatedAt: (d.lastUpdatedAt as string | null) ?? toIsoString(d.updatedAt),
+              topPicks: Array.isArray(d.counts) ? (d.counts as CommunityPickRank[]).slice(0, 10) : [],
+              allRankings: Array.isArray(d.counts) ? (d.counts as CommunityPickRank[]) : [],
+            };
+          } catch (restErr) {
+            const restMsg = restErr instanceof Error ? restErr.message : String(restErr);
+            if (restMsg.includes('Missing or insufficient permissions')) {
+              handleFirestoreError(restErr, OperationType.GET, path);
+            }
+          }
         }
         throw new Error(
           'تعذر الاتصال بقاعدة البيانات السحابية (Firestore) لتحميل إحصائيات التصويت. يرجى المحاولة مرة أخرى.'
@@ -1874,7 +2007,7 @@ export async function fetchFirestoreAdminSeasonCounts(
         canQueryRestricted
           ? getCountFromServer(query(colRef, where('isDeleted', '==', true))).catch(() => null)
           : Promise.resolve(null),
-        getDocFromServer(doc(db, 'community_stats', normalizedKey)).catch(() => null),
+        getDoc(doc(db, 'community_stats', normalizedKey)).catch(() => null),
       ]);
 
       const publishedCount = publishedSnap.data().count;
