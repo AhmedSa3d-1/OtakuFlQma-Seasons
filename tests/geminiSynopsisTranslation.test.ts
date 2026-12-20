@@ -491,3 +491,38 @@ test('AdminAnimeManager, server.ts, and client bundle preserve security, review-
   assert.match(serverSource, /app\.post\('\/api\/community\/sync'/);
   assert.equal(rulesSource.includes('translations'), false);
 });
+
+test('translateAnimeMetadataToArabic supports target both with lightweight models and AdminReviewQuality wires all-seasons filter', async () => {
+  let capturedModel = '';
+  const deps = {
+    generateContentFn: async (params: { model: string }) => {
+      capturedModel = params.model;
+      return JSON.stringify({
+        arabicTitle: 'سولو ليفلينغ',
+        arabicSynopsis: 'في عالم تظهر فيه بوابات الوحوش، يستيقظ أضعف صياد بقوة نظام غامض يرتقي به نحو القمة.',
+      });
+    },
+  };
+
+  const res = await translateAnimeMetadataToArabic(
+    {
+      target: 'both',
+      title: 'Solo Leveling',
+      description: 'In a world of monster dungeons, the weakest hunter discovers a mysterious system.',
+    },
+    { ...deps, modelOverride: 'gemini-3.5-flash-lite' }
+  );
+
+  assert.equal(capturedModel, 'gemini-3.5-flash-lite');
+  assert.equal(res.arabicTitle, 'سولو ليفلينغ');
+  assert.match(res.arabicSynopsis ?? '', /بوابات الوحوش/);
+
+  const reviewQualitySrc = fs.readFileSync(
+    path.join(process.cwd(), 'src/components/admin/AdminReviewQuality.tsx'),
+    'utf8'
+  );
+  assert.match(reviewQualitySrc, /جميع المواسم \(شامل\)/);
+  assert.match(reviewQualitySrc, /gemini-3\.5-flash-lite/);
+  assert.match(reviewQualitySrc, /ترجمة تلقائية للكل/);
+  assert.match(reviewQualitySrc, /translateAnimeMetadataWithGemini/);
+});

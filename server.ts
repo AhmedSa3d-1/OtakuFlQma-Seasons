@@ -100,7 +100,7 @@ const ALLOWED_IMAGE_HOSTS = new Set([
 const MAX_PROXY_IMAGE_BYTES = 5 * 1024 * 1024;
 const UNAUTH_REFRESH_COOLDOWN_MS = 60_000;
 const unauthRefreshCooldown = new Map<string, number>();
-const translateRateLimiter = createTranslationRateLimiter({ maxRequests: 10, windowMs: 60_000 });
+const translateRateLimiter = createTranslationRateLimiter({ maxRequests: 120, windowMs: 60_000 });
 
 const ALLOWED_BULK_ACTIONS = new Set([
   'publish',
@@ -700,8 +700,9 @@ async function startServer() {
     }
   );
 
-  app.get('/api/admin/quality-issues', requireAdminAuth, (_req, res) => {
-    const issues = scanDataQualityIssues();
+  app.get('/api/admin/quality-issues', requireAdminAuth, (req: AuthenticatedRequest, res) => {
+    const season = typeof req.query?.season === 'string' ? req.query.season : undefined;
+    const issues = scanDataQualityIssues(season);
     res.json({ issues, total: issues.length });
   });
 
@@ -778,13 +779,18 @@ async function startServer() {
     }
 
     const rawDescription = typeof body.description === 'string' ? body.description.trim() : '';
-    if (!rawDescription) {
+    const title = typeof body.title === 'string' ? body.title.trim().slice(0, 300) : null;
+    const nativeTitle =
+      typeof body.nativeTitle === 'string' ? body.nativeTitle.trim().slice(0, 200) : null;
+
+    if (!rawDescription && !title) {
       res.status(400).json({
-        error: 'لا توجد نبذة إنجليزية مصدرية للترجمة. يرجى إدخال الوصف الإنجليزي أولاً.',
+        error: 'لا توجد بيانات مصدرية (اسم أو نبذة إنجليزية) للترجمة.',
         code: 'MISSING_DESCRIPTION',
       });
       return;
     }
+
     if (rawDescription.length > MAX_SOURCE_DESCRIPTION_LENGTH) {
       res.status(400).json({
         error: `النص الإنجليزي المصدر طويل جدًا (الحد الأقصى ${MAX_SOURCE_DESCRIPTION_LENGTH} حرف).`,
@@ -793,9 +799,20 @@ async function startServer() {
       return;
     }
 
-    const title = typeof body.title === 'string' ? body.title.trim().slice(0, 300) : null;
-    const nativeTitle =
-      typeof body.nativeTitle === 'string' ? body.nativeTitle.trim().slice(0, 200) : null;
+    const requestedTarget =
+      body.target === 'title' || body.target === 'synopsis' || body.target === 'both'
+        ? body.target
+        : rawDescription && title
+          ? 'both'
+          : rawDescription
+            ? 'synopsis'
+            : 'title';
+
+    const requestedModel =
+      typeof body.model === 'string' && body.model.trim() ? body.model.trim() : undefined;
+    const seasonKeyRaw = typeof body.seasonKey === 'string' ? body.seasonKey.trim() : null;
+    const saveDirectly = Boolean(body.saveDirectly);
+
     const genres = Array.isArray(body.genres)
       ? body.genres
           .filter((g): g is string => typeof g === 'string' && g.trim().length > 0)
@@ -808,20 +825,46 @@ async function startServer() {
         : null;
 
     try {
-      const translated = await translateAnimeMetadataToArabic({
-        target: 'synopsis',
-        title,
-        nativeTitle,
-        description: rawDescription,
-        genres,
-      });
+      const translated = await translateAnimeMetadataToArabic(
+        {
+          target: requestedTarget,
+          title,
+          nativeTitle,
+          description: rawDescription,
+          genres,
+        },
+        requestedModel ? { modelOverride: requestedModel } : undefined
+      );
 
-      if (!translated.arabicSynopsis) {
+      if (!translated.arabicSynopsis && !translated.arabicTitle) {
         res.status(502).json({
           error: 'لم تُعد خدمة الترجمة نصًا عربيًا صالحًا. يرجى إعادة المحاولة.',
           code: 'INVALID_RESPONSE',
         });
         return;
+      }
+
+      if (saveDirectly && animeIdNum && seasonKeyRaw) {
+        try {
+          upsertAnimeOverride({
+            seasonKey: seasonKeyRaw,
+            animeId: animeIdNum,
+            ...(translated.arabicTitle ? { arabicTitle: translated.arabicTitle } : {}),
+            ...(translated.arabicSynopsis ? { arabicSynopsis: translated.arabicSynopsis } : {}),
+          });
+
+          const existingRec = getAnimeRecordsForSeason(seasonKeyRaw).get(animeIdNum);
+          if (existingRec) {
+            upsertAnimeRecord({
+              seasonKey: seasonKeyRaw,
+              animeId: animeIdNum,
+              arabicTitle: translated.arabicTitle ?? existingRec.arabic_title,
+              arabicSynopsis: translated.arabicSynopsis ?? existingRec.arabic_synopsis,
+            });
+          }
+        } catch (saveErr) {
+          console.warn('[translate] auto-save override warning:', saveErr);
+        }
       }
 
       try {
@@ -831,16 +874,18 @@ async function startServer() {
           actionType: 'anime_update',
           entityType: 'anime',
           entityId: animeIdNum ? String(animeIdNum) : undefined,
-          summary: `توليد مسودة ترجمة عربية للنبذة عبر Gemini (${translated.modelUsed || 'gemini'})`,
+          summary: `ترجمة بيانات الأنمي عبر Gemini (${translated.modelUsed || requestedModel || 'gemini'})`,
         });
       } catch {
         // Non-blocking audit log fallback
       }
 
       res.json({
+        arabicTitle: translated.arabicTitle,
         arabicSynopsis: translated.arabicSynopsis,
         model: translated.modelUsed,
         sourceDescription: rawDescription,
+        saved: saveDirectly,
       });
     } catch (err) {
       if (err instanceof TranslateServiceError) {
@@ -852,6 +897,11 @@ async function startServer() {
         code: 'UNKNOWN_ERROR',
       });
     }
+  });
+
+  // Alias endpoint for full metadata translation
+  app.post('/api/admin/translate-metadata', (req, res, next) => {
+    (app as any)._router.handle(req, res, next);
   });
 
   // =========================================================================

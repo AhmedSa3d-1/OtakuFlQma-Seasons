@@ -3,6 +3,8 @@ import { GoogleGenAI, ThinkingLevel, Type } from '@google/genai';
 export type TranslateTarget = 'title' | 'synopsis' | 'both';
 
 export const DEFAULT_GEMINI_TRANSLATE_MODEL = 'gemini-4-hydrogen';
+export const LIGHTEST_GEMINI_TRANSLATE_MODEL = 'gemini-3.5-flash-lite';
+export const FAST_GEMINI_TRANSLATE_MODEL = 'gemini-helium';
 export const FALLBACK_GEMINI_TRANSLATE_MODEL = 'gemini-3.1-flash-lite';
 export const MAX_SOURCE_DESCRIPTION_LENGTH = 4000;
 export const MAX_ARABIC_SYNOPSIS_LENGTH = 2400;
@@ -364,6 +366,8 @@ async function callTranslationModel(
   systemInstruction: string,
   properties: Record<string, { type: Type; description: string }>
 ): Promise<string> {
+  const isHydrogen = model === 'gemini-4-hydrogen';
+  const isHelium = model === 'gemini-helium';
   const response = await ai.models.generateContent({
     model,
     contents: prompt,
@@ -374,9 +378,11 @@ async function callTranslationModel(
         type: Type.OBJECT,
         properties,
       },
-      ...(model === 'gemini-4-hydrogen'
+      ...(isHydrogen
         ? { thinkingConfig: { thinkingLevel: ThinkingLevel.LOW } }
-        : {}),
+        : isHelium
+          ? { thinkingConfig: { thinkingLevel: ThinkingLevel.MINIMAL } }
+          : {}),
     },
   });
 

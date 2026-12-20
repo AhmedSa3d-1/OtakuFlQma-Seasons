@@ -614,25 +614,30 @@ export async function fetchGlobalAdminSearch(
 }
 
 export async function fetchQualityIssues(
-  token: string
+  token: string,
+  seasonKey?: string
 ): Promise<{ issues: DataQualityIssue[]; total: number }> {
   if (isCloudOnlyToken(token)) {
     const [bootstrap, allSeasons] = await Promise.all([
       fetchBootstrap(),
       listAllFirestoreSeasons().catch(() => []),
     ]);
-    const targetSeasonKeys = Array.from(
+    let targetSeasonKeys = Array.from(
       new Set([
         bootstrap.settings.activeSeason,
         ...allSeasons.map((s) => s.seasonKey),
       ].filter(Boolean))
     );
 
+    if (seasonKey && seasonKey !== '__all__') {
+      targetSeasonKeys = targetSeasonKeys.filter((k) => k === seasonKey);
+    }
+
     const issues: DataQualityIssue[] = [];
-    for (const seasonKey of targetSeasonKeys) {
+    for (const sKey of targetSeasonKeys) {
       let seasonData: SeasonDataResponse;
       try {
-        seasonData = await fetchSeasonData(seasonKey, {
+        seasonData = await fetchSeasonData(sKey, {
           includeHidden: true,
           token,
         });
@@ -656,36 +661,38 @@ export async function fetchQualityIssues(
         });
       }
 
-      if (seasonKey === bootstrap.settings.activeSeason) {
-        for (const item of seasonData.items) {
-          if (!item.arabicTitle) {
-            issues.push({
-              animeId: item.id,
-              seasonKey: seasonData.seasonKey,
-              title: getDisplayTitle(item).primary,
-              reviewStatus: item.reviewStatus || 'published',
-              issueType: 'missing_arabic_title',
-              severity: 'warning',
-              message: 'الاسم العربي غير مضاف بعد.',
-            });
-          }
-          if (!item.arabicSynopsis) {
-            issues.push({
-              animeId: item.id,
-              seasonKey: seasonData.seasonKey,
-              title: getDisplayTitle(item).primary,
-              reviewStatus: item.reviewStatus || 'published',
-              issueType: 'missing_synopsis',
-              severity: 'info',
-              message: 'النبذة العربية غير مكتملة.',
-            });
-          }
+      for (const item of seasonData.items) {
+        if (!item.arabicTitle || !item.arabicTitle.trim()) {
+          issues.push({
+            animeId: item.id,
+            seasonKey: seasonData.seasonKey,
+            title: getDisplayTitle(item).primary,
+            reviewStatus: item.reviewStatus || 'published',
+            issueType: 'missing_arabic_title',
+            severity: 'warning',
+            message: 'الاسم العربي غير مضاف بعد.',
+          });
+        }
+        if (!item.arabicSynopsis || !item.arabicSynopsis.trim()) {
+          const hasEnglishDesc = Boolean(item.description && item.description.trim());
+          issues.push({
+            animeId: item.id,
+            seasonKey: seasonData.seasonKey,
+            title: getDisplayTitle(item).primary,
+            reviewStatus: item.reviewStatus || 'published',
+            issueType: 'missing_synopsis',
+            severity: 'info',
+            message: hasEnglishDesc
+              ? 'النبذة العربية غير مضافة بعد (يتوفر وصف بالإنجليزية يمكن ترجمته).'
+              : 'لا يوجد وصف أو نبذة قصة للعمل.',
+          });
         }
       }
     }
-    return { issues: issues.slice(0, 150), total: issues.length };
+    return { issues: issues.slice(0, 300), total: issues.length };
   }
-  return requestJson('/api/admin/quality-issues', {
+  const queryParam = seasonKey && seasonKey !== '__all__' ? `?season=${encodeURIComponent(seasonKey)}` : '';
+  return requestJson(`/api/admin/quality-issues${queryParam}`, {
     headers: authHeaders(token),
   });
 }
@@ -1951,24 +1958,40 @@ export async function syncLocalDatabaseToFirestore(token: string): Promise<{
 
 export interface TranslateSynopsisResponse {
   arabicSynopsis: string;
+  arabicTitle?: string;
   model?: string;
   sourceDescription: string;
+  saved?: boolean;
 }
 
-export async function translateAnimeSynopsisWithGemini(
+export interface TranslateMetadataResponse {
+  arabicTitle?: string;
+  arabicSynopsis?: string;
+  model?: string;
+  sourceDescription?: string;
+  saved?: boolean;
+}
+
+export async function translateAnimeMetadataWithGemini(
   token: string | null | undefined,
   payload: {
     animeId?: number;
+    seasonKey?: string;
     title?: string | null;
     nativeTitle?: string | null;
-    description: string;
+    description?: string | null;
     genres?: string[];
+    target?: 'title' | 'synopsis' | 'both';
+    model?: string;
+    saveDirectly?: boolean;
   },
   options?: { signal?: AbortSignal }
-): Promise<TranslateSynopsisResponse> {
+): Promise<TranslateMetadataResponse> {
   const cleanDescription = typeof payload.description === 'string' ? payload.description.trim() : '';
-  if (!cleanDescription) {
-    throw new Error('لا توجد نبذة إنجليزية مصدرية للترجمة. يرجى إدخال الوصف الإنجليزي أولاً.');
+  const cleanTitle = typeof payload.title === 'string' ? payload.title.trim() : '';
+
+  if (!cleanDescription && !cleanTitle) {
+    throw new Error('لا توجد بيانات مصدرية (اسم أو نبذة) للترجمة.');
   }
 
   let bearerToken: string | null = null;
@@ -1999,10 +2022,16 @@ export async function translateAnimeSynopsisWithGemini(
       },
       body: JSON.stringify({
         animeId: payload.animeId,
-        title: payload.title ?? null,
+        seasonKey: payload.seasonKey,
+        title: cleanTitle || null,
         nativeTitle: payload.nativeTitle ?? null,
         description: cleanDescription,
         genres: payload.genres ?? [],
+        target:
+          payload.target ||
+          (cleanTitle && cleanDescription ? 'both' : cleanDescription ? 'synopsis' : 'title'),
+        model: payload.model || 'gemini-3.5-flash-lite',
+        saveDirectly: payload.saveDirectly,
       }),
     });
   } catch (err) {
@@ -2021,9 +2050,11 @@ export async function translateAnimeSynopsisWithGemini(
   }
 
   const data = (await res.json()) as {
+    arabicTitle?: unknown;
     arabicSynopsis?: unknown;
     model?: unknown;
     sourceDescription?: unknown;
+    saved?: unknown;
     error?: unknown;
   };
 
@@ -2035,15 +2066,63 @@ export async function translateAnimeSynopsisWithGemini(
     throw new Error(message);
   }
 
-  if (typeof data.arabicSynopsis !== 'string' || !data.arabicSynopsis.trim()) {
-    throw new Error('لم تُعد خدمة الترجمة نصًا عربيًا صالحًا. يرجى إعادة المحاولة.');
+  const result: TranslateMetadataResponse = {
+    arabicTitle: typeof data.arabicTitle === 'string' ? data.arabicTitle.trim() : undefined,
+    arabicSynopsis: typeof data.arabicSynopsis === 'string' ? data.arabicSynopsis.trim() : undefined,
+    model: typeof data.model === 'string' ? data.model : undefined,
+    sourceDescription: typeof data.sourceDescription === 'string' ? data.sourceDescription : undefined,
+    saved: Boolean(data.saved),
+  };
+
+  if (payload.saveDirectly && payload.animeId && payload.seasonKey && isFirebaseAdminSignedIn()) {
+    try {
+      await updateAdminAnime(token ?? '', payload.seasonKey, payload.animeId, {
+        arabicTitle: result.arabicTitle,
+        arabicSynopsis: result.arabicSynopsis,
+      });
+    } catch (fsErr) {
+      console.warn('[translate] Firestore sync warning:', fsErr);
+    }
+  }
+
+  return result;
+}
+
+export async function translateAnimeSynopsisWithGemini(
+  token: string | null | undefined,
+  payload: {
+    animeId?: number;
+    title?: string | null;
+    nativeTitle?: string | null;
+    description: string;
+    genres?: string[];
+    model?: string;
+  },
+  options?: { signal?: AbortSignal }
+): Promise<TranslateSynopsisResponse> {
+  const metaRes = await translateAnimeMetadataWithGemini(
+    token,
+    {
+      animeId: payload.animeId,
+      title: payload.title,
+      nativeTitle: payload.nativeTitle,
+      description: payload.description,
+      genres: payload.genres,
+      target: 'synopsis',
+      model: payload.model,
+    },
+    options
+  );
+
+  if (!metaRes.arabicSynopsis) {
+    throw new Error('لم تُعد خدمة الترجمة نصًا عربيًا صالحًا للنبذة. يرجى إعادة المحاولة.');
   }
 
   return {
-    arabicSynopsis: data.arabicSynopsis.trim(),
-    model: typeof data.model === 'string' ? data.model : undefined,
-    sourceDescription:
-      typeof data.sourceDescription === 'string' ? data.sourceDescription : cleanDescription,
+    arabicSynopsis: metaRes.arabicSynopsis,
+    arabicTitle: metaRes.arabicTitle,
+    model: metaRes.model,
+    sourceDescription: metaRes.sourceDescription ?? payload.description,
   };
 }
 

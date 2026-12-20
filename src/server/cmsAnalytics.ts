@@ -199,9 +199,12 @@ export function buildAdminOverview(
   };
 }
 
-export function scanDataQualityIssues(): DataQualityIssue[] {
+export function scanDataQualityIssues(seasonKeyFilter?: string): DataQualityIssue[] {
   const config = getSiteConfig();
-  const entries = collectAllManagedAnime();
+  let entries = collectAllManagedAnime();
+  if (seasonKeyFilter && seasonKeyFilter !== '__all__') {
+    entries = entries.filter((e) => e.seasonKey === seasonKeyFilter);
+  }
   const issues: DataQualityIssue[] = [];
   const seenTitles = new Map<string, { seasonKey: string; animeId: number }>();
   const nowMs = Date.now();
@@ -223,10 +226,8 @@ export function scanDataQualityIssues(): DataQualityIssue[] {
       });
     }
 
-    if (
-      (!item.arabicSynopsis || !item.arabicSynopsis.trim()) &&
-      (!item.description || !item.description.trim())
-    ) {
+    if (!item.arabicSynopsis || !item.arabicSynopsis.trim()) {
+      const hasEnglishDesc = Boolean(item.description && item.description.trim());
       issues.push({
         animeId: item.id,
         seasonKey,
@@ -234,7 +235,9 @@ export function scanDataQualityIssues(): DataQualityIssue[] {
         reviewStatus: rev,
         issueType: 'missing_synopsis',
         severity: 'warning',
-        message: 'لا يوجد وصف أو نبذة قصة للعمل.',
+        message: hasEnglishDesc
+          ? 'النبذة العربية غير مضافة بعد (يتوفر وصف بالإنجليزية يمكن ترجمته).'
+          : 'لا يوجد وصف أو نبذة قصة للعمل.',
       });
     }
 
