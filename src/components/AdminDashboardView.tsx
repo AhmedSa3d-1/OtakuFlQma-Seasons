@@ -79,7 +79,7 @@ const NAV_ITEMS: Array<{
   { id: 'overview', label: 'النظرة العامة', icon: LayoutDashboard, group: 'core' },
   { id: 'anime', label: 'إدارة الأنميات', icon: Film, group: 'core' },
   { id: 'seasons', label: 'المواسم والجدول', icon: CalendarRange, group: 'core' },
-  { id: 'content', label: 'النصوص والبيانات', icon: FileEdit, group: 'cms' },
+  { id: 'content', label: 'هوية وقنوات الاستوديو', icon: FileEdit, group: 'cms' },
   { id: 'review', label: 'المراجعة والجودة', icon: ClipboardCheck, group: 'cms' },
   { id: 'notifications', label: 'الإشعارات', icon: Bell, group: 'cms' },
   { id: 'users', label: 'الفريق والصلاحيات', icon: Shield, group: 'system' },

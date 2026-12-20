@@ -509,13 +509,11 @@ export function runGlobalAdminSearch(query: string) {
     .slice(0, 6);
 
   const content = getSiteContent();
+  const socialSnippet = (content.socialLinks || []).map((s) => s.label).join(' ');
   const cmsPages = [
-    { id: 'home', title: 'الصفحة الرئيسية (Hero)', snippet: content.heroTitle },
-    { id: 'about', title: 'صفحة عن المشروع', snippet: content.aboutTitle },
-    { id: 'privacy', title: 'سياسة الخصوصية', snippet: content.privacyTitle },
-    { id: 'terms', title: 'شروط الاستخدام', snippet: content.termsTitle },
-    { id: 'faq', title: 'الأسئلة الشائعة', snippet: content.faqTitle },
-    { id: 'footer', title: 'التذييل والروابط', snippet: content.footerTagline },
+    { id: 'brand', title: 'هوية واستوديو أوتاكو فليما', snippet: `${content.footerBrandTitle} - ${content.footerTagline}` },
+    { id: 'social', title: 'قنوات وشبكات النشر الرسمية', snippet: socialSnippet },
+    { id: 'copyright', title: 'حقوق النشر والعلامة', snippet: content.footerCopyright },
   ].filter(
     (p) => p.title.toLowerCase().includes(q) || p.snippet.toLowerCase().includes(q)
   );
