@@ -19,6 +19,7 @@ export type StudioThemeId =
   | 'cyber'
   | 'sunset'
   | 'royal_violet'
+  | 'parchment'
   | 'custom';
 
 export type StudioFontPreset = 'changa' | 'alexandria' | 'ibm_arabic';
@@ -139,6 +140,17 @@ export const STUDIO_THEME_PALETTES: Record<StudioThemeId, StudioThemePalette> = 
     cardBg: 'rgba(28, 20, 48, 0.88)',
     borderTint: 'rgba(167, 139, 250, 0.44)',
     badgeTextHex: '#C4B5FD',
+  },
+  parchment: {
+    id: 'parchment',
+    label: 'مخطوطة برديّة ذهبية',
+    accentHex: '#C59B27',
+    secondaryHex: '#8C6212',
+    bgStart: '#2A2418',
+    bgEnd: '#14120D',
+    cardBg: 'rgba(244, 234, 213, 0.94)',
+    borderTint: 'rgba(197, 155, 39, 0.8)',
+    badgeTextHex: '#5A3E08',
   },
   custom: {
     id: 'custom',

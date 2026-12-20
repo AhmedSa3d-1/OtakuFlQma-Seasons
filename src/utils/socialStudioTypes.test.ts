@@ -191,8 +191,8 @@ test('buildSocialCaptionForPost and buildSocialCaptionForPuzzle format Arabic ca
   assert.ok(riddleCaption.includes('@OtakuFlQma'));
 });
 
-test('resolveStudioStyle merges palette defaults and overrides cleanly across all 9 themes', () => {
-  assert.equal(Object.keys(STUDIO_THEME_PALETTES).length, 9);
+test('resolveStudioStyle merges palette defaults and overrides cleanly across all 10 themes', () => {
+  assert.equal(Object.keys(STUDIO_THEME_PALETTES).length, 10);
   const cyber = resolveStudioStyle('cyber', { fontPreset: 'alexandria', cardRadius: 24 });
   assert.equal(cyber.theme, 'cyber');
   assert.equal(cyber.accentHex, STUDIO_THEME_PALETTES.cyber.accentHex);

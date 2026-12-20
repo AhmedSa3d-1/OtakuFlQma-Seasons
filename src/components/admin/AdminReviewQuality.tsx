@@ -517,7 +517,7 @@ export function AdminReviewQuality({
   const handleStopBulkTranslation = () => {
     if (bulkAbortRef.current) {
       bulkAbortRef.current.abort();
-      onToast('info', 'تم إيقاف عملية الترجمة التلقائية.');
+      onToast('success', 'تم إيقاف عملية الترجمة التلقائية.');
     }
   };
 
