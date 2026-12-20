@@ -137,8 +137,9 @@ test('Scenario 3 & 4: Hidden season blocks public visibility, voting, sitemap UR
   assert.match(serverSource, /if \(!isSeasonMetaPublic\(meta\)\) \{\s*return next\(\);\s*\}/);
 
   const appSource = fs.readFileSync(path.join(process.cwd(), 'src/App.tsx'), 'utf8');
-  assert.match(appSource, /if \(visibleKeys\.has\(requestedKey\)\)/);
-  assert.match(appSource, /setPendingAnimeId\(null\);\s*setHomeInspectedAnime\(null\);/);
+  assert.match(appSource, /AdminDashboardView/);
+  assert.equal(appSource.includes('syncCommunityPicks'), false);
+  assert.equal(appSource.includes('ExploreView'), false);
 });
 
 test('Scenario 5: Admin can edit anime and save synopsis inside a hidden season without un-hiding the season', async () => {

@@ -7,10 +7,9 @@ import {
   ClipboardCheck,
   Cloud,
   Database,
-  Eye,
-  EyeOff,
   FileEdit,
   Film,
+  Image as ImageIcon,
   KeyRound,
   LayoutDashboard,
   Lock,
@@ -18,11 +17,11 @@ import {
   Menu,
   PanelRightClose,
   PanelRightOpen,
+  Puzzle,
   RefreshCw,
   Search,
   Settings as SettingsIcon,
   Shield,
-  Users,
   X,
 } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
@@ -46,11 +45,12 @@ import {
 import { sortSeasonOptions, type SeasonOption } from '../utils/season';
 import { AdminActivityLogs } from './admin/AdminActivityLogs';
 import { AdminAnimeManager } from './admin/AdminAnimeManager';
-import { AdminCommunityManager } from './admin/AdminCommunityManager';
+import { AdminAnimePostStudio } from './admin/AdminAnimePostStudio';
 import { AdminContentManager } from './admin/AdminContentManager';
 import { AdminDataBackup } from './admin/AdminDataBackup';
 import { AdminNotifications } from './admin/AdminNotifications';
 import { AdminOverview } from './admin/AdminOverview';
+import { AdminPuzzleGameStudio } from './admin/AdminPuzzleGameStudio';
 import { AdminReviewQuality } from './admin/AdminReviewQuality';
 import { AdminSeasonsManager } from './admin/AdminSeasonsManager';
 import { AdminSettingsPanel } from './admin/AdminSettingsPanel';
@@ -63,8 +63,8 @@ interface AdminDashboardViewProps {
   adminToken: string | null;
   onTokenChange: (token: string | null) => void;
   onSettingsUpdated: (settings: AdminSettings, siteConfig?: SiteConfigSettings) => void;
-  previewMode: boolean;
-  onTogglePreviewMode: () => void;
+  previewMode?: boolean;
+  onTogglePreviewMode?: () => void;
   onOverridesChanged: () => void;
 }
 
@@ -72,13 +72,14 @@ const NAV_ITEMS: Array<{
   id: AdminSectionId;
   label: string;
   icon: typeof LayoutDashboard;
-  group: 'core' | 'cms' | 'system';
+  group: 'studio' | 'core' | 'cms' | 'system';
 }> = [
+  { id: 'post_studio', label: 'صانع بوستات الأنمي', icon: ImageIcon, group: 'studio' },
+  { id: 'puzzle_studio', label: 'صانع الألغاز والألعاب', icon: Puzzle, group: 'studio' },
   { id: 'overview', label: 'النظرة العامة', icon: LayoutDashboard, group: 'core' },
   { id: 'anime', label: 'إدارة الأنميات', icon: Film, group: 'core' },
   { id: 'seasons', label: 'المواسم والجدول', icon: CalendarRange, group: 'core' },
-  { id: 'community', label: 'المجتمع والتصويت', icon: Users, group: 'core' },
-  { id: 'content', label: 'المحتوى والصفحات', icon: FileEdit, group: 'cms' },
+  { id: 'content', label: 'النصوص والبيانات', icon: FileEdit, group: 'cms' },
   { id: 'review', label: 'المراجعة والجودة', icon: ClipboardCheck, group: 'cms' },
   { id: 'notifications', label: 'الإشعارات', icon: Bell, group: 'cms' },
   { id: 'users', label: 'الفريق والصلاحيات', icon: Shield, group: 'system' },
@@ -134,8 +135,8 @@ export function AdminDashboardView({
     return null;
   }, [sessionUser, firebaseIsAdmin, firebaseUser, firebaseAdminRole]);
 
-  // Shell State
-  const [activeSection, setActiveSection] = useState<AdminSectionId>('overview');
+  // Shell State — land directly in Creative Post Studio
+  const [activeSection, setActiveSection] = useState<AdminSectionId>('post_studio');
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
   const [mobileDrawerOpen, setMobileDrawerOpen] = useState(false);
   const [unreadNotifications, setUnreadNotifications] = useState(0);
@@ -169,7 +170,7 @@ export function AdminDashboardView({
         !text.includes('تنزيل') &&
         !text.includes('تسجيل الدخول')
       ) {
-        finalText = `${text} (حُفظ محليًا في SQLite فقط — لن يظهر للزوار السحابيين قبل ربط Google)`;
+        finalText = `${text} (حُفظ محليًا في SQLite فقط — اربط Google للمزامنة السحابية)`;
       }
       setToast({ type, text: finalText });
     },
@@ -434,10 +435,10 @@ export function AdminDashboardView({
             </div>
             <div>
               <h1 className="font-display text-lg font-bold text-[#101318] dark:text-[#F5F5F5]">
-                {needsSetup ? 'تفعيل لوحة إدارة OtakuFlQma' : 'تسجيل الدخول للوحة الإدارة'}
+                {needsSetup ? 'تفعيل استوديو OtakuFlQma' : 'تسجيل الدخول لاستوديو الإدارة'}
               </h1>
               <p className="text-xs text-[#4B5563] dark:text-[#BEBBB5]">
-                سجّل الدخول عبر Google لحفظ جميع التعديلات سحابيًا في Firebase Firestore بشكل دائم.
+                بوابة المشرف الحصرية — إدارة المواسم وصناعة بوستات وألغاز الأنمي وحفظها سحابيًا.
               </p>
             </div>
           </div>
@@ -445,10 +446,10 @@ export function AdminDashboardView({
           <div className="space-y-2.5">
             <div className="rounded-xl border border-[#D4AF65]/35 bg-[#D4AF65]/8 px-3.5 py-2.5 text-[11px] text-[#101318] dark:text-[#F5F5F5]">
               <p className="font-bold text-[#9A721E] dark:text-[#D4AF65]">
-                1. الدخول السحابي عبر Google (موصى به للنشر العام)
+                1. الدخول السحابي عبر Google (موصى به)
               </p>
               <p className="mt-0.5 text-[#4B5563] dark:text-[#BEBBB5] leading-relaxed">
-                يكتب التعديلات مباشرة في Cloud Firestore وتظهر فورًا لجميع زوار الموقع.
+                يحفظ المواسم وأعمال الأنمي مباشرة في Cloud Firestore للوصول إليها من أي جهاز.
               </p>
             </div>
 
@@ -494,7 +495,7 @@ export function AdminDashboardView({
             className="rounded-lg border border-amber-500/35 bg-amber-500/10 px-3 py-2 text-[11px] leading-relaxed text-amber-900 dark:text-amber-200"
           >
             <strong>ملاحظة هامة:</strong> الدخول عبر رمز المرور يدير قاعدة SQLite المحلية على السيرفر فقط،{' '}
-            <strong>ولا ينشر التعديلات لزوار Cloud Firestore</strong> ما لم تربط حساب Google الإداري.
+            <strong>ولا يزامن التعديلات مع Cloud Firestore</strong> ما لم تربط حساب Google الإداري.
           </div>
 
           {authError && (
@@ -574,6 +575,7 @@ export function AdminDashboardView({
     <nav className="flex-1 space-y-4 overflow-y-auto px-2.5 py-4">
       {(
         [
+          { key: 'studio', title: 'استوديو التصميم والمحتوى' },
           { key: 'core', title: 'الإدارة الأساسية' },
           { key: 'cms', title: 'المحتوى والجودة' },
           { key: 'system', title: 'النظام والأمان' },
@@ -821,22 +823,6 @@ export function AdminDashboardView({
 
               <button
                 type="button"
-                onClick={onTogglePreviewMode}
-                title="تبديل وضع معاينة الأنميات المخفية على الموقع العام"
-                className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-xs font-semibold ${
-                  previewMode
-                    ? 'border-[#E60066] bg-[#E60066]/12 text-[#C80058] dark:text-[#FF4D94]'
-                    : 'border-[#101318]/15 text-[#4B5563] dark:border-white/15 dark:text-[#BEBBB5]'
-                }`}
-              >
-                {previewMode ? <Eye className="h-3.5 w-3.5" /> : <EyeOff className="h-3.5 w-3.5" />}
-                <span className="hidden sm:inline">
-                  {previewMode ? 'المعاينة مفعلة' : 'وضع المعاينة'}
-                </span>
-              </button>
-
-              <button
-                type="button"
                 onClick={() => navigateSection('notifications')}
                 aria-label="الإشعارات"
                 className="relative flex h-8 w-8 items-center justify-center rounded-lg border border-[#101318]/15 dark:border-white/15 text-[#4B5563] dark:text-[#BEBBB5] hover:text-[#101318] dark:hover:text-[#F5F5F5]"
@@ -884,7 +870,7 @@ export function AdminDashboardView({
               <span className="flex items-center gap-2 font-semibold">
                 <CheckCircle2 className="h-4 w-4 shrink-0 text-emerald-600 dark:text-emerald-400" />
                 <span>
-                  متصل سحابيًا عبر Google ({firebaseUser?.email || 'حساب الإدارة'}) — جميع التعديلات تُحفظ في Cloud Firestore وتظهر للزوار مباشرة.
+                  متصل سحابيًا عبر Google ({firebaseUser?.email || 'حساب الإدارة'}) — جميع التعديلات تُحفظ في Cloud Firestore مباشرة.
                 </span>
               </span>
             </div>
@@ -897,7 +883,7 @@ export function AdminDashboardView({
               <span className="flex items-center gap-2 font-semibold leading-relaxed">
                 <AlertCircle className="h-4 w-4 shrink-0 text-amber-600 dark:text-amber-400" />
                 <span>
-                  <strong>وضع محلي فقط (SQLite):</strong> أنت مسجّل برمز الإدارة المحلي دون ربط Google — التعديلات تُحفظ محليًا فقط ولن تنعكس في الموقع العام (Cloud Firestore) قبل تسجيل الدخول بحساب Google الإداري.
+                  <strong>وضع محلي فقط (SQLite):</strong> أنت مسجّل برمز الإدارة المحلي دون ربط Google — التعديلات تُحفظ محليًا فقط ولن تتزامن مع Cloud Firestore قبل تسجيل الدخول بحساب Google الإداري.
                 </span>
               </span>
               <button
@@ -945,6 +931,26 @@ export function AdminDashboardView({
 
           {/* Active Section Content */}
           <div className="flex-1 p-4 sm:p-6">
+            {activeSection === 'post_studio' && (
+              <AdminAnimePostStudio
+                seasons={adminSeasonOptions}
+                activeSeasonKey={settings.activeSeason}
+                customLogoUrl={settings.customLogoUrl}
+                token={effectiveToken}
+                onToast={showToast}
+              />
+            )}
+
+            {activeSection === 'puzzle_studio' && (
+              <AdminPuzzleGameStudio
+                seasons={adminSeasonOptions}
+                activeSeasonKey={settings.activeSeason}
+                customLogoUrl={settings.customLogoUrl}
+                token={effectiveToken}
+                onToast={showToast}
+              />
+            )}
+
             {activeSection === 'overview' && (
               <AdminOverview token={effectiveToken} onNavigateSection={handleNavigateOverviewSection} />
             )}
@@ -969,16 +975,6 @@ export function AdminDashboardView({
                 isCloudConnected={firebaseIsAdmin}
                 onSeasonChanged={handleAdminDataChanged}
                 onJumpToAnimeSeason={handleJumpToAnimeSeason}
-                onToast={showToast}
-              />
-            )}
-
-            {activeSection === 'community' && (
-              <AdminCommunityManager
-                token={effectiveToken}
-                role={effectiveUser.role}
-                initialSeasonKey={settings.activeSeason}
-                onCommunityChanged={handleAdminDataChanged}
                 onToast={showToast}
               />
             )}

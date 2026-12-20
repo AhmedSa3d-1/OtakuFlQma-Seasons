@@ -9,6 +9,7 @@
 6. **Public Catalog Scoping**: Public reads on `seasons_meta` and `anime` exclude archived seasons and hidden/deleted anime unless `isAdmin()` is true.
 7. **Immutable Audit Trail**: `/activity_logs/{logId}` entries require `actorUid == request.auth.uid`, server timestamp `createdAt == request.time`, and forbid all updates and deletes.
 8. **Size & Array Bounds**: Every string field, array field, and document path variable enforces strict upper bounds (`isValidId`, `.size() <= MAX`).
+9. **Admin-Only Studio Presets & Queue**: `/studio_presets/{presetId}` and `/studio_queue/{itemId}` strictly require `isAdmin()` for all reads and writes, enforce `createdByUid == request.auth.uid` on create, keep `createdByUid` and `createdAt` immutable on update, and bound payload sizes (no unvalidated fields or oversized binary blobs).
 
 ## 2. The "Dirty Dozen" Payloads (Attack Vectors)
 1. **Self-Privilege Escalation (`/admins/{uid}`)**: A regular signed-in user attempts to create `/admins/{theirUid}` with `{ role: "super_admin" }` -> MUST return `PERMISSION_DENIED`.

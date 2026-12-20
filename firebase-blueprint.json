@@ -326,6 +326,100 @@
         "createdAt": { "type": "string", "format": "date-time" }
       },
       "required": ["actorUid", "actorUsername", "actorRole", "actionType", "entityType", "summary", "createdAt"]
+    },
+    "StudioPreset": {
+      "title": "StudioPreset",
+      "description": "Saved custom visual styling preset for OtakuFlQma Studio.",
+      "type": "object",
+      "properties": {
+        "presetId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "name": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "studioScope": { "type": "string", "enum": ["post", "puzzle", "both"] },
+        "theme": { "type": "string", "minLength": 1, "maxLength": 32 },
+        "accentHex": { "type": "string", "minLength": 4, "maxLength": 16 },
+        "customBgStart": { "type": "string", "minLength": 4, "maxLength": 16 },
+        "customBgEnd": { "type": "string", "minLength": 4, "maxLength": 16 },
+        "gradientAngle": { "type": "integer" },
+        "customBgImageUrl": { "type": "string", "maxLength": 250000 },
+        "overlayOpacity": { "type": "number" },
+        "fontPreset": { "type": "string", "enum": ["changa", "alexandria", "ibm_arabic"] },
+        "cardRadius": { "type": "integer" },
+        "showLogo": { "type": "boolean" },
+        "logoPosition": { "type": "string", "enum": ["top_center", "top_right", "top_left"] },
+        "showFooter": { "type": "boolean" },
+        "socialHandle": { "type": "string", "minLength": 1, "maxLength": 60 },
+        "defaultAspect": { "type": "string", "enum": ["portrait_4x5", "story_9x16", "square_1x1"] },
+        "createdByUid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "presetId",
+        "name",
+        "studioScope",
+        "theme",
+        "accentHex",
+        "customBgStart",
+        "customBgEnd",
+        "gradientAngle",
+        "overlayOpacity",
+        "fontPreset",
+        "cardRadius",
+        "showLogo",
+        "logoPosition",
+        "showFooter",
+        "socialHandle",
+        "defaultAspect",
+        "createdByUid",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "StudioQueueItem": {
+      "title": "StudioQueueItem",
+      "description": "Scheduled social post or puzzle item in admin content queue.",
+      "type": "object",
+      "properties": {
+        "itemId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "title": { "type": "string", "minLength": 1, "maxLength": 140 },
+        "studioKind": { "type": "string", "enum": ["post", "puzzle"] },
+        "templateKind": { "type": "string", "minLength": 1, "maxLength": 40 },
+        "seasonKey": { "type": "string", "minLength": 3, "maxLength": 40 },
+        "aspect": { "type": "string", "enum": ["portrait_4x5", "story_9x16", "square_1x1"] },
+        "status": { "type": "string", "enum": ["draft", "ready", "posted"] },
+        "scheduledDate": { "type": "string", "maxLength": 30 },
+        "caption": { "type": "string", "maxLength": 2500 },
+        "animeTitles": { "type": "array" },
+        "configJson": { "type": "string", "maxLength": 12000 },
+        "createdByUid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "itemId",
+        "title",
+        "studioKind",
+        "templateKind",
+        "seasonKey",
+        "aspect",
+        "status",
+        "caption",
+        "animeTitles",
+        "configJson",
+        "createdByUid",
+        "createdAt",
+        "updatedAt"
+      ]
     }
   },
   "firestore": {
@@ -364,6 +458,14 @@
     "/activity_logs/{logId}": {
       "schema": { "$ref": "#/entities/ActivityLog" },
       "description": "Immutable admin activity audit logs."
+    },
+    "/studio_presets/{presetId}": {
+      "schema": { "$ref": "#/entities/StudioPreset" },
+      "description": "Admin custom styling presets for Post and Puzzle studios."
+    },
+    "/studio_queue/{itemId}": {
+      "schema": { "$ref": "#/entities/StudioQueueItem" },
+      "description": "Admin content calendar and scheduled post/puzzle queue."
     }
   }
 }

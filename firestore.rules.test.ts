@@ -26,6 +26,8 @@ test('blueprint defines all 9 expected Firestore collections and rules cover eve
     '/user_wishlists/{userId}/seasons/{seasonKey}',
     '/community_stats/{seasonKey}',
     '/activity_logs/{logId}',
+    '/studio_presets/{presetId}',
+    '/studio_queue/{itemId}',
   ];
 
   for (const col of expectedCollections) {
@@ -41,6 +43,8 @@ test('blueprint defines all 9 expected Firestore collections and rules cover eve
   assert.match(rulesText, /match \/user_wishlists\/\{userId\}\/seasons\/\{seasonKey\}/);
   assert.match(rulesText, /match \/community_stats\/\{seasonKey\}/);
   assert.match(rulesText, /match \/activity_logs\/\{logId\}/);
+  assert.match(rulesText, /match \/studio_presets\/\{presetId\}/);
+  assert.match(rulesText, /match \/studio_queue\/\{itemId\}/);
 });
 
 test('Dirty Dozen security gates are present in rules', () => {

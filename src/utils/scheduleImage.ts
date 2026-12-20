@@ -2,7 +2,10 @@ import type { AnimeItem, WeekdayKey } from '../types/anime';
 import { getDisplayTitle } from './animeFilter';
 import { getReleaseStatusMeta, WEEKDAY_LABELS_AR } from './season';
 
-export type ScheduleGraphicFormat = 'post_1080x1350' | 'story_1080x1920';
+export type ScheduleGraphicFormat =
+  | 'post_1080x1350'
+  | 'story_1080x1920'
+  | 'square_1080x1080';
 export type ScheduleGraphicLayout = 'list' | 'grid';
 
 export interface ScheduleCardBox {
@@ -146,7 +149,12 @@ export function computeScheduleCanvasHeight(params: {
   bottomSafeArea: number;
   horizontalPadding: number;
 }): number {
-  const baseHeight = params.format === 'story_1080x1920' ? 1920 : 1350;
+  const baseHeight =
+    params.format === 'story_1080x1920'
+      ? 1920
+      : params.format === 'square_1080x1080'
+        ? 1080
+        : 1350;
   const totalCount = Math.max(0, params.totalCount);
   const displayCount =
     params.maxDisplay !== undefined

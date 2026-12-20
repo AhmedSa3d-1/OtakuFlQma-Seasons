@@ -64,6 +64,7 @@ test('computeScheduleCardLayout renders all items with no default cap inside saf
   const formats: Array<{ format: ScheduleGraphicFormat; width: number; baseHeight: number; top: number; bottom: number }> = [
     { format: 'post_1080x1350', width: 1080, baseHeight: 1350, top: 230, bottom: 130 },
     { format: 'story_1080x1920', width: 1080, baseHeight: 1920, top: 300, bottom: 200 },
+    { format: 'square_1080x1080', width: 1080, baseHeight: 1080, top: 220, bottom: 110 },
   ];
   const layouts: ScheduleGraphicLayout[] = ['list', 'grid'];
   const horizontalPadding = 56;

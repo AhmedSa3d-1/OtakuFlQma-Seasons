@@ -10,6 +10,8 @@ import {
 } from './scheduleImage';
 import { CATEGORY_LABELS_AR } from './season';
 import { computeStoryGridLayout, type StoryLayoutMode } from './storyLayout';
+import { paintStudioBackground } from './canvasHelpers';
+import type { StudioStyleConfig, StudioThemeId } from './socialStudioTypes';
 
 export type StoryBackgroundTheme = 'obsidian' | 'crimson' | 'gold';
 
@@ -44,6 +46,8 @@ export interface DayScheduleGraphicOptions {
   format: ScheduleGraphicFormat;
   layoutMode: ScheduleGraphicLayout;
   backgroundTheme: StoryBackgroundTheme;
+  studioTheme?: StudioThemeId;
+  studioStyle?: Partial<StudioStyleConfig>;
   showTime: boolean;
   showCount: boolean;
   maxDisplay?: number;
@@ -833,7 +837,17 @@ export async function renderDayScheduleCanvas(
   // Detached canvases default to 'ltr' even inside <html dir="rtl"> — set RTL explicitly.
   ctx.direction = 'rtl';
 
-  paintScheduleBackground(ctx, WIDTH, HEIGHT, options.backgroundTheme);
+  if (options.studioStyle || options.studioTheme) {
+    await paintStudioBackground(
+      ctx,
+      WIDTH,
+      HEIGHT,
+      options.studioTheme || options.backgroundTheme,
+      { useTextureImage: false, style: options.studioStyle }
+    );
+  } else {
+    paintScheduleBackground(ctx, WIDTH, HEIGHT, options.backgroundTheme);
+  }
 
   // Header
   const headerBottomY = paintBrandHeader(ctx, WIDTH, logoImg);

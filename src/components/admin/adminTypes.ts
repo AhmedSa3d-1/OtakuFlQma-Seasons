@@ -1,10 +1,11 @@
 import type { AdminRole, ContentReviewStatus } from '../../types/anime';
 
 export type AdminSectionId =
+  | 'post_studio'
+  | 'puzzle_studio'
   | 'overview'
   | 'anime'
   | 'seasons'
-  | 'community'
   | 'content'
   | 'review'
   | 'notifications'

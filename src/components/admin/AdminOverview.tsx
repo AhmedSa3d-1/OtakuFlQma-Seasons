@@ -5,10 +5,10 @@ import {
   CheckCircle2,
   Clock,
   Film,
-  Flame,
+  Image as ImageIcon,
+  Layers,
+  Puzzle,
   Sparkles,
-  TrendingUp,
-  Users,
 } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import type { AdminOverviewAnalytics } from '../../types/anime';
@@ -125,10 +125,9 @@ export function AdminOverview({ token, onNavigateSection }: AdminOverviewProps) 
       accent: 'text-amber-600 dark:text-amber-400 bg-amber-500/12',
     },
     {
-      label: 'تصويتات المجتمع',
-      value: data.kpis.totalCommunityVotes,
-      sub: `${data.kpis.totalParticipants} مشارك مجهول`,
-      icon: Users,
+      label: 'المواسم المتاحة',
+      value: data.charts.seasonComparison.length,
+      icon: Layers,
       accent: 'text-[#E60066] bg-[#E60066]/12',
     },
   ];
@@ -137,9 +136,8 @@ export function AdminOverview({ token, onNavigateSection }: AdminOverviewProps) 
   const maxStatus = Math.max(1, ...data.charts.statusDistribution.map((s) => s.count));
   const maxSeasonVal = Math.max(
     1,
-    ...data.charts.seasonComparison.map((s) => Math.max(s.animeCount, s.votesCount))
+    ...data.charts.seasonComparison.map((s) => s.animeCount)
   );
-  const maxVotesDay = Math.max(1, ...data.charts.votingTimeline.map((v) => v.votes));
 
   return (
     <div className="space-y-6">
@@ -147,10 +145,10 @@ export function AdminOverview({ token, onNavigateSection }: AdminOverviewProps) 
       <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
         <div>
           <h2 className="font-display text-xl font-bold text-[#101318] dark:text-[#F5F5F5]">
-            نظرة عامة على المنصة
+            نظرة عامة على استوديو OtakuFlQma
           </h2>
           <p className="text-xs text-[#4B5563] dark:text-[#BEBBB5]">
-            إحصائيات حية ومباشرة من قاعدة البيانات والمواسم وتفاعل المجتمع المجهول.
+            إحصائيات حية ومباشرة لقاعدة بيانات المواسم وتوزيع الأنميات الجاهزة للنشر.
           </p>
         </div>
 
@@ -199,11 +197,6 @@ export function AdminOverview({ token, onNavigateSection }: AdminOverviewProps) 
               <p className="font-mono-nums text-2xl font-bold text-[#101318] dark:text-[#F5F5F5] tabular-nums">
                 {card.value.toLocaleString('en-US')}
               </p>
-              {card.sub && (
-                <p className="font-mono-nums text-[11px] text-[#4B5563] dark:text-[#BEBBB5] tabular-nums">
-                  {card.sub}
-                </p>
-              )}
             </div>
           );
         })}
@@ -220,14 +213,9 @@ export function AdminOverview({ token, onNavigateSection }: AdminOverviewProps) 
                 نمو قاعدة البيانات ومقارنة المواسم
               </h3>
             </div>
-            <div className="flex items-center gap-3 text-[11px] text-[#4B5563] dark:text-[#BEBBB5]">
-              <span className="inline-flex items-center gap-1">
-                <span className="h-2.5 w-2.5 rounded-sm bg-[#E60066]" /> الأنميات
-              </span>
-              <span className="inline-flex items-center gap-1">
-                <span className="h-2.5 w-2.5 rounded-sm bg-[#D4AF65]" /> التصويتات
-              </span>
-            </div>
+            <span className="text-[11px] font-semibold text-[#9A721E] dark:text-[#D4AF65]">
+              أعمال الأنمي المسجلة
+            </span>
           </div>
 
           {data.charts.seasonComparison.length === 0 ? (
@@ -243,87 +231,62 @@ export function AdminOverview({ token, onNavigateSection }: AdminOverviewProps) 
                       {row.label}
                     </span>
                     <span className="font-mono-nums text-[#4B5563] dark:text-[#BEBBB5] tabular-nums">
-                      {row.animeCount} عمل · {row.votesCount} تصويت
+                      {row.animeCount} عمل
                     </span>
                   </div>
-                  <div className="space-y-1">
-                    <SvgProgressBar
-                      pct={Math.max(4, Math.round((row.animeCount / maxSeasonVal) * 100))}
-                      fill="#E60066"
-                    />
-                    <SvgProgressBar
-                      pct={
-                        row.votesCount > 0
-                          ? Math.max(4, Math.round((row.votesCount / maxSeasonVal) * 100))
-                          : 0
-                      }
-                      fill="#D4AF65"
-                    />
-                  </div>
+                  <SvgProgressBar
+                    pct={Math.max(4, Math.round((row.animeCount / maxSeasonVal) * 100))}
+                    fill="#E60066"
+                  />
                 </div>
               ))}
             </div>
           )}
         </div>
 
-        {/* Chart 2: Voting Activity Timeline (SVG Vertical Bars) */}
-        <div className="rounded-xl border border-[#101318]/10 bg-white dark:border-white/[0.08] dark:bg-[#181B22] p-5 space-y-4">
-          <div className="flex items-center justify-between">
-            <div className="flex items-center gap-2">
-              <TrendingUp className="h-4 w-4 text-[#9A721E] dark:text-[#D4AF65]" />
-              <h3 className="font-display text-sm font-bold text-[#101318] dark:text-[#F5F5F5]">
-                نشاط التصويت وتفاعل المجتمع ({timeframe})
-              </h3>
-            </div>
-            <span className="font-mono-nums text-xs text-[#4B5563] dark:text-[#BEBBB5] tabular-nums">
-              {data.kpis.totalCommunityVotes} إجمالي الاختيارات
-            </span>
+        {/* Studio Quick Launch Card */}
+        <div className="rounded-xl border border-[#101318]/10 bg-white dark:border-white/[0.08] dark:bg-[#181B22] p-5 flex flex-col justify-between gap-4">
+          <div className="space-y-1">
+            <h3 className="font-display text-sm font-bold text-[#101318] dark:text-[#F5F5F5]">
+              اختصارات استوديو التصميم
+            </h3>
+            <p className="text-xs text-[#4B5563] dark:text-[#BEBBB5]">
+              انتقل مباشرة لتصميم بوستات المواسم أو ألغاز التفاعل بمقاسات 4:5 و9:16 و1:1.
+            </p>
           </div>
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+            <button
+              type="button"
+              onClick={() => onNavigateSection('post_studio')}
+              className="flex flex-col items-start gap-2 rounded-xl border border-[#E60066]/30 bg-[#E60066]/[0.06] p-4 text-right transition-colors hover:border-[#E60066] hover:bg-[#E60066]/12"
+            >
+              <span className="inline-flex h-9 w-9 items-center justify-center rounded-lg bg-[#E60066] text-white">
+                <ImageIcon className="h-4 w-4" />
+              </span>
+              <span className="font-display text-sm font-bold text-[#101318] dark:text-[#F5F5F5]">
+                صانع بوستات الأنمي
+              </span>
+              <span className="text-[11px] text-[#4B5563] dark:text-[#BEBBB5]">
+                تسليط ضوء، تصنيفات، شبكات، مقارنات وجدول البث
+              </span>
+            </button>
 
-          {data.charts.votingTimeline.length === 0 ? (
-            <div className="flex h-44 flex-col items-center justify-center rounded-lg border border-dashed border-[#101318]/15 dark:border-white/10 p-4 text-center space-y-1">
-              <p className="text-xs font-semibold text-[#101318] dark:text-[#F5F5F5]">
-                لا توجد تصويتات مسجلة في هذه الفترة الزمنية
-              </p>
-              <p className="text-[11px] text-[#4B5563] dark:text-[#BEBBB5]">
-                سيظهر الرسم البياني تلقائيًا فور تفاعل الزوار مع قوائمهم.
-              </p>
-            </div>
-          ) : (
-            <div className="space-y-2">
-              <svg
-                viewBox={`0 0 ${Math.max(120, data.charts.votingTimeline.length * 24)} 100`}
-                className="h-36 w-full"
-                role="img"
-                aria-label="مخطط نشاط التصويت الزمني"
-              >
-                {data.charts.votingTimeline.map((pt, idx) => {
-                  const barHeight = Math.max(8, Math.round((pt.votes / maxVotesDay) * 86));
-                  const x = idx * 24 + 4;
-                  const y = 96 - barHeight;
-                  return (
-                    <g key={pt.date}>
-                      <title>{`${pt.date}: ${pt.votes} تصويت`}</title>
-                      <rect
-                        x={x}
-                        y={y}
-                        width="16"
-                        height={barHeight}
-                        rx="3"
-                        fill="#E60066"
-                      />
-                    </g>
-                  );
-                })}
-              </svg>
-              <div className="flex items-center justify-between font-mono-nums text-[10px] text-[#4B5563] dark:text-[#BEBBB5]">
-                <span>{data.charts.votingTimeline[0]?.date}</span>
-                <span>
-                  {data.charts.votingTimeline[data.charts.votingTimeline.length - 1]?.date}
-                </span>
-              </div>
-            </div>
-          )}
+            <button
+              type="button"
+              onClick={() => onNavigateSection('puzzle_studio')}
+              className="flex flex-col items-start gap-2 rounded-xl border border-[#9A721E]/35 bg-[#D4AF65]/[0.08] p-4 text-right transition-colors hover:border-[#D4AF65] hover:bg-[#D4AF65]/15"
+            >
+              <span className="inline-flex h-9 w-9 items-center justify-center rounded-lg bg-[#D4AF37] text-[#101318]">
+                <Puzzle className="h-4 w-4" />
+              </span>
+              <span className="font-display text-sm font-bold text-[#101318] dark:text-[#F5F5F5]">
+                صانع الألغاز والألعاب
+              </span>
+              <span className="text-[11px] text-[#4B5563] dark:text-[#BEBBB5]">
+                تخمين البوستر، التلميحات، المختلف، بنجو 3×3 مع الإجابة
+              </span>
+            </button>
+          </div>
         </div>
 
         {/* Chart 3: Distribution by Category */}
@@ -377,48 +340,8 @@ export function AdminOverview({ token, onNavigateSection }: AdminOverviewProps) 
         </div>
       </div>
 
-      {/* Bottom 3 Ledgers */}
-      <div className="grid grid-cols-1 gap-5 xl:grid-cols-3">
-        <div className="rounded-xl border border-[#101318]/10 bg-white dark:border-white/[0.08] dark:bg-[#181B22] p-5 space-y-3.5">
-          <div className="flex items-center justify-between">
-            <div className="flex items-center gap-2">
-              <Flame className="h-4 w-4 text-[#E60066]" />
-              <h3 className="font-display text-sm font-bold text-[#101318] dark:text-[#F5F5F5]">
-                الأكثر إضافة لقوائم الانتظار
-              </h3>
-            </div>
-            <button
-              type="button"
-              onClick={() => onNavigateSection('community')}
-              className="text-xs font-semibold text-[#9A721E] dark:text-[#D4AF65] hover:underline"
-            >
-              التفاصيل
-            </button>
-          </div>
-          {data.mostWishlistedAnime.length === 0 ? (
-            <p className="py-6 text-center text-xs text-[#4B5563] dark:text-[#BEBBB5]">
-              لم تُسجل إضافات من الزوار بعد.
-            </p>
-          ) : (
-            <div className="divide-y divide-[#101318]/8 dark:divide-white/[0.07]">
-              {data.mostWishlistedAnime.map((entry) => (
-                <div key={entry.animeId} className="flex items-center justify-between gap-3 py-2.5">
-                  <div className="flex items-center gap-2.5 min-w-0">
-                    <span className="font-mono-nums text-xs font-bold text-[#9A721E] dark:text-[#D4AF65]">
-                      #{entry.rank}
-                    </span>
-                    <span className="text-xs font-semibold text-[#101318] dark:text-[#F5F5F5] truncate">
-                      {entry.anime?.title || `#${entry.animeId}`}
-                    </span>
-                  </div>
-                  <span className="font-mono-nums text-xs text-[#4B5563] dark:text-[#BEBBB5] shrink-0 tabular-nums">
-                    {entry.count} ({entry.percentage}%)
-                  </span>
-                </div>
-              ))}
-            </div>
-          )}
-        </div>
+      {/* Bottom 2 Ledgers */}
+      <div className="grid grid-cols-1 gap-5 lg:grid-cols-2">
 
         <div className="rounded-xl border border-[#101318]/10 bg-white dark:border-white/[0.08] dark:bg-[#181B22] p-5 space-y-3.5">
           <div className="flex items-center justify-between">
